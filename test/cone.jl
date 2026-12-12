@@ -778,15 +778,25 @@ function test_barrier(C::Type{Cones.HypoGeoMean{T}}) where {T}
         return -log(exp(sumlogw / length(w)) - u) - sumlogw
     end
     test_barrier(C(3), barrier)
-    # near the boundary of the hypograph, at w = (1, 1): H (1, 0, 0) = (1, -1/2, -1/2) / ζ²
-    cone = C(3)
-    Cones.setup_data!(cone)
-    Cones.reset_data(cone)
-    Cones.load_point(cone, vcat(1 - sqrt(eps(T)), ones(T, 2)))
-    @test Cones.is_feas(cone)
-    Cones.grad(cone)
-    prod = Cones.inv_hess_prod!(zeros(T, 3), T[1, -0.5, -0.5], cone)
-    @test prod ≈ [abs2(cone.ζ), 0, 0]
+
+    function load_feas(x)
+        cone = C(length(x))
+        Cones.setup_data!(cone)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, x)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        return cone
+    end
+    # near the boundary, at w = 1: H (d, -1, ..., -1) = d (1, -1/d, ..., -1/d) / ζ²
+    cone = load_feas(vcat(1 - 10 * eps(T)^T(0.75), ones(T, 5)))
+    prod = Cones.inv_hess_prod!(zeros(T, 6), vcat(T(5), fill(-one(T), 5)), cone)
+    @test prod ≈ vcat(5 * abs2(cone.ζ), zeros(T, 5))
+    # far inside, where 1 + η rounds to 1
+    x = T[-exp2(precision(T) + 10), exp2(24), exp2(-20), exp2(-20), exp2(-20)]
+    cone = load_feas(x)
+    prod = Cones.inv_hess_prod!(zeros(T, 5), T[0, 0, 1, 0, 0], cone)
+    @test prod[2] ≈ 4 * cone.η / (1 + cone.η)
     return
 end
 

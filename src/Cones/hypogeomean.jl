@@ -208,7 +208,10 @@ function inv_hess_prod!(
     ζ = cone.ζ
     ϕ = cone.ϕ
     di = cone.di
-    θi = inv(1 + cone.η)
+    η = cone.η
+    θ = 1 + η
+    θi = inv(θ)
+    c1 = η / θ
     rw = cone.tempw
 
     @inbounds for j in 1:size(prod, 2)
@@ -216,16 +219,24 @@ function inv_hess_prod!(
         @views r = arr[2:end, j]
         @. rw = r * w
 
-        # c3 = di τ, τ = ϕ p + ⟨w, r⟩: for Hessian-scaled (p, r) near the hypograph
-        # boundary, τ can be mostly rounding error. Using one c3 in both parts puts that
-        # error along (ϕ, w), where ‖(ϕ, w)‖_H = √d; separate sums leave a difference
-        # along (0, w), where ‖(0, w)‖_H ≈ ϕ/ζ
-        c2 = sum(rw)
-        c3 = di * (ϕ * p + c2)
-        c4 = di * c2
-
-        prod[1, j] = ζ * p * ζ + ϕ * c3
-        @. prod[2:end, j] = (c3 + θi * (rw - c4)) * w
+        if η < 1
+            # far inside the hypograph: 1 - θi loses η once 1 + η rounds, so use c1 = η / θ
+            c2 = di * sum(rw)
+            c3 = ϕ * p * di
+            c4 = c3 + c1 * c2
+            prod[1, j] = ζ * p * ζ + ϕ * (c3 + c2)
+            @. prod[2:end, j] = (c4 + θi * rw) * w
+        else
+            # c3 = di τ, τ = ϕ p + ⟨w, r⟩: for Hessian-scaled (p, r) near the hypograph
+            # boundary, τ can be mostly rounding error. Using one c3 in both parts puts that
+            # error along (ϕ, w), where ‖(ϕ, w)‖_H = √d; separate sums leave a difference
+            # along (0, w), where ‖(0, w)‖_H ≈ ϕ/ζ
+            c2 = sum(rw)
+            c3 = di * (ϕ * p + c2)
+            c4 = di * c2
+            prod[1, j] = ζ * p * ζ + ϕ * c3
+            @. prod[2:end, j] = (c3 + θi * (rw - c4)) * w
+        end
     end
 
     return prod
