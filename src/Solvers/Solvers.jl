@@ -119,6 +119,7 @@ mutable struct Solver{T <: Real}
     # model and preprocessed model data
     orig_model::Models.Model{T}
     model::Models.Model{T}
+    reuse_setup::Bool # setup is still valid after modifying b, c, or h
     x_keep_idxs::AbstractVector{Int}
     y_keep_idxs::AbstractVector{Int}
     Ap_fact::Factorization{T}
@@ -286,6 +287,7 @@ end
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     solver.orig_model = model
+    solver.reuse_setup = false
     solver.status = Loaded
     return
 end
@@ -358,7 +360,7 @@ function solve(solver::Solver{T}) where {T <: Real}
     end
 
     setup_solver(solver)
-    if init_status == Modified
+    if init_status == Modified && solver.reuse_setup
         setup_modified(solver)
     else
         setup_loaded(solver)
@@ -414,6 +416,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
 
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
 
+    solver.reuse_setup = true
     setup_point(solver)
     if solver.status != SolveCalled
         return
