@@ -771,13 +771,23 @@ function test_oracles(C::Type{<:Cones.HypoGeoMean})
     end
 end
 
-function test_barrier(C::Type{<:Cones.HypoGeoMean})
+function test_barrier(C::Type{Cones.HypoGeoMean{T}}) where {T}
     function barrier(s)
         (u, w) = (s[1], s[2:end])
         sumlogw = sum(log, w)
         return -log(exp(sumlogw / length(w)) - u) - sumlogw
     end
-    return test_barrier(C(3), barrier)
+    test_barrier(C(3), barrier)
+    # near the boundary of the hypograph, at w = (1, 1): H (1, 0, 0) = (1, -1/2, -1/2) / ζ²
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, vcat(1 - sqrt(eps(T)), ones(T, 2)))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    prod = Cones.inv_hess_prod!(zeros(T, 3), T[1, -0.5, -0.5], cone)
+    @test prod ≈ [abs2(cone.ζ), 0, 0]
+    return
 end
 
 show_time_alloc(C::Type{<:Cones.HypoGeoMean}) = show_time_alloc(C(9))
