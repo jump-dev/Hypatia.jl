@@ -788,12 +788,12 @@ function test_barrier(C::Type{Cones.HypoGeoMean{T}}) where {T}
         Cones.grad(cone)
         return cone
     end
-    # near the boundary, at w = 1: H (d, -1, ..., -1) = d (1, -1/d, ..., -1/d) / ζ²
+    # near the boundary, at w = 1: H (d ζ², 0, ..., 0) = (d, -1, ..., -1)
     cone = load_feas(vcat(1 - 10 * eps(T)^T(0.75), ones(T, 5)))
     prod = Cones.inv_hess_prod!(zeros(T, 6), vcat(T(5), fill(-one(T), 5)), cone)
     @test prod ≈ vcat(5 * abs2(cone.ζ), zeros(T, 5))
     # far inside, where 1 + η rounds to 1
-    x = T[-exp2(precision(T) + 10), exp2(24), exp2(-20), exp2(-20), exp2(-20)]
+    x = T[-exp2(T(precision(T) + 10)), exp2(24), exp2(-20), exp2(-20), exp2(-20)]
     cone = load_feas(x)
     prod = Cones.inv_hess_prod!(zeros(T, 5), T[0, 0, 1, 0, 0], cone)
     @test prod[2] ≈ 4 * cone.η / (1 + cone.η)

@@ -220,7 +220,7 @@ function inv_hess_prod!(
         @. rw = r * w
 
         if η < 1
-            # far inside the hypograph: 1 - θi loses η once 1 + η rounds, so use c1 = η / θ
+            # 1 - θi loses η once 1 + η rounds, so use c1 = η / θ
             c2 = di * sum(rw)
             c3 = ϕ * p * di
             c4 = c3 + c1 * c2
