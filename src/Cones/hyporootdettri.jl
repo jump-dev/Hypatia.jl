@@ -335,6 +335,74 @@ function dder3(cone::HypoRootdetTri{T}, dir::AbstractVector{T}) where {T <: Real
     return dder3
 end
 
+# with uniform powers σ² = (1 - e η) / (1 + η) > 0: |e| ≤ eps / 2, and ζ = ϕ - u is a
+# difference of floats, so η = di ϕ / ζ ≤ 2 di / eps; the roots always exist
+use_sqrt_hess_oracles(arr_dim::Int, cone::HypoRootdetTri) = (arr_dim >= cone.dim)
+
+# the roots of HypoGeoMean in the frame whitened by W = U'U: with Y = U⁻ᴴ Q U⁻¹, the
+# diagonal of Y takes the variance root with uniform powers and its off-diagonal part
+# the scale sqrt(1 + η), applied through smat_to_svec!'s off-diagonal factor
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoRootdetTri{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    α = fill!(view(cone.tempw, 1:(cone.d)), cone.di)
+    D = 1 + cone.η
+    σ = sqrt(first(variance_root_data(α, true, D)))
+    rt2D = cone.rt2 * sqrt(D)
+    Y = cone.mat2
+    FU = cone.fact_W.U
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @views svec_to_smat!(Y, arr[2:end, j], cone.rt2)
+        copytri!(Y, 'U', true)
+        rdiv!(Y, FU)
+        ldiv!(FU', Y)
+        Y_diag = view(Y, diagind(Y))
+        ā = _dot2(α, Y_diag)
+        prod[1, j] = (fma(cone.ϕ, ā[1], -p) + cone.ϕ * ā[2]) / cone.ζ
+        variance_root_prod!(Y_diag, Y_diag, ā, true, D, σ)
+        @views smat_to_svec!(prod[2:end, j], Y, rt2D)
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoRootdetTri{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    α = fill!(view(cone.tempw, 1:(cone.d)), cone.di)
+    D = 1 + cone.η
+    (σ2, e) = variance_root_data(α, true, D)
+    σ = sqrt(σ2)
+    rt2Di = cone.rt2 / sqrt(D)
+    C = cone.mat2
+    FU = cone.fact_W.U
+
+    @inbounds for j in 1:size(arr, 2)
+        b = arr[1, j]
+        # Σ diag(U C Uᴴ + b ϕ α I) = x'(b, C) + ζ b + ϕ b e, read before prod overwrites arr
+        @views sumb = first(_dot2(cone.point, arr[:, j])) + (cone.ζ + cone.ϕ * e) * b
+        @views svec_to_smat!(C, arr[2:end, j], cone.rt2)
+        copytri!(C, 'U', true)
+        rmul!(C, FU')
+        lmul!(FU, C)
+        C_diag = view(C, diagind(C))
+        @. C_diag += b * cone.ϕ * α
+        variance_root_inv_adj!(C_diag, C_diag, sumb, α, true, D, σ)
+        @views smat_to_svec!(prod[2:end, j], C, rt2Di)
+        prod[1, j] = -cone.ζ * b
+    end
+
+    return prod
+end
+
 function pretty_name(cone::HypoRootdetTri)
     realorcomplex = cone.is_complex ? "complex " : "real "
     dualorprimal = use_dual_barrier(cone) ? "dual " : ""

@@ -401,6 +401,59 @@ function local_norm_errors(
     )
 end
 
+# near the boundary, the square root oracles keep logarithmic homogeneity:
+# |S x|² = x'Hx = ν and |S⁻ᵀ g|² = g'H⁻¹g = ν
+function test_sqrt_hess_homogeneity(cone::Cones.Cone{T}, point::Vector{T}) where {T}
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    g = Cones.grad(cone)
+    dim = length(point)
+    @test Cones.use_sqrt_hess_oracles(dim, cone)
+    Cones.use_sqrt_hess_oracles(dim, cone) || return
+    nu = Cones.get_nu(cone)
+    tol = sqrt(eps(T))
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(point), point, cone)) ≈ nu rtol = tol
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(point), g, cone)) ≈ nu rtol = tol
+    return
+end
+
+# r'H r2, or r'H⁻¹r2, at x for a BigFloat twin given the cone's own rounded powers by
+# setpow!, at a precision that covers the cancellation near the boundary
+function big_quad_form(
+    cone::Cones.Cone{T},
+    cone_big,
+    setpow!,
+    x,
+    r,
+    r2 = r;
+    inv = false,
+) where {T}
+    return setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        setpow!(cone_big)
+        Cones.load_point(cone_big, big.(x))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = (inv ? Cones.inv_hess(cone_big) : Cones.hess(cone_big))
+        return dot(big.(r), H * big.(r2))
+    end
+end
+
+# the Gram entry (S a)'(S b) that QRChol forms, against a'Hb for the cone's rounded powers
+function test_sqrt_gram(cone::Cones.Cone{T}, cone_big, setpow!, x, a, b) where {T}
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(length(x), cone)
+    H(r, r2) = big_quad_form(cone, cone_big, setpow!, x, r, r2)
+    Sa = big.(Cones.sqrt_hess_prod!(zero(a), a, cone))
+    Sb = big.(Cones.sqrt_hess_prod!(zero(b), b, cone))
+    @test abs(dot(Sa, Sb) - H(a, b)) <= sqrt(eps(T) * H(a, a) * H(b, b))
+    return
+end
+
 # real Ps for WSOS cones, use unit box domain
 function rand_interp(num_vars::Int, halfdeg::Int, T::Type{<:Real})
     Random.seed!(1)
@@ -707,6 +760,32 @@ function test_oracles(C::Type{Cones.GeneralizedPower{T}}) where {T}
     for (du, dw) in [(2, 1), (3, 2), (4, 1), (2, 4)]
         test_oracles(C(rand_powers(T, du), dw))
     end
+    # gap cbrt(eps): the slack's relative rounding error ~eps^(2/3) is below sqrt(eps)
+    δ = cbrt(eps(T))
+    test_sqrt_hess_homogeneity(C(T[1, 1], 1), T[1, 1, 1 - δ])
+    test_sqrt_hess_homogeneity(C(T[1, 2], 2), vcat(ones(T, 2), fill(sqrt((1 - δ) / 2), 2)))
+    # at w = 0, as at the initial point
+    cone = C(T[1, 1], 1)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[1, 1, 0])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    r = T[1, 2, 3]
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈
+          dot(r, Cones.hess_prod!(zero(r), r, cone))
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈
+          dot(r, Cones.inv_hess_prod!(zero(r), r, cone))
+    # the rounded powers sum to 1 + e, and the roots are those of their Hessian
+    cone = C(T[1, 6, 15], 1)
+    x = T[1, 1, 1, 1 - eps(T)]
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(4, cone)
+    cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 3), 1)
+    ref = big_quad_form(cone, cone_big, c -> (c.α .= cone.α), x, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ ref rtol = sqrt(eps(T))
 end
 
 function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
@@ -741,6 +820,22 @@ function test_oracles(C::Type{Cones.HypoPowerMean{T}}) where {T}
     for dw in [15, 40, 100]
         test_oracles(C(rand_powers(T, dw)), init_tol = 1e-1, init_only = true)
     end
+    test_sqrt_hess_homogeneity(C(T[1, 2]), T[1 - cbrt(eps(T)), 1, 1])
+    # the slack row's cancellation carries the low part of α'(q ./ w)
+    h = eps(T)^(T(3) / 4)
+    cone = C(T[1, 6, 15])
+    cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 3))
+    a = ones(T, 4)
+    b = T[-h, 0, 0, 0]
+    test_sqrt_gram(cone, cone_big, c -> (c.α .= cone.α), T[1 - h, 1, 1, 1], a, b)
+    # powers whose rounded sum exceeds 1, where the Hessian is indefinite: no roots
+    t = eps(T) / 2
+    cone = C(vcat(one(T), fill(t, 13)))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, vcat(1 - 3t, ones(T, 14)))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.use_sqrt_hess_oracles(15, cone)
 end
 
 function test_barrier(C::Type{Cones.HypoPowerMean{T}}) where {T}
@@ -765,10 +860,24 @@ function show_time_alloc(C::Type{Cones.HypoPowerMean{T}}) where {T}
 end
 
 # HypoGeoMean
-function test_oracles(C::Type{<:Cones.HypoGeoMean})
+function test_oracles(C::Type{Cones.HypoGeoMean{T}}) where {T}
     for dw in [1, 2, 5]
         test_oracles(C(1 + dw))
     end
+    test_sqrt_hess_homogeneity(C(3), T[1 - cbrt(eps(T)), 1, 1])
+    # the inverse root's conservation sum, along a direction whose terms nearly cancel
+    h = eps(T)^(T(3) / 4)
+    x = T[1 - h, 1, 1]
+    b = T(1.1) / h
+    r = T[b, 1 - b / 2, 1 - b / 2]
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    cone_big = Cones.HypoGeoMean{BigFloat}(3)
+    ref = big_quad_form(cone, cone_big, c -> (c.di = cone.di), x, r; inv = true)
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
 end
 
 function test_barrier(C::Type{<:Cones.HypoGeoMean})
@@ -787,6 +896,22 @@ function test_oracles(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
     for dW in [1, 2, 4]
         test_oracles(C(1 + Cones.svec_length(R, dW)))
     end
+    W = Matrix{R}(I, 2, 2)
+    point = vcat(
+        1 - cbrt(eps(T)),
+        Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 2)), W, sqrt(T(2))),
+    )
+    test_sqrt_hess_homogeneity(C(length(point)), point)
+    # the slack row's cancellation carries the low part of the whitened trace
+    h = eps(T)^(T(3) / 4)
+    sv(M) = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 3)), M, sqrt(T(2)))
+    x = vcat(1 - h, sv(Matrix{R}(I, 3, 3)))
+    cone = C(length(x))
+    cone_big =
+        Cones.HypoRootdetTri{BigFloat, R == T ? BigFloat : Complex{BigFloat}}(length(x))
+    a = vcat(T(0.1), sv(Matrix{R}(T(0.1) * I, 3, 3)))
+    b = vcat(-h, zeros(T, length(x) - 1))
+    return test_sqrt_gram(cone, cone_big, c -> (c.di = cone.di), x, a, b)
 end
 
 function test_barrier(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}

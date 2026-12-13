@@ -248,6 +248,35 @@ function inv_hess_prod!(
     return prod
 end
 
+# the roots exist iff σ² > 0, which can fail within rounding of the boundary when Σ α > 1
+function use_sqrt_hess_oracles(arr_dim::Int, cone::HypoPowerMean)
+    arr_dim >= cone.dim || return false
+    return first(variance_root_data(cone.α, true, _hypopowermean_D(cone))) > 0
+end
+
+_hypopowermean_D(cone::HypoPowerMean) = (@. cone.tempw2 = 1 + cone.ϕ / cone.ζ * cone.α)
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoPowerMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    @views w = cone.point[2:end]
+    D = _hypopowermean_D(cone)
+    return hypomean_sqrt_hess_prod!(prod, arr, w, cone.ϕ, cone.ζ, cone.α, D)
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoPowerMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    D = _hypopowermean_D(cone)
+    return hypomean_inv_sqrt_hess_prod!(prod, arr, cone.point, cone.ϕ, cone.ζ, cone.α, D)
+end
+
 function dder3(cone::HypoPowerMean{T}, dir::AbstractVector{T}) where {T <: Real}
     @assert cone.grad_updated
     @views w = cone.point[2:end]
