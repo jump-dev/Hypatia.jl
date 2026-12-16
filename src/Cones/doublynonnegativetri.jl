@@ -80,46 +80,27 @@ get_nu(cone::DoublyNonnegativeTri) = cone.dim
 function set_initial_point!(arr::AbstractVector{T}, cone::DoublyNonnegativeTri{T}) where {T}
     side = cone.side
 
-    # for small side dimension, use closed-form solutions
     if side == 1
         on_diag = off_diag = one(T)
-    elseif side == 2
-        (on_diag, off_diag) = (sqrt(T(5)) / 2, inv(cone.rt2))
     else
+        # By symmetry the center s = -grad(s) is the matrix b((1 + t)I + 11') for scalars
+        # b, t > 0, whose inverse is explicit. Eliminating b from the two equations leaves
+        # f(t) = t^3 + (side + 4)t^2 + (3side + 1)t - 2 = 0, with off_diag = sqrt(2) b =
+        # sqrt(1 - 2 / ((1 + t)(side + 1 + t))) and on_diag = (2 + t)b. The function f is
+        # increasing and convex for t > 0 and positive at 2 / (3side + 1), so Newton's
+        # method decreases monotonically from there to its unique positive root. Stop
+        # at the first iterate that does not decrease (reached in rounding error).
         n = T(side)
-        d = T(cone.dim)
-        # root of this polynomial gives off-diagonal
-        p1 = [-n - 1, 0, n^2 + n + 7, 0, -2 * n^2 - 8, 0, n^2]
-        # fallback values
-        (on_diag, off_diag) = (n + 1, one(T))
-        found_soln = false
-        for offd_try in PolynomialRoots.roots(p1)
-            offd_real = real(offd_try)
-            # TODO this poly seems to always have real roots, prove
-            if offd_real > 0
-                # get trial point on the diagonal
-                temp = d - (d - n) * abs2(offd_real)
-                if temp > sqrt(eps(T))
-                    ond_try = sqrt(temp / n)
-                    denom =
-                        abs2(ond_try) + (n - 2) / cone.rt2 * ond_try * offd_real -
-                        (n - 1) * abs2(offd_real) / 2
-                    # check s = -g(s) conditions
-                    if ond_try * cone.rt2 + (n - 2) * offd_real ≈
-                       ond_try * denom * cone.rt2 && denom ≈ abs2(offd_real) * (denom + 1)
-                        (on_diag, off_diag) = (ond_try, offd_real)
-                        found_soln = true
-                        break
-                    end
-                end
-            end
+        a = n + 4
+        d = 3n + 1
+        t = 2 / d
+        while true
+            next = (2 + t^2 * (a + 2t)) / (d + t * (2a + 3t))
+            next < t || break
+            t = next
         end
-        if !found_soln
-            @warn(
-                "initial point inaccurate for DoublyNonnegativeTri " *
-                "cone dimension $(cone.dim)"
-            )
-        end
+        off_diag = sqrt(1 - 2 / ((1 + t) * (n + 1 + t)))
+        on_diag = (2 + t) * off_diag / cone.rt2
     end
 
     arr .= off_diag

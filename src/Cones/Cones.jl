@@ -15,7 +15,6 @@ using LinearAlgebra
 import LinearAlgebra.copytri!
 import LinearAlgebra.HermOrSym
 import LinearAlgebra.BlasReal
-import PolynomialRoots
 using SparseArrays
 import Hypatia.RealOrComplex
 import Hypatia.USE_GPL_LIBS
