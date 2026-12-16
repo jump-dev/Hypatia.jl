@@ -275,35 +275,27 @@ function dder3(cone::HypoPerLog{T}, dir::AbstractVector{T}) where {T <: Real}
     return dder3
 end
 
+# r = -d * u / v is the unique root in (1, 6) of the increasing, concave residual f below;
+# in exact arithmetic each Newton step from r = 1 at least squares the relative error, so
+# ceil(log2(precision)) + 2 steps suffice, and every r >= 1 maps to an interior point
 function get_central_ray_hypoperlog(d::T) where {T <: AbstractFloat}
-    v = 0.553978 + 0.251124 / d
+    h = inv(d)
+    r = one(T)
     tol = sqrt(eps(T))
-    maxiter = 2ceil(log2(-log2(tol)))
-    counter = 0
-    while counter < maxiter
-        counter += 1
-        step = _newton_ratio_log(v, d)
-        v -= step
-        if abs(step) < tol
+    for _ in 1:(ceil(Int, log2(precision(T))) + 2)
+        a = 1 + h * r
+        p = a^2 + r
+        f = h^2 * r - inv(r) + log(p / 2) - 1
+        df = h^2 + inv(r)^2 + (1 + 2 * h * a) / p
+        step = f / df
+        r -= step
+        if abs(step) <= tol * r
             break
         end
     end
-    counter == maxiter && error("Failed to compute initial point.")
-    u = v * d / 2 - sqrt(2 + v^2 * (d^2 / 4 - 1))
-    w = sqrt(1 - u * v)
-    return (u, v, w)
-end
-
-function _newton_ratio_log(v, d)
-    rt = sqrt(2 + v^2 * (d^2 / 4 - 1))
-    u = v * d / 2 - rt
-    f = v^2 - 1 + u * v * d * (log((1 - u * v) / v^2) / 2 - 1)
-    du = d / 2 - v * (d^2 / 4 - 1) / rt
-    df =
-        2 * v +
-        d * (v * du + u) * (log((1 - u * v) / v^2) / 2 - 1) +
-        u * d * (-2 + u * v - v^2 * du) / (2 - 2 * u * v)
-    return f / df
+    v = sqrt(2 / (1 + r + (h * r)^2))
+    u = -h * r * v
+    return (u, v, sqrt(1 - u * v))
 end
 
 pretty_name(cone::HypoPerLog) = (use_dual_barrier(cone) ? "dual " : "") * "sum-log"
