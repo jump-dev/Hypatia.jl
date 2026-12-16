@@ -214,6 +214,11 @@ function update_inv_hess(cone::HypoPerLog)
     return cone.inv_hess
 end
 
+# the u entry ζ² p + (ϕ - d) c2 + v t of the inverse Hessian product, where t is the trace
+# of the computed (v, W) block; fused so that the products ζ (ζ p) and (ϕ - d) c2 are not
+# rounded, so neither overflows before they cancel
+hypoperlog_u_entry(ζ, p, ϕd, c2, vt) = fma(ζ, ζ * p, fma(ϕd, c2, vt))
+
 function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
     @assert cone.grad_updated
     v = cone.point[2]
@@ -231,13 +236,15 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Hyp
         q = arr[2, j]
         @. @views rw = arr[3:end, j] * w
 
-        trrw = sum(rw)
-        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + trrw) / c1
+        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + sum(rw)) / c1
         c3 = (c2 + ζ * v * p) / ζv
-
-        prod[1, j] = ζ * ((v * (d * p * v + trrw) - d * c2) / ζv + ζ * p) + ϕ * c2
-        prod[2, j] = c2
         @. prod[3:end, j] = (c3 + ζζvi * rw) * w
+        prod[2, j] = c2
+        # c2 and the first entry share the products rᵢ wᵢ, and the first entry sums the
+        # block entries c3 + ζ / (ζ + v) rᵢ wᵢ, so the terms of size v / ζ cancel within
+        # each entry before the sum
+        trY = sum(i -> c3 + ζζvi * rw[i], eachindex(rw))
+        prod[1, j] = hypoperlog_u_entry(ζ, p, ϕ - d, c2, v * trY)
     end
 
     return prod
