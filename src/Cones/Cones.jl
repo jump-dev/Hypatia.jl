@@ -220,21 +220,33 @@ end
 
 # weighted-variance root: for positive weights α, d > 0 and β ≥ 0, with D = d + β α and
 # q = α ./ sqrt.(D), R = (I - β q q' / (1 + σ)) Diagonal(sqrt.(D)) satisfies
-# R'R = Diagonal(d) + β (Diagonal(α) - α α') when σ² = 1 - β q'q > 0; d and D may be scalars.
-# The weights sum to 1 only up to rounding, Σ α = 1 + e, so σ² = Σ α d / D - e; returns (σ², e)
+# R'R = Diagonal(d) + β (Diagonal(α) - α α') when σ² = 1 - β q'q > 0; d may be a
+# scalar. The weights sum to 1 only up to rounding, Σ α = 1 + e, so σ² = Σ α d / D - e;
+# returns (σ², e)
 function variance_root_data(α, d, D)
     e = _sum_minus_one(α)
     return (_bsum((α_i, d_i, D_i) -> α_i * d_i / D_i, α, d, D) - e, e)
 end
 
-# Σ α - 1, from a compensated sum within a few ulps of 1, so subtracting 1 is exact
+# (t, err) with s + a = t + err exactly (Knuth's TwoSum)
+function _two_sum(s::T, a::T) where {T <: Real}
+    t = s + a
+    z = t - s
+    return (t, (s - (t - z)) + (a - z))
+end
+
+# the pair (s, c) plus a + r, renormalized so c stays within half an ulp of s: each step
+# rounds only c + err + r, so n steps leave an error of about n eps² max |s|
+function _add2(s::T, c::T, a::T, r::T = zero(T)) where {T <: Real}
+    (s, err) = _two_sum(s, a)
+    return _two_sum(s, c + (err + r))
+end
+
+# Σ α - 1 from the pair sum (s, c), where s - 1 is exact for s near 1
 function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
     s = c = zero(T)
     @inbounds for a in α
-        t = s + a
-        z = t - s
-        c += (s - (t - z)) + (a - z)
-        s = t
+        (s, c) = _add2(s, c, a)
     end
     return (s - 1) + c
 end
@@ -257,53 +269,60 @@ end
 
 _bsum(f, args...) = sum(Broadcast.instantiate(Broadcast.broadcasted(f, args...)))
 
-# x'real(y) with compensated accuracy (Ogita, Rump and Oishi's Dot2), as the pair (hi, lo)
-function _dot2(x::AbstractVector{T}, y::AbstractVector) where {T <: Real}
-    s = c = zero(T)
+# x0 y0 + x'y with compensated accuracy (Ogita, Rump and Oishi's Dot2), as the pair
+# (hi, lo), each product added with its remainder by _add2
+function _dot2(
+    x::AbstractVector{T},
+    y::AbstractVector{T},
+    x0::T = zero(T),
+    y0::T = zero(T),
+) where {T <: Real}
+    s = x0 * y0
+    c = fma(x0, y0, -s)
     @inbounds for i in eachindex(x, y)
-        y_i = real(y[i])
-        p = x[i] * y_i
-        ep = fma(x[i], y_i, -p)
-        t = s + p
-        z = t - s
-        c += ((s - (t - z)) + (p - z)) + ep
-        s = t
+        p = x[i] * y[i]
+        (s, c) = _add2(s, c, p, fma(x[i], y[i], -p))
     end
-    hi = s + c
-    return (hi, c - (hi - s))
+    return (s, c)
 end
 
-# roots for HypoPowerMean and HypoGeoMean, F = -log(ϕ - u) - Σ log w with ϕ = Π w^α and
-# ζ = ϕ - u: S (p, q) = ((ϕ α'(q ./ w) - p) / ζ, R (q ./ w)) and
-# S⁻ᵀ (b, c) = (-ζ b, R⁻ᵀ (w .* c + b ϕ α)), with R the variance root for d = 1,
-# β = ϕ / ζ and D = 1 .+ β α
-function hypomean_sqrt_hess_prod!(prod, arr, w, ϕ, ζ, α, D)
-    σ = sqrt(first(variance_root_data(α, true, D)))
-    @inbounds for j in 1:size(arr, 2)
-        a1 = arr[1, j]
-        @views prod_w = prod[2:end, j]
-        @views @. prod_w = arr[2:end, j] / w
-        ā = _dot2(α, prod_w)
-        prod[1, j] = (fma(ϕ, ā[1], -a1) + ϕ * ā[2]) / ζ
-        variance_root_prod!(prod_w, prod_w, ā, true, D, σ)
-    end
-    return prod
+# v = p ./ u, and α'v as a pair (hi, lo) with the remainder α'(p ./ u - v) of the rounded
+# quotients; v may alias p
+function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
+    r = _bsum((α_i, p_i, u_i) -> α_i * fma(-(p_i / u_i), u_i, p_i) / u_i, α, p, u)
+    @. v = p / u
+    return (_dot2(α, v)..., r)
 end
 
-function hypomean_inv_sqrt_hess_prod!(prod, arr, x, ϕ, ζ, α, D)
-    @views w = x[2:end]
-    (σ2, e) = variance_root_data(α, true, D)
-    σ = sqrt(σ2)
-    @inbounds for j in 1:size(arr, 2)
-        b = arr[1, j]
-        # Σ (w .* c + b ϕ α) = x'(b, c) + ζ b + ϕ b e, read before prod overwrites arr
-        @views sumb = first(_dot2(x, arr[:, j])) + (ζ + ϕ * e) * b
-        @views prod_w = prod[2:end, j]
-        @views @. prod_w = w * arr[2:end, j] + b * ϕ * α
-        variance_root_inv_adj!(prod_w, prod_w, sumb, α, true, D, σ)
-        prod[1, j] = -ζ * b
-    end
-    return prod
+# the multiple a of x that the uniform-power cones' forward roots remove from h for the slack
+# row, so radial directions do not cancel there (HypoGeoMean removes it from all of h): the
+# value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
+# indexed by idxs, so h - a x grows none of those entries
+function radial_multiple(x::AbstractVector{T}, h::AbstractVector{T}, idxs) where {T <: Real}
+    (lo, hi) = extrema(i -> h[i] / x[i], Iterators.filter(i -> !iszero(x[i]), idxs))
+    return clamp(zero(T), lo, hi)
+end
+
+# (ϕ (m + m_lo) - p) / (ϕ - u), scaled by powers of two so ζ = ϕ - u is finite, in [0.5, 1)
+function _slack_quotient(ϕ::T, m::T, p::T, u::T, m_lo::T = zero(T)) where {T <: Real}
+    k = -exponent(max(ϕ, abs(u))) - 1
+    ζ = ldexp(ϕ, k) - ldexp(u, k)
+    k2 = -exponent(ζ) - 1
+    ϕ = ldexp(ϕ, k + k2)
+    return (fma(ϕ, m, -ldexp(p, k + k2)) + ϕ * m_lo) / ldexp(ζ, k2)
+end
+
+# (ϕ b₁ + Σᵢ₌₂ xᵢ bᵢ) / d, the mean part of the uniform-power cones' inverse root, whose
+# terms can cancel
+function uniform_dual_mean(cone::Cone, b::AbstractVector, d::Int)
+    @views first(_dot2(cone.point[2:end], b[2:end], cone.ϕ, b[1])) / d
+end
+
+# the midpoint of the range of real(v); subtracted before a mean, the mean sums small
+# residuals rather than nearly equal large values
+function midrange(v::AbstractVector)
+    (lo, hi) = extrema(real, v)
+    return lo / 2 + hi / 2
 end
 
 update_hess_aux(cone::Cone) = nothing

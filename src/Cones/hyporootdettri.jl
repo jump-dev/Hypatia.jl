@@ -288,7 +288,8 @@ function inv_hess_prod!(
         hermitianpart!(w_aux)
         @views prod_w = prod[2:end, j]
         smat_to_svec!(prod_w, w_aux, cone.rt2)
-        axpby!(c3 - θi * di * c2, w, θi, prod_w)
+        c4 = di * c2
+        @. prod_w = c3 * w + θi * (prod_w - c4 * w)
     end
 
     return prod
@@ -335,39 +336,49 @@ function dder3(cone::HypoRootdetTri{T}, dir::AbstractVector{T}) where {T <: Real
     return dder3
 end
 
-# with uniform powers σ² = (1 - e η) / (1 + η) > 0: |e| ≤ eps / 2, and ζ = ϕ - u is a
-# difference of floats, so η = di ϕ / ζ ≤ 2 di / eps; the roots always exist
-use_sqrt_hess_oracles(arr_dim::Int, cone::HypoRootdetTri) = (arr_dim >= cone.dim)
+# with A = U⁻ᴴ R U⁻¹ (W = UᴴU), m = tr(A) / d, χ = (ϕ m - p) / ζ and θ = 1 + η:
+# H = S'S for S (p, R) = (χ, m I + sqrt(θ) (A - m I)), and S⁻ᵀ (b, B) =
+# (-ζ b, t I + (C - tr(C) I / d) / sqrt(θ)), where C = U B Uᴴ and t = (ϕ b + ⟨W, B⟩) / d,
+# in svec coordinates. The forward root whitens R as given: removing a multiple of W first,
+# as HypoGeoMean does, would round entries of R correlated with W, and this whitening
+# (unlike HypoGeoMean's division by each wᵢ) amplifies that rounding by up to cond(W). It
+# takes χ = a + (ϕ ⟨W⁻¹, R - a W⟩ / d - (p - a u)) / ζ for a = radial_multiple(x, (p, R)),
+# so radial directions do not cancel in the slack row
+use_sqrt_hess_oracles(::Int, cone::HypoRootdetTri) = true
 
-# the roots of HypoGeoMean in the frame whitened by W = U'U: with Y = U⁻ᴴ Q U⁻¹, the
-# diagonal of Y takes the variance root with uniform powers and its off-diagonal part
-# the scale sqrt(1 + η), applied through smat_to_svec!'s off-diagonal factor
+# store m I + scale (B - mean_B I) in svec coordinates
+function _rootdet_pack!(out, B, mean_B, m, scale, rt2)
+    @inbounds for i in diagind(B)
+        B[i] = fma(scale, real(B[i]) - mean_B, m)
+    end
+    return smat_to_svec!(out, B, rt2 * scale)
+end
+
 function sqrt_hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
     cone::HypoRootdetTri{T},
 ) where {T <: Real}
     @assert cone.grad_updated
-    α = fill!(view(cone.tempw, 1:(cone.d)), cone.di)
-    D = 1 + cone.η
-    σ = sqrt(first(variance_root_data(α, true, D)))
-    rt2D = cone.rt2 * sqrt(D)
-    Y = cone.mat2
-    FU = cone.fact_W.U
-
-    @inbounds for j in 1:size(arr, 2)
-        p = arr[1, j]
-        @views svec_to_smat!(Y, arr[2:end, j], cone.rt2)
-        copytri!(Y, 'U', true)
-        rdiv!(Y, FU)
-        ldiv!(FU', Y)
-        Y_diag = view(Y, diagind(Y))
-        ā = _dot2(α, Y_diag)
-        prod[1, j] = (fma(cone.ϕ, ā[1], -p) + cone.ϕ * ā[2]) / cone.ζ
-        variance_root_prod!(Y_diag, Y_diag, ā, true, D, σ)
-        @views smat_to_svec!(prod[2:end, j], Y, rt2D)
+    x = cone.point
+    U = cone.fact_W.U
+    B = cone.mat2
+    # u and the diagonal of W in svec coordinates
+    idxs = Iterators.flatten((1:1, (1 + svec_length(eltype(B), i) for i in 1:(cone.d))))
+    rtθ = sqrt(1 + cone.η)
+    @views for j in axes(arr, 2)
+        a = radial_multiple(x, arr[:, j], idxs)
+        @. cone.tempw = fma(-a, x[2:end], arr[2:end, j])
+        m = dot(cone.Wi_vec, cone.tempw) / cone.d
+        prod[1, j] = a + _slack_quotient(cone.ϕ, m, fma(-a, x[1], arr[1, j]), x[1])
+        svec_to_smat!(B, arr[2:end, j], cone.rt2)
+        copytri!(B, 'U', true)
+        rdiv!(B, U)
+        ldiv!(U', B)
+        hermitianpart!(B)
+        m = real(tr(B)) / cone.d
+        _rootdet_pack!(prod[2:end, j], B, m, m, rtθ, cone.rt2)
     end
-
     return prod
 end
 
@@ -377,29 +388,21 @@ function inv_sqrt_hess_prod!(
     cone::HypoRootdetTri{T},
 ) where {T <: Real}
     @assert cone.grad_updated
-    α = fill!(view(cone.tempw, 1:(cone.d)), cone.di)
-    D = 1 + cone.η
-    (σ2, e) = variance_root_data(α, true, D)
-    σ = sqrt(σ2)
-    rt2Di = cone.rt2 / sqrt(D)
-    C = cone.mat2
-    FU = cone.fact_W.U
-
-    @inbounds for j in 1:size(arr, 2)
-        b = arr[1, j]
-        # Σ diag(U C Uᴴ + b ϕ α I) = x'(b, C) + ζ b + ϕ b e, read before prod overwrites arr
-        @views sumb = first(_dot2(cone.point, arr[:, j])) + (cone.ζ + cone.ϕ * e) * b
-        @views svec_to_smat!(C, arr[2:end, j], cone.rt2)
-        copytri!(C, 'U', true)
-        rmul!(C, FU')
-        lmul!(FU, C)
-        C_diag = view(C, diagind(C))
-        @. C_diag += b * cone.ϕ * α
-        variance_root_inv_adj!(C_diag, C_diag, sumb, α, true, D, σ)
-        @views smat_to_svec!(prod[2:end, j], C, rt2Di)
-        prod[1, j] = -cone.ζ * b
+    U = cone.fact_W.U
+    B = cone.mat2
+    rtθi = inv(sqrt(1 + cone.η))
+    @views for j in axes(arr, 2)
+        t = uniform_dual_mean(cone, arr[:, j], cone.d)
+        svec_to_smat!(B, arr[2:end, j], cone.rt2)
+        copytri!(B, 'U', true)
+        rmul!(B, U')
+        lmul!(U, B)
+        hermitianpart!(B)
+        @views B[diagind(B)] .-= midrange(B[diagind(B)])
+        m = real(tr(B)) / cone.d
+        prod[1, j] = -cone.ζ * arr[1, j]
+        _rootdet_pack!(prod[2:end, j], B, m, t, rtθi, cone.rt2)
     end
-
     return prod
 end
 

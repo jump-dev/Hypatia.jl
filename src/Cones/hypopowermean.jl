@@ -249,11 +249,15 @@ function inv_hess_prod!(
 end
 
 # the roots exist iff σ² > 0, which can fail within rounding of the boundary when Σ α > 1
-function use_sqrt_hess_oracles(arr_dim::Int, cone::HypoPowerMean)
-    arr_dim >= cone.dim || return false
+function use_sqrt_hess_oracles(::Int, cone::HypoPowerMean)
+    @assert cone.grad_updated
     return first(variance_root_data(cone.α, true, _hypopowermean_D(cone))) > 0
 end
 
+# F = -log(ϕ - u) - Σ log w with ϕ = Π w^α and ζ = ϕ - u:
+# S (p, q) = ((ϕ α'(q ./ w) - p) / ζ, R (q ./ w)) and
+# S⁻ᵀ (b, c) = (-ζ b, R⁻ᵀ (w .* c + b ϕ α)), with R the variance root for d = 1,
+# β = ϕ / ζ and D = 1 .+ β α
 _hypopowermean_D(cone::HypoPowerMean) = (@. cone.tempw2 = 1 + cone.ϕ / cone.ζ * cone.α)
 
 function sqrt_hess_prod!(
@@ -263,8 +267,17 @@ function sqrt_hess_prod!(
 ) where {T <: Real}
     @assert cone.grad_updated
     @views w = cone.point[2:end]
+    (ϕ, u, α) = (cone.ϕ, cone.point[1], cone.α)
     D = _hypopowermean_D(cone)
-    return hypomean_sqrt_hess_prod!(prod, arr, w, cone.ϕ, cone.ζ, cone.α, D)
+    σ = sqrt(first(variance_root_data(α, true, D)))
+    @inbounds for j in 1:size(arr, 2)
+        a1 = arr[1, j]
+        @views prod_w = prod[2:end, j]
+        @views (ā, ā_lo, r) = _quotient_dot2!(prod_w, α, arr[2:end, j], w)
+        prod[1, j] = _slack_quotient(ϕ, ā, a1, u, ā_lo + r)
+        variance_root_prod!(prod_w, prod_w, (ā, ā_lo), true, D, σ)
+    end
+    return prod
 end
 
 function inv_sqrt_hess_prod!(
@@ -273,8 +286,21 @@ function inv_sqrt_hess_prod!(
     cone::HypoPowerMean{T},
 ) where {T <: Real}
     @assert cone.grad_updated
+    @views w = cone.point[2:end]
+    (ϕ, ζ, α) = (cone.ϕ, cone.ζ, cone.α)
     D = _hypopowermean_D(cone)
-    return hypomean_inv_sqrt_hess_prod!(prod, arr, cone.point, cone.ϕ, cone.ζ, cone.α, D)
+    (σ2, e) = variance_root_data(α, true, D)
+    σ = sqrt(σ2)
+    @inbounds for j in 1:size(arr, 2)
+        b = arr[1, j]
+        # Σ (w .* c + b ϕ α) = ϕ b + w'c + ϕ b e, read before prod overwrites arr
+        @views sumb = first(_dot2(w, arr[2:end, j], ϕ, b)) + ϕ * b * e
+        @views prod_w = prod[2:end, j]
+        @views @. prod_w = w * arr[2:end, j] + b * ϕ * α
+        variance_root_inv_adj!(prod_w, prod_w, sumb, α, true, D, σ)
+        prod[1, j] = -ζ * b
+    end
+    return prod
 end
 
 function dder3(cone::HypoPowerMean{T}, dir::AbstractVector{T}) where {T <: Real}

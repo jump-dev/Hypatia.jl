@@ -42,9 +42,6 @@ mutable struct EpiNormInf{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     zti::Vector{T}
 
     s1::Vector{T}
-    s2::Vector{T}
-    w1::Vector{R}
-    w2::Vector{R}
 
     function EpiNormInf{T, R}(
         dim::Int;
@@ -79,11 +76,7 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     cone.zeta = zeros(T, d)
     cone.wumzi = zeros(R, d)
     cone.s1 = zeros(T, d)
-    cone.s2 = zeros(T, d)
-    cone.w1 = zeros(R, d)
-    if cone.is_complex
-        cone.w2 = zeros(R, d)
-    else
+    if !cone.is_complex
         cone.zti = zeros(T, d)
     end
     return cone
@@ -126,35 +119,43 @@ function is_dual_feas(cone::EpiNormInf{T}) where {T}
     return false
 end
 
-remul(a::T, b::T) where {T <: Real} = a * b
+remul(a::Real, b::Real) = a * b
 
 function remul(a::Complex{T}, b::Complex{T}) where {T <: Real}
     return (real(a) * real(b) + imag(a) * imag(b))
 end
 
-function update_grad(cone::EpiNormInf{T}) where {T}
+# One real coordinate or a consecutive real-imaginary pair per tail entry.
+Base.@propagate_inbounds function _inf_read(::Type{R}, arr, i, j) where {R}
+    if R <: Complex
+        return R(arr[2i, j], arr[2i + 1, j])
+    end
+    return arr[i + 1, j]
+end
+
+Base.@propagate_inbounds function _inf_write!(::Type{R}, arr, i, j, v) where {R}
+    if R <: Complex
+        arr[2i, j], arr[2i + 1, j] = reim(v)
+    else
+        arr[i + 1, j] = v
+    end
+    return
+end
+
+function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     @assert cone.is_feas
     u = cone.point[1]
-    w = cone.w
-    mu = cone.mu
-    zeta = cone.zeta
     g = cone.grad
-
-    @. mu = w / u
-    @. zeta = T(0.5) * (u - remul(mu, w))
-    cone.cu = (cone.d - 1) / u
-
-    g[1] = cone.cu - sum(inv, zeta)
-
-    if cone.is_complex
-        @. cone.w1 = mu / zeta
-        @views vec_copyto!(g[2:end], cone.w1)
-    else
-        @. g[2:end] = mu / zeta
+    @inbounds for i in 1:(cone.d)
+        w = cone.w[i]
+        m = cone.mu[i] = w / u
+        z = cone.zeta[i] = T(0.5) * (u - remul(m, w))
+        _inf_write!(R, g, i, 1, m / z)
     end
-
+    cone.cu = (cone.d - 1) / u
+    g[1] = cone.cu - sum(inv, cone.zeta)
     cone.grad_updated = true
-    return cone.grad
+    return g
 end
 
 function update_hess(cone::EpiNormInf)
@@ -199,56 +200,52 @@ end
 function hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
-    cone::EpiNormInf{T, T},
-) where {T}
+    cone::EpiNormInf{T, R},
+) where {T, R}
     @assert cone.grad_updated
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     u = cone.point[1]
     mu = cone.mu
     zeta = cone.zeta
-    s1 = cone.s1
 
     @inbounds for j in 1:size(prod, 2)
         p = arr[1, j]
-        @views r = arr[2:end, j]
-
         pui = p / u
-        @. s1 = (p - mu * r) / zeta
-
-        prod[1, j] = sum((s1[i] - pui) / zeta[i] for i in 1:(cone.d)) - cone.cu * pui
-
-        @. prod[2:end, j] = (r / u - s1 * mu) / zeta
+        c1 = zero(T)
+        for i in 1:(cone.d)
+            r = _inf_read(R, arr, i, j)
+            s1 = T((p - remul(mu[i], r)) / zeta[i])
+            c1 += (s1 - pui) / zeta[i]
+            _inf_write!(R, prod, i, j, (r / u - s1 * mu[i]) / zeta[i])
+        end
+        prod[1, j] = c1 - cone.cu * pui
     end
 
     return prod
 end
 
-function hess_prod!(
-    prod::AbstractVecOrMat,
-    arr::AbstractVecOrMat,
-    cone::EpiNormInf{T, Complex{T}},
-) where {T}
+function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     @assert cone.grad_updated
+    @assert length(dir) == cone.dim
     u = cone.point[1]
     mu = cone.mu
     zeta = cone.zeta
-    r = cone.w1
-    w2 = cone.w2
-    s1 = cone.s1
+    dder3 = cone.dder3
 
-    @inbounds for j in 1:size(prod, 2)
-        p = arr[1, j]
-        @views vec_copyto!(r, arr[2:end, j])
-
-        pui = p / u
-        @. s1 = (p - remul(mu, r)) / zeta
-
-        prod[1, j] = sum((s1[i] - pui) / zeta[i] for i in 1:(cone.d)) - cone.cu * pui
-
-        @. w2 = (r / u - s1 * mu) / zeta
-        @views vec_copyto!(prod[2:end, j], w2)
+    p = dir[1]
+    pui = p / u
+    c1 = zero(T)
+    @inbounds for i in 1:(cone.d)
+        r = _inf_read(R, dir, i, 1)
+        rui = r / u
+        s1 = T((p - remul(mu[i], r)) / zeta[i])
+        s2 = T(0.5 * (p * pui - remul(rui, r)) / zeta[i] - abs2(s1))
+        c1 += (s1 * pui + s2) / zeta[i]
+        _inf_write!(R, dder3, i, 1, (s1 * rui + s2 * mu[i]) / zeta[i])
     end
+    dder3[1] = -c1 - cone.cu * abs2(pui)
 
-    return prod
+    return dder3
 end
 
 function update_inv_hess_aux(cone::EpiNormInf)
@@ -317,6 +314,7 @@ function inv_hess_prod!(
     cone::EpiNormInf{T, T},
 ) where {T}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     u = cone.point[1]
     wumzi = cone.wumzi
 
@@ -339,81 +337,23 @@ function inv_hess_prod!(
     cone::EpiNormInf{T, Complex{T}},
 ) where {T}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     u = cone.point[1]
-    w = cone.w
     wumzi = cone.wumzi
     s1 = cone.s1
-    r = cone.w1
-    w2 = cone.w2
-
     @inbounds for j in 1:size(prod, 2)
-        p = arr[1, j]
-        @views vec_copyto!(r, arr[2:end, j])
-
-        @. s1 = remul(wumzi, r)
-
-        c1 = u * (p + sum(s1)) / cone.Zu
+        for i in 1:(cone.d)
+            s1[i] = remul(wumzi[i], _inf_read(Complex{T}, arr, i, j))
+        end
+        c1 = u * (arr[1, j] + sum(s1)) / cone.Zu
         prod[1, j] = c1
-
-        @. w2 = c1 * wumzi + cone.zeta * (u * r - s1 * w)
-        @views vec_copyto!(prod[2:end, j], w2)
+        for i in 1:(cone.d)
+            r = _inf_read(Complex{T}, arr, i, j)
+            v = c1 * wumzi[i] + cone.zeta[i] * (u * r - s1[i] * cone.w[i])
+            _inf_write!(Complex{T}, prod, i, j, v)
+        end
     end
-
     return prod
-end
-
-function dder3(cone::EpiNormInf{T, T}, dir::AbstractVector{T}) where {T}
-    @assert cone.grad_updated
-    u = cone.point[1]
-    mu = cone.mu
-    zeta = cone.zeta
-    rui = cone.w1
-    s1 = cone.s1
-    s2 = cone.s2
-    dder3 = cone.dder3
-
-    p = dir[1]
-    @views r = dir[2:end]
-
-    pui = p / u
-    @. rui = r / u
-    @. s1 = (p - mu * r) / zeta
-    @. s2 = 0.5 * (p * pui - rui * r) / zeta - abs2(s1)
-
-    @inbounds c1 = sum((s1[i] * pui + s2[i]) / zeta[i] for i in 1:(cone.d))
-    dder3[1] = -c1 - cone.cu * abs2(pui)
-
-    @. dder3[2:end] = (s1 * rui + s2 * mu) / zeta
-
-    return dder3
-end
-
-function dder3(cone::EpiNormInf{T, Complex{T}}, dir::AbstractVector{T}) where {T}
-    @assert cone.grad_updated
-    u = cone.point[1]
-    mu = cone.mu
-    zeta = cone.zeta
-    rui = cone.w1
-    r = w2 = cone.w2
-    s1 = cone.s1
-    s2 = cone.s2
-    dder3 = cone.dder3
-
-    p = dir[1]
-    @views vec_copyto!(r, dir[2:end])
-
-    pui = p / u
-    @. rui = r / u
-    @. s1 = (p - remul(mu, r)) / zeta
-    @. s2 = 0.5 * (p * pui - remul(rui, r)) / zeta - abs2(s1)
-
-    @inbounds c1 = sum((s1[i] * pui + s2[i]) / zeta[i] for i in 1:(cone.d))
-    dder3[1] = -c1 - cone.cu * abs2(pui)
-
-    @. w2 = (s1 * rui + s2 * mu) / zeta
-    @views vec_copyto!(dder3[2:end], w2)
-
-    return dder3
 end
 
 function alloc_hess!(cone::EpiNormInf{T, T}) where {T <: Real}
