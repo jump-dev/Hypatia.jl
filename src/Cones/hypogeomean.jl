@@ -231,6 +231,55 @@ function inv_hess_prod!(
     return prod
 end
 
+# with exponent 1/d, H = S'S for S (p, q) = (χ, m + sqrt(θ) (r - m)), where r = q ./ w,
+# m = mean(r), χ = (ϕ m - p) / ζ and θ = 1 + η, and S⁻ᵀ (b, c) =
+# (-ζ b, t + (v - mean(v)) / sqrt(θ)), where v = w .* c and t = (ϕ b + w'c) / d. These are
+# the HypoRootdetTri roots for diagonal W. The forward root first removes
+# radial_multiple(x, (p, q)) x
+use_sqrt_hess_oracles(::Int, cone::HypoGeoMean) = true
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoGeoMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    x = cone.point
+    @views w = x[2:end]
+    r = cone.tempw
+    rtθ = sqrt(1 + cone.η)
+    @views for j in axes(arr, 2)
+        a = radial_multiple(x, arr[:, j], eachindex(x))
+        p = fma(-a, x[1], arr[1, j])
+        @. r = fma(-a, w, arr[2:end, j]) / w
+        m = sum(r) / length(r)
+        prod[1, j] = a + _slack_quotient(cone.ϕ, m, p, x[1])
+        @. prod[2:end, j] = fma(rtθ, r - m, a + m)
+    end
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoGeoMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    @views w = cone.point[2:end]
+    v = cone.tempw
+    rtθi = inv(sqrt(1 + cone.η))
+    @views for j in axes(arr, 2)
+        t = uniform_dual_mean(cone, arr[:, j], length(w))
+        @. v = w * arr[2:end, j]
+        c = midrange(v)
+        @. v = fma(w, arr[2:end, j], -c)
+        m = sum(v) / length(v)
+        prod[1, j] = -cone.ζ * arr[1, j]
+        @. prod[2:end, j] = fma(rtθi, v - m, t)
+    end
+    return prod
+end
+
 function dder3(cone::HypoGeoMean{T}, dir::AbstractVector{T}) where {T <: Real}
     @assert cone.grad_updated
     @views w = cone.point[2:end]
