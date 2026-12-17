@@ -127,8 +127,6 @@ end
                 b = rand(T, 2)
                 G = sparse(-one(T) * I, q, q)
                 model = Hypatia.Models.Model{T}(c, A, b, G, rand(T, q), cones)
-                n_p = q + 2
-
                 for (sparse_type, dense_type) in [
                     (Solvers.NaiveSparseSystemSolver, Solvers.NaiveDenseSystemSolver),
                     (
@@ -158,8 +156,9 @@ end
                     else
                         # the sparse LHS has a diagonal perturbation in the x and y blocks
                         lhs = Matrix(solver.syssolver.lhs_sub)
-                        @test lhs[(n_p + 1):end, :] ==
-                              tril(dense.lhs_sub.data)[(n_p + 1):end, :]
+                        n_p = solver.model.n + solver.model.p
+                        lhs[diagind(lhs)[1:n_p]] .= 0
+                        @test lhs == tril(dense.lhs_sub.data)
                     end
                 end
             end

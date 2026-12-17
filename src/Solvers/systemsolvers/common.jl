@@ -223,8 +223,9 @@ function dot_obj(model::Models.Model, point::Point)
     return dot(model.c, point.x) + dot(model.b, point.y) + dot(model.h, point.z)
 end
 
-# CSC rows are sorted. Hessian blocks are at the bottom of their columns,
-# except for a possible scalar row in the reduced nonsymmetric system.
+# Every stored entry in the block's rows belongs to the Hessian. CSC rows are sorted,
+# and Hessian blocks are at the bottom of their columns, except for a possible
+# scalar row in the reduced nonsymmetric system.
 function set_hess_block!(
     op,
     lhs::SparseMatrixCSC,
