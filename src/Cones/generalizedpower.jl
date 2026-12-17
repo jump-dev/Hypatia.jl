@@ -307,6 +307,109 @@ function inv_hess_prod!(
     return prod
 end
 
+# the roots exist iff σ² > 0, which can fail within rounding of the boundary when Σ α > 1
+function use_sqrt_hess_oracles(::Int, cone::GeneralizedPower)
+    @assert cone.grad_updated
+    (_, _, _, _, _, σ2, _) = _genpow_root_data(cone)
+    return σ2 > 0
+end
+
+# with A = p ./ u, μ = α'A, r = w / m (m² = z), s = r'r, δ = 1 - s, k = (1 + s) / δ:
+# (p, q)'H(p, q) = A'(Diag(d) + β (Diag(α) - αα'))A + |B^(1/2) (q / m - τ μ r)|², where
+# d = 1 .+ α / k, β = k - 1/k, τ = 2 / (1 + s), B = (2 / δ) (I + 2 r r' / δ)
+function _genpow_root_data(cone::GeneralizedPower{T}) where {T <: Real}
+    α = cone.α
+    k = cone.zwzwi
+    s = cone.w2 / cone.z
+    δ = cone.zw / cone.z
+    d = cone.tempu1
+    D = cone.tempu2
+    @. d = 1 + α / k
+    @. D = 1 + k * α
+    (σ2, e) = variance_root_data(α, d, D)
+    return (s, δ, k, d, D, σ2, e)
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::GeneralizedPower{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    u_idxs = cone.u_idxs
+    w_idxs = cone.w_idxs
+    @views u = cone.point[u_idxs]
+    @views w = cone.point[w_idxs]
+    α = cone.α
+    (s, δ, k, d, D, σ2, _) = _genpow_root_data(cone)
+    σ = sqrt(σ2)
+    m = sqrt(cone.z)
+    cδ = δ / (1 + s)
+    rtδ = sqrt(2 / δ)
+    cw = 2 / (δ * (1 + sqrt(k)))
+
+    @inbounds for j in 1:size(arr, 2)
+        @views begin
+            p = arr[u_idxs, j]
+            q = arr[w_idxs, j]
+            prod_u = prod[u_idxs, j]
+            prod_w = prod[w_idxs, j]
+        end
+        (μ, μ_lo, r) = _quotient_dot2!(prod_u, α, p, u)
+        variance_root_prod!(prod_u, prod_u, (μ, μ_lo), d, D, σ)
+        # q - τ μ w with 1 - τ = -δ / (1 + s), without rounding τ or μ near 1
+        @. prod_w = ((fma(-μ, w, q) - (μ_lo + r) * w) - cδ * μ * w) / m
+        wt = cw * (dot(w, prod_w) / m)
+        @. prod_w = rtδ * (prod_w + wt * (w / m))
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::GeneralizedPower{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    u_idxs = cone.u_idxs
+    w_idxs = cone.w_idxs
+    @views u = cone.point[u_idxs]
+    @views w = cone.point[w_idxs]
+    α = cone.α
+    (s, δ, k, d, D, σ2, e) = _genpow_root_data(cone)
+    σ = sqrt(σ2)
+    τ = 2 / (1 + s)
+    rk = sqrt(k)
+    mδ = sqrt(cone.z) * sqrt(δ / 2)
+    K = 2 * rk / ((1 + s) * (1 + rk))
+    rw = sqrt(cone.w2)
+
+    @inbounds for j in 1:size(arr, 2)
+        @views begin
+            b = arr[u_idxs, j]
+            c = arr[w_idxs, j]
+            prod_u = prod[u_idxs, j]
+            prod_w = prod[w_idxs, j]
+        end
+        # sums of arr, read before prod overwrites it: Σ (u .* b + τ α w'c) =
+        # x'(b, c) + (δ / (1 + s) + τ e) w'c, with x'(b, c) compensated
+        wc = dot(w, c)
+        @views sumb = first(_dot2(cone.point, arr[:, j])) + (δ / (1 + s) + τ * e) * wc
+        @. prod_u = u * b + τ * α * wc
+        variance_root_inv_adj!(prod_u, prod_u, sumb, α, d, D, σ)
+        # m B^(-1/2) c, with the part of c across w as a residual, exactly zero if n = 1
+        if iszero(rw)
+            @. prod_w = mδ / rk * c
+        else
+            ŵc = _bsum((w_i, c_i) -> w_i / rw * c_i, w, c)
+            @. prod_w = mδ * (c / rk + K * s * (c - w / rw * ŵc))
+        end
+    end
+
+    return prod
+end
+
 function dder3(cone::GeneralizedPower, dir::AbstractVector)
     @assert cone.grad_updated
     u_idxs = cone.u_idxs

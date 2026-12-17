@@ -336,6 +336,76 @@ function dder3(cone::HypoRootdetTri{T}, dir::AbstractVector{T}) where {T <: Real
     return dder3
 end
 
+# with A = U⁻ᴴ R U⁻¹ (W = UᴴU), m = tr(A) / d, χ = (ϕ m - p) / ζ and θ = 1 + η:
+# H = S'S for S (p, R) = (χ, m I + sqrt(θ) (A - m I)), and S⁻ᵀ (b, B) =
+# (-ζ b, t I + (C - tr(C) I / d) / sqrt(θ)), where C = U B Uᴴ and t = (ϕ b + ⟨W, B⟩) / d,
+# in svec coordinates. The forward root whitens R as given: removing a multiple of W first,
+# as HypoGeoMean does, would round entries of R correlated with W, and this whitening
+# (unlike HypoGeoMean's division by each wᵢ) amplifies that rounding by up to cond(W). It
+# takes χ = a + (ϕ ⟨W⁻¹, R - a W⟩ / d - (p - a u)) / ζ for a = radial_multiple(x, (p, R)),
+# so radial directions do not cancel in the slack row
+use_sqrt_hess_oracles(::Int, cone::HypoRootdetTri) = true
+
+# store m I + scale (B - mean_B I) in svec coordinates
+function _rootdet_pack!(out, B, mean_B, m, scale, rt2)
+    @inbounds for i in diagind(B)
+        B[i] = fma(scale, real(B[i]) - mean_B, m)
+    end
+    return smat_to_svec!(out, B, rt2 * scale)
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoRootdetTri{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    x = cone.point
+    U = cone.fact_W.U
+    B = cone.mat2
+    # u and the diagonal of W in svec coordinates
+    idxs = Iterators.flatten((1:1, (1 + svec_length(eltype(B), i) for i in 1:(cone.d))))
+    rtθ = sqrt(1 + cone.η)
+    @views for j in axes(arr, 2)
+        a = radial_multiple(x, arr[:, j], idxs)
+        @. cone.tempw = fma(-a, x[2:end], arr[2:end, j])
+        m = dot(cone.Wi_vec, cone.tempw) / cone.d
+        prod[1, j] = a + _slack_quotient(cone.ϕ, m, fma(-a, x[1], arr[1, j]), x[1])
+        svec_to_smat!(B, arr[2:end, j], cone.rt2)
+        copytri!(B, 'U', true)
+        rdiv!(B, U)
+        ldiv!(U', B)
+        hermitianpart!(B)
+        m = real(tr(B)) / cone.d
+        _rootdet_pack!(prod[2:end, j], B, m, m, rtθ, cone.rt2)
+    end
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoRootdetTri{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    U = cone.fact_W.U
+    B = cone.mat2
+    rtθi = inv(sqrt(1 + cone.η))
+    @views for j in axes(arr, 2)
+        t = uniform_dual_mean(cone, arr[:, j], cone.d)
+        svec_to_smat!(B, arr[2:end, j], cone.rt2)
+        copytri!(B, 'U', true)
+        rmul!(B, U')
+        lmul!(U, B)
+        hermitianpart!(B)
+        @views B[diagind(B)] .-= midrange(B[diagind(B)])
+        m = real(tr(B)) / cone.d
+        prod[1, j] = -cone.ζ * arr[1, j]
+        _rootdet_pack!(prod[2:end, j], B, m, t, rtθi, cone.rt2)
+    end
+    return prod
+end
+
 function pretty_name(cone::HypoRootdetTri)
     realorcomplex = cone.is_complex ? "complex " : "real "
     dualorprimal = use_dual_barrier(cone) ? "dual " : ""
