@@ -828,6 +828,22 @@ function test_oracles(C::Type{<:Cones.MatrixEpiPerSquare})
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+    # setup and the matrix-free oracles store no ds x ds matrix, which only the explicit
+    # Hessian needs
+    ds = 500
+    Cones.setup_data!(C(1, ds))
+    cone = C(1, ds)
+    @test 2 * @allocated(Cones.setup_data!(cone)) < Base.elsize(cone.W) * ds^2
+    point = Cones.set_initial_point!(zeros(eltype(cone.point), Cones.dimension(cone)), cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    prod = similar(point)
+    Cones.hess_prod!(prod, point, cone)
+    Cones.inv_hess_prod!(prod, point, cone)
+    Cones.dder3(cone, point)
+    @test !isdefined(cone, :tempd2d2)
+    return
 end
 
 function test_barrier(C::Type{Cones.MatrixEpiPerSquare{T, R}}) where {T, R}
