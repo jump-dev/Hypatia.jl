@@ -1105,8 +1105,8 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     Δ3_μ = Cones.Δ3!(zeros(T, 1, 1, 1), Cones.Δ2!(zeros(T, 1, 1), μ), μ)
     Δ4_μ = Cones.Δ4_ij!(zeros(T, 1, 1), 1, 1, Δ3_μ, μ)[1, 1]
     @test Δ4_μ ≈ inv(3 * big(μ[1])^3) rtol = tol
-    # a cluster ending at floatmax, where Δ3 and Δ4 underflow to zero
-    μ = floatmax(T) * T[1 - 3e-6, 1 - 2e-6, 1 - 1e-6, 1]
+    # a cluster whose sum overflows, where Δ3 and Δ4 underflow to zero
+    μ = floatmax(T) / 2 * T[1, 1 + 1e-6, 1 + 2e-6, 1 + 3e-6]
     Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
     @test all(iszero, Δ3_μ)
     @test all(iszero, Cones.Δ4_ij!(zeros(T, 4, 4), 1, 2, Δ3_μ, μ))

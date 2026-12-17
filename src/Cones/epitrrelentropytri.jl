@@ -803,8 +803,7 @@ end
 # and as |e| < 3/16, once four consecutive hₖ are below eps(T) / 8 the rest are negligible
 function log_dd_series(x::NTuple{N, T}) where {N, T <: Real}
     n = N - 1
-    # summing offsets from x[1] rather than the points keeps the mean from overflowing
-    m = x[1] + sum(x_i -> (x_i - x[1]) / N, x)
+    m = sum(x_i -> x_i / N, x)
     e = map(x_i -> (x_i - m) / m, x)
     e2 = -sum(abs2, e) / 2
     e3 = sum(e_i -> e_i^3, e) / 3
