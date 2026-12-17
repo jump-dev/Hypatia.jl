@@ -300,7 +300,7 @@ function inv_hess_prod!(
 
         cv = (arr[2, j] + σ * p + dot(γ, t)) / k3
         @. y = m * t + cv * γ
-        prod[1, j] = ζ2 * p + σ * cv + dot(∇h, y)
+        prod[1, j] = ζ2 * p + (σ * cv + dot(∇h, y))
         prod[2, j] = cv
     end
 

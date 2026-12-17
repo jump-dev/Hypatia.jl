@@ -122,8 +122,10 @@ sep_spectral_funs = [
             end
         end
 
-        # b = (1.1875 / s) (1, a, 1 - a) is a multiple of H e₁ along the slack normal, so
-        # b'H⁻¹b = 1.1875² exactly; with the exponent near 1 its components nearly cancel
+        # near the slack normal, H⁻¹b must keep what is left after its large terms cancel:
+        # for NegPower01(1 - a) at (-1 + s, 1, 1), b = (1.1875 / s) (1, a, 1 - a) is a
+        # multiple of H e₁, so b'H⁻¹b = 1.1875²; for NegLog at (s, 1, 1),
+        # H⁻¹ (p, 2 - p, 2 + p) = (s² p, 2, 2)
         @testset "$Q slack normal" for (Q, _) in reps
             (a, s) = (T(2)^-22, T(2)^-31)
             cone = Cones.EpiPerSepSpectral{Q, T}(
@@ -138,6 +140,16 @@ sep_spectral_funs = [
             b = (T(1.1875) / s) * T[1, a, 1 - a]
             y = Cones.inv_hess_prod!(similar(b), b, cone)
             @test dot(b, y) ≈ T(1.1875)^2
+
+            (s, p) = (T(2)^-34, T(2)^16)
+            cone = Cones.EpiPerSepSpectral{Q, T}(Cones.NegLogSSF(), 1, use_dual = true)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, T[s, 1, 1])
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            Cones.inv_hess_prod!(y, T[p, 2 - p, 2 + p], cone)
+            @test y[1] ≈ s^2 * p
+            @test y[2:3] ≈ [2, 2]
         end
     end
 

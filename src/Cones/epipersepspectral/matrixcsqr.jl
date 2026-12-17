@@ -424,7 +424,7 @@ function inv_hess_prod!(
         for i in 1:d
             r_X[i, i] += cv * γ[i]
         end
-        prod[1, j] = ζ2 * p + σ * cv + sum(∇h[i] * real(r_X[i, i]) for i in 1:d)
+        prod[1, j] = ζ2 * p + (σ * cv + sum(∇h[i] * real(r_X[i, i]) for i in 1:d))
         prod[2, j] = cv
         mul!(w2, viw_X, Hermitian(r_X, :U))
         mul!(r_X, w2, viw_X')
