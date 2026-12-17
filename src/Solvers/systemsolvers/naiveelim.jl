@@ -112,11 +112,11 @@ mutable struct NaiveElimSparseSystemSolver{T <: Real} <: NaiveElimSystemSolver{T
         syssolver = new{T}()
         if !use_inv_hess
             @warn(
-                "SymIndefSparseSystemSolver is not implemented with " *
+                "NaiveElimSparseSystemSolver is not implemented with " *
                 "`use_inv_hess` set to `false`, using `true` instead."
             )
         end
-        syssolver.use_inv_hess = use_inv_hess
+        syssolver.use_inv_hess = true
         syssolver.fact_cache = fact_cache
         return syssolver
     end
@@ -331,7 +331,10 @@ function update_lhs(
             Hi_k = @views copyto!(lhs_sub[z_rows_k, z_rows_k], Cones.inv_hess(cone_k))
         else
             # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
-            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], model.G[idxs_k, :], cone_k)
+            for j in z_rows_k
+                lhs_sub[j, j] = one(T)
+            end
+            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], model.G[idxs_k, 1:n], cone_k)
             @. lhs_sub[z_rows_k, 1:n] *= -1
             @views Cones.hess_prod!(lhs_sub[z_rows_k, end], model.h[idxs_k], cone_k)
         end
