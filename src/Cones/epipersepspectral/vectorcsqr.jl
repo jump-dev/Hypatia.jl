@@ -32,11 +32,13 @@ mutable struct VectorCSqrCache{T <: Real} <: CSqrCache{T}
     ∇3h::Vector{T}
 
     m::Vector{T}
+    rtm::Vector{T}
     α::Vector{T}
     γ::Vector{T}
     k1::T
     k2::T
     k3::T
+    rtk3::T
 
     w1::Vector{T}
     w2::Vector{T}
@@ -60,6 +62,7 @@ function setup_csqr_cache(cone::EpiPerSepSpectral{VectorCSqr{T}}) where {T}
     cache.w1 = zeros(T, d)
     cache.w2 = zeros(T, d)
     cache.m = zeros(T, d)
+    cache.rtm = zeros(T, d)
     cache.α = zeros(T, d)
     cache.γ = zeros(T, d)
     return
@@ -220,20 +223,28 @@ function update_inv_hess_aux(cone::EpiPerSepSpectral{<:VectorCSqr})
     v = cone.point[2]
     cache = get_cache(cone)
     ∇h = cache.∇h
-    wi = cache.wi
-    w1 = cache.w1
+    viw = cache.viw
+    vζi = v * cache.ζi
     m = cache.m
     α = cache.α
     γ = cache.γ
 
-    @. w1 = cache.ζivi * cache.∇2h
-    @. m = inv(w1 + abs2(wi))
+    # with ρ = w² h''(w / v) / (ζ v) = λ² h''(λ) v / ζ for λ = w / v, m = 1 / (ρ / w² + 1 / w²) and
+    # k3 = (1 + Σ ρ / (1 + ρ)) / v², formed so that √m and √k3 stay finite whenever they are
+    s = zero(eltype(m))
+    @inbounds for i in eachindex(m)
+        ρ = viw[i] * (viw[i] * cache.∇2h[i]) * vζi
+        m[i] = abs2(cone.w_view[i]) / (1 + ρ)
+        cache.rtm[i] = cone.w_view[i] / sqrt(1 + ρ)
+        γ[i] = viw[i] * ρ / (1 + ρ)
+        s += ρ / (1 + ρ)
+    end
     @. α = m * ∇h
-    @. γ = m * cache.viw * w1
 
     cache.k1 = abs2(cache.ζ) + dot(∇h, α)
     cache.k2 = cache.σ + dot(∇h, γ)
-    cache.k3 = (inv(v) + dot(wi, γ)) / v
+    cache.k3 = (1 + s) / v / v
+    cache.rtk3 = sqrt(1 + s) / v
 
     return cone.inv_hess_aux_updated = true
 end
@@ -296,12 +307,68 @@ function inv_hess_prod!(
         p = arr[1, j]
         @views r = arr[3:end, j]
         @views y = prod[3:end, j]
-        @. t = r + p * ∇h
+        @. t = fma(p, ∇h, r)
 
-        cv = (arr[2, j] + σ * p + dot(γ, t)) / k3
+        cv = (fma(σ, p, arr[2, j]) + dot(γ, t)) / k3
         @. y = m * t + cv * γ
         prod[1, j] = ζ2 * p + (σ * cv + dot(∇h, y))
         prod[2, j] = cv
+    end
+
+    return prod
+end
+
+# S = L⁻¹ for the L below, so S' S = H
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::EpiPerSepSpectral{VectorCSqr{T}},
+) where {T}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    cache = get_cache(cone)
+    γ = cache.γ
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζi = cache.ζi
+    rtk3 = cache.rtk3
+    rtθ = cache.w2
+    @. rtθ = inv(cache.rtm)
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        q = arr[2, j]
+        @views r = arr[3:end, j]
+        prod[1, j] = (p - σ * q - dot(∇h, r)) * ζi
+        prod[2, j] = rtk3 * q
+        @. prod[3:end, j] = rtθ * fma(-q, γ, r)
+    end
+
+    return prod
+end
+
+# L' with L L' = H⁻¹, the factored form of inv_hess_prod!
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::EpiPerSepSpectral{VectorCSqr{T}},
+) where {T}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    cache = get_cache(cone)
+    γ = cache.γ
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζ = cache.ζ
+    rtk3 = cache.rtk3
+    rtm = cache.rtm
+    t = cache.w1
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @views r = arr[3:end, j]
+        @. t = fma(p, ∇h, r)
+        prod[1, j] = ζ * p
+        prod[2, j] = (fma(σ, p, arr[2, j]) + dot(γ, t)) / rtk3
+        @. prod[3:end, j] = rtm * t
     end
 
     return prod
