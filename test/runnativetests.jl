@@ -45,6 +45,41 @@ function test_instance_solver(
 end
 
 @testset "native tests" begin
+    @testset "sparse rescaling $T" for T in all_reals
+        c = T[0, -16, 0, 0]
+        b = T[0, -4, 0]
+        h = T[0, -1, 0, -4, 0, 0, -256]
+        A = sparse(Int32[1, 2, 1, 2], Int32[1, 1, 3, 3], T[-16, -1, -1, 4], 3, 4)
+        # Stored zero in the last column, two orthant rows, then two shared scales set by
+        # the middle row of G and the last entry of h.
+        G = sparse([1, 2, 4, 3, 6], [1, 4, 3, 2, 1], T[-4, -0.0, -64, -4, -1], 7, 4)
+        cones = [Cones.Nonnegative{T}(2), Cones.EpiNormEucl{T}(3), Cones.EpiNormEucl{T}(2)]
+        minscale = sqrt(sqrt(eps(T)))
+        for (Am, Gm) in ((A, G), (Matrix(A), G), (A, Matrix(G)))
+            solver = Solvers.Solver{T}(verbose = false)
+            model = solver.model = Hypatia.Models.Model{T}(c, Am, b, Gm, h, cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.c_scale == T[4, 4, 8, minscale]
+            @test solver.b_scale == T[4, 2, minscale]
+            @test solver.h_scale == T[2, 1, 8, 8, 8, 16, 16]
+            @test model.A == Diagonal(solver.b_scale) \ (A / Diagonal(solver.c_scale))
+            @test model.G == Diagonal(solver.h_scale) \ (G / Diagonal(solver.c_scale))
+        end
+    end
+
+    @testset "rescaling with wider entries" begin
+        # the square root of an entry beyond floatmax(Float32) is representable
+        T = Float32
+        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)))
+            solver = Solvers.Solver{T}(verbose = false)
+            cones = [Cones.Nonnegative{T}(1)]
+            solver.model =
+                Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.c_scale == solver.h_scale == T[1e20]
+        end
+    end
+
     @testset "default options tests" begin
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
