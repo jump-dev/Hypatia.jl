@@ -838,13 +838,35 @@ function test_oracles(C::Type{<:Cones.HypoGeoMean})
     end
 end
 
-function test_barrier(C::Type{<:Cones.HypoGeoMean})
+function test_barrier(C::Type{Cones.HypoGeoMean{T}}) where {T}
     function barrier(s)
         (u, w) = (s[1], s[2:end])
         sumlogw = sum(log, w)
         return -log(exp(sumlogw / length(w)) - u) - sumlogw
     end
-    return test_barrier(C(3), barrier)
+    test_barrier(C(3), barrier)
+
+    function load_feas(x)
+        cone = C(length(x))
+        Cones.setup_data!(cone)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, x)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        return cone
+    end
+    # near the boundary, at w = 1: H (d ζ², 0, ..., 0) = (d, -1, ..., -1)
+    cone = load_feas(vcat(1 - 10 * eps(T)^T(0.75), ones(T, 5)))
+    prod = Cones.inv_hess_prod!(zeros(T, 6), vcat(T(5), fill(-one(T), 5)), cone)
+    @test prod ≈ vcat(5 * abs2(cone.ζ), zeros(T, 5))
+    # far inside, where 1 + η rounds to 1, compared in the local norm
+    x = T[-exp2(T(precision(T) + 10)), exp2(24), exp2(-20), exp2(-20), exp2(-20)]
+    cone = load_feas(x)
+    r = T[0, 0, 1, 0, 0]
+    prod = Cones.inv_hess_prod!(zeros(T, 5), r, cone)
+    err = prod - Cones.inv_hess(cone) * r
+    @test dot(err, Cones.hess(cone) * err) <= eps(T) * dot(r, prod)
+    return
 end
 
 show_time_alloc(C::Type{<:Cones.HypoGeoMean}) = show_time_alloc(C(9))

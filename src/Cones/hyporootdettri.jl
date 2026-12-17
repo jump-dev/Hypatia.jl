@@ -288,7 +288,8 @@ function inv_hess_prod!(
         hermitianpart!(w_aux)
         @views prod_w = prod[2:end, j]
         smat_to_svec!(prod_w, w_aux, cone.rt2)
-        axpby!(c3 - θi * di * c2, w, θi, prod_w)
+        c4 = di * c2
+        @. prod_w = c3 * w + θi * (prod_w - c4 * w)
     end
 
     return prod

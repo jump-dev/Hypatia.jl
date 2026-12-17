@@ -121,6 +121,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
+    solver.reuse_setup = false # consistency check below depends on c
     AG_R = solver.AG_R = UpperTriangular(AG_fact.R[1:AG_rank, 1:AG_rank])
     col_piv = (AG_fact isa QRPivoted{T, Matrix{T}}) ? AG_fact.p : AG_fact.pcol
     x_keep_idxs = col_piv[1:AG_rank]
@@ -252,6 +253,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 
     if Ap_rank < p
         # some dependent primal equalities, so check if they are consistent
+        solver.reuse_setup = false # consistency check depends on b
         # x_sub = Ap_Q * vcat((Ap_R' \ b_sub), zeros(n - Ap_rank))
         x_sub = zeros(T, model.n)
         @views x_sub1 = x_sub[1:Ap_rank]
