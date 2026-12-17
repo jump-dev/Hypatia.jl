@@ -307,12 +307,7 @@ function inv_hess_prod!(
     return prod
 end
 
-# the roots exist iff σ² > 0, which can fail within rounding of the boundary when Σ α > 1
-function use_sqrt_hess_oracles(::Int, cone::GeneralizedPower)
-    @assert cone.grad_updated
-    (_, _, _, _, _, σ2, _) = _genpow_root_data(cone)
-    return σ2 > 0
-end
+use_sqrt_hess_oracles(::Int, cone::GeneralizedPower) = true
 
 # with A = p ./ u, μ = α'A, r = w / m (m² = z), s = r'r, δ = 1 - s, k = (1 + s) / δ:
 # (p, q)'H(p, q) = A'(Diag(d) + β (Diag(α) - αα'))A + |B^(1/2) (q / m - τ μ r)|², where
@@ -341,7 +336,7 @@ function sqrt_hess_prod!(
     @views u = cone.point[u_idxs]
     @views w = cone.point[w_idxs]
     α = cone.α
-    (s, δ, k, d, D, σ2, _) = _genpow_root_data(cone)
+    (s, δ, k, d, D, σ2, e) = _genpow_root_data(cone)
     σ = sqrt(σ2)
     m = sqrt(cone.z)
     cδ = δ / (1 + s)
@@ -356,6 +351,7 @@ function sqrt_hess_prod!(
             prod_w = prod[w_idxs, j]
         end
         (μ, μ_lo, r) = _quotient_dot2!(prod_u, α, p, u)
+        μ_lo -= μ * e
         variance_root_prod!(prod_u, prod_u, (μ, μ_lo), d, D, σ)
         # q - τ μ w with 1 - τ = -δ / (1 + s), without rounding τ or μ near 1
         @. prod_w = ((fma(-μ, w, q) - (μ_lo + r) * w) - cδ * μ * w) / m
@@ -377,7 +373,7 @@ function inv_sqrt_hess_prod!(
     @views u = cone.point[u_idxs]
     @views w = cone.point[w_idxs]
     α = cone.α
-    (s, δ, k, d, D, σ2, e) = _genpow_root_data(cone)
+    (s, δ, k, d, D, σ2, _) = _genpow_root_data(cone)
     σ = sqrt(σ2)
     τ = 2 / (1 + s)
     rk = sqrt(k)
@@ -393,9 +389,9 @@ function inv_sqrt_hess_prod!(
             prod_w = prod[w_idxs, j]
         end
         # sums of arr, read before prod overwrites it: Σ (u .* b + τ α w'c) =
-        # x'(b, c) + (δ / (1 + s) + τ e) w'c, with x'(b, c) compensated
+        # x'(b, c) + δ / (1 + s) w'c, with x'(b, c) compensated
         wc = dot(w, c)
-        @views sumb = first(_dot2(cone.point, arr[:, j])) + (δ / (1 + s) + τ * e) * wc
+        @views sumb = first(_dot2(cone.point, arr[:, j])) + δ / (1 + s) * wc
         @. prod_u = u * b + τ * α * wc
         variance_root_inv_adj!(prod_u, prod_u, sumb, α, d, D, σ)
         # m B^(-1/2) c, with the part of c across w as a residual, exactly zero if n = 1

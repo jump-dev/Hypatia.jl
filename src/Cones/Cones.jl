@@ -220,12 +220,12 @@ end
 
 # weighted-variance root: for positive weights α, d > 0 and β ≥ 0, with D = d + β α and
 # q = α ./ sqrt.(D), R = (I - β q q' / (1 + σ)) Diagonal(sqrt.(D)) satisfies
-# R'R = Diagonal(d) + β (Diagonal(α) - α α') when σ² = 1 - β q'q > 0; d may be a
-# scalar. The weights sum to 1 only up to rounding, Σ α = 1 + e, so σ² = Σ α d / D - e;
-# returns (σ², e)
+# R'R = Diagonal(d) + β (Diagonal(α) - α α') for σ² = 1 - β q'q = Σ α d / D > 0 when
+# Σ α = 1; d may be a scalar. The stored weights sum to 1 + e only up to rounding, and the
+# roots are those of the unit-sum weights α / (1 + e), which change D and σ² by a relative
+# e alone; returns (σ², e)
 function variance_root_data(α, d, D)
-    e = _sum_minus_one(α)
-    return (_bsum((α_i, d_i, D_i) -> α_i * d_i / D_i, α, d, D) - e, e)
+    return (_bsum((α_i, d_i, D_i) -> α_i * d_i / D_i, α, d, D), _sum_minus_one(α))
 end
 
 # (t, err) with s + a = t + err exactly (Knuth's TwoSum)
@@ -251,8 +251,8 @@ function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
     return (s - 1) + c
 end
 
-# y = R a, as sqrt.(D) (a - ā) + (d + σ D) / (1 + σ) ā ./ sqrt.(D), given ā = α'a as a
-# pair (hi, lo) from _dot2, whose low part carries e for a constant a; y may alias a
+# y = R a, as sqrt.(D) (a - ā) + (d + σ D) / (1 + σ) ā ./ sqrt.(D), given the unit-sum mean
+# ā = α'a / (1 + e) as a pair (hi, lo); y may alias a
 function variance_root_prod!(y::AbstractVector, a::AbstractVector, ā, d, D, σ)
     (ā_hi, ā_lo) = ā
     @. y = sqrt(D) * ((a - ā_hi) - ā_lo) + (d + σ * D) / (1 + σ) / sqrt(D) * ā_hi

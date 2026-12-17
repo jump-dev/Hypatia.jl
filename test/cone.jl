@@ -437,11 +437,11 @@ function test_sqrt_hess_third(
     return
 end
 
-# |S⁻ᵀ g|² along the computed gradient at gap eps^(3/4), against g'H⁻¹g for the rounded
-# powers, which sum to 1 + e: the inverse root must carry e
+# |S⁻ᵀ g|² along the computed gradient at gap eps^(3/4), against g'H⁻¹g for the cone's
+# powers normalized to sum to 1
 function test_inv_sqrt_grad(cone::Cones.Cone{T}, cone_big, point::Vector{T}) where {T}
     g = load_root_point(cone, point)
-    ref = big_quad_form(cone, cone_big, c -> (c.α .= cone.α), point, g; inv = true)
+    ref = big_quad_form(cone, cone_big, unit_powers(cone), point, g; inv = true)
     @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(g), g, cone)) ≈ ref rtol = sqrt(eps(T))
     return
 end
@@ -499,8 +499,8 @@ function test_sqrt_energy(
     return
 end
 
-# r'H r2, or r'H⁻¹r2 by a solve with H, at x for a BigFloat twin given the cone's own
-# rounded powers by setpow!, at a precision that covers the cancellation near the boundary
+# r'H r2, or r'H⁻¹r2 by a solve with H, at x for a BigFloat twin given the cone's powers
+# by setpow!, at a precision that covers the cancellation near the boundary
 function big_quad_form(
     cone::Cones.Cone{T},
     cone_big,
@@ -521,7 +521,10 @@ function big_quad_form(
     end
 end
 
-# the Gram entry (S a)'(S b) that QRChol forms, against a'Hb for the cone's rounded powers
+# the cone's rounded powers, which sum to 1 + e, normalized to sum to 1 in BigFloat
+unit_powers(cone) = (c -> (c.α .= big.(cone.α) ./ sum(big.(cone.α))))
+
+# the Gram entry (S a)'(S b) that QRChol forms, against a'Hb for the cone's unit-sum powers
 function test_sqrt_gram(cone::Cones.Cone{T}, cone_big, setpow!, x, a, b) where {T}
     load_root_point(cone, x)
     H(r, r2) = big_quad_form(cone, cone_big, setpow!, x, r, r2)
@@ -883,7 +886,7 @@ function test_oracles(C::Type{Cones.GeneralizedPower{T}}) where {T}
           dot(r, Cones.hess_prod!(zero(r), r, cone))
     @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈
           dot(r, Cones.inv_hess_prod!(zero(r), r, cone))
-    # the rounded powers sum to 1 + e, and the roots are those of their Hessian
+    # the rounded powers sum to 1 + e, and the roots are those of their normalization
     cone = C(T[1, 6, 15], 1)
     x = T[1, 1, 1, 1 - eps(T)]
     Cones.setup_data!(cone)
@@ -892,7 +895,7 @@ function test_oracles(C::Type{Cones.GeneralizedPower{T}}) where {T}
     Cones.grad(cone)
     @test Cones.use_sqrt_hess_oracles(4, cone)
     cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 3), 1)
-    ref = big_quad_form(cone, cone_big, c -> (c.α .= cone.α), x, x)
+    ref = big_quad_form(cone, cone_big, unit_powers(cone), x, x)
     @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ ref rtol = sqrt(eps(T))
     # at x = s (1, 1, 1/2) for s near sqrt(floatmax), along h = t e₃ for a tiny t: the norm
     # term is divided by √z twice, as dividing by z underflows; the reference scales out t
@@ -950,7 +953,7 @@ function test_oracles(C::Type{Cones.HypoPowerMean{T}}) where {T}
     ϕ = exp(sum(big.(cone.α) .* log.(big.(w))))
     x = vcat(T(ϕ * (1 - sqrt(eps(T)))), w)
     cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 9))
-    setpow! = (c -> (c.α .= cone.α))
+    setpow! = (unit_powers(cone))
     test_sqrt_energy(cone, cone_big, x, x / 3, setpow! = setpow!, rtol = 8 * eps(T))
     # ϕ m overflows unless scaled before the division by ζ
     cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 2))
@@ -964,15 +967,14 @@ function test_oracles(C::Type{Cones.HypoPowerMean{T}}) where {T}
     cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 3))
     a = ones(T, 4)
     b = T[-h, 0, 0, 0]
-    test_sqrt_gram(cone, cone_big, c -> (c.α .= cone.α), T[1 - h, 1, 1, 1], a, b)
-    # powers whose rounded sum exceeds 1, where the Hessian is indefinite: no roots
+    test_sqrt_gram(cone, cone_big, unit_powers(cone), T[1 - h, 1, 1, 1], a, b)
+    # powers whose rounded sum exceeds 1, where their own Hessian is indefinite: the roots
+    # are those of the unit-sum powers, so |S x|² = ν
     t = eps(T) / 2
     cone = C(vcat(one(T), fill(t, 13)))
-    Cones.setup_data!(cone)
-    Cones.load_point(cone, vcat(1 - 3t, ones(T, 14)))
-    @test Cones.is_feas(cone)
-    Cones.grad(cone)
-    @test !Cones.use_sqrt_hess_oracles(15, cone)
+    x = vcat(1 - 3t, ones(T, 14))
+    load_root_point(cone, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ 15 rtol = sqrt(eps(T))
 end
 
 function test_barrier(C::Type{Cones.HypoPowerMean{T}}) where {T}
