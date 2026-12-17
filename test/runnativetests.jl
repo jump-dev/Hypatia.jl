@@ -175,6 +175,8 @@ end
             if !preprocess
                 reduce && continue
                 syssolver == Solvers.QRCholDenseSystemSolver && continue
+                # dependent equalities are checked for consistency only if preprocessing
+                inst_name in ("modify4", "modify5") && continue
             end
             options = (;
                 default_options...,

@@ -2926,6 +2926,26 @@ function modify1(T; options...)
     @test r.x ≈ [-1, 3] atol = tol rtol = tol
     @test iszero(solver.time_rescale)
     @test iszero(solver.time_loadsys)
+
+    # modify a newly loaded model before solving it
+    A = Matrix{T}(I, 2, 2)
+    Solvers.load(solver, Hypatia.Models.Model{T}(c, A, T[1, 1], G, h, cones))
+    b = T[2, 3]
+    Solvers.modify_b(solver, b)
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ b atol = tol rtol = tol
 end
 
 function modify2(T; options...)
@@ -3011,4 +3031,106 @@ function modify3(T; options...)
     @test r.primal_obj ≈ -2 * dot(b, y_opt) atol = tol rtol = tol
     @test iszero(solver.time_rescale)
     @test iszero(solver.time_loadsys)
+end
+
+function modify4(T; options...)
+    # the second equality is dependent, and consistent only if b[1] == b[2]
+    tol = test_tol(T)
+    c = T[0, 1]
+    A = T[1 0; 1 0]
+    b = T[1, 1]
+    G = SparseMatrixCSC(-one(T) * I, 2, 2)
+    h = zeros(T, 2)
+    cones = Cone{T}[Cones.Nonnegative{T}(2)]
+
+    r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ [1, 0] atol = tol rtol = tol
+    solver = r.solver
+
+    b = T[1, 2]
+    Solvers.modify_b(solver, [2], [b[2]])
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.PrimalInconsistent
+
+    b = T[2, 2]
+    Solvers.modify_b(solver, b)
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ [2, 0] atol = tol rtol = tol
+end
+
+function modify5(T; options...)
+    # the third column duplicates the first, so the problem is bounded only if c[1] == c[3]
+    tol = test_tol(T)
+    c = T[1, 2, 1]
+    A = T[1 1 1]
+    b = T[1]
+    G = SparseMatrixCSC(T[-1 0 -1; 0 -1 0])
+    h = zeros(T, 2)
+    cones = Cone{T}[Cones.Nonnegative{T}(2)]
+
+    r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ 1 atol = tol rtol = tol
+    solver = r.solver
+
+    c = T[1, 2, 2]
+    Solvers.modify_c(solver, [3], [c[3]])
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.DualInconsistent
+
+    c = T[2, 1, 2]
+    Solvers.modify_c(solver, c)
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ 1 atol = tol rtol = tol
 end
