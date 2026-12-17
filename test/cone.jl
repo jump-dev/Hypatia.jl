@@ -1246,7 +1246,24 @@ function show_time_alloc(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
 end
 
 # HypoPerLog
+# check the central ray satisfies x = -grad F(x) in BigFloat, and that the rays computed
+# in Float32 and in Float64 are within a few ulps of it
+function test_central_ray(ray::Function, neg_grad::Function)
+    for d in [1, 10^3, 10^6, 10^8]
+        x = collect(ray(BigFloat(d)))
+        @test x ≈ neg_grad(x..., d) rtol = 10 * sqrt(d) * eps(BigFloat)
+        for T in (Float32, Float64)
+            @test all(isapprox.(ray(T(d)), x, rtol = 10 * eps(T)))
+        end
+    end
+end
+
 function test_oracles(C::Type{<:Cones.HypoPerLog})
+    function neg_grad(u, v, w, d)
+        z = v * d * log(w / v) - u
+        return [-1 / z, (d * log(w / v) - d) / z + 1 / v, (1 + v / z) / w]
+    end
+    test_central_ray(Cones.get_central_ray_hypoperlog, neg_grad)
     for dw in [1, 2, 5]
         test_oracles(C(2 + dw), init_tol = 1e-5)
     end
@@ -1346,6 +1363,11 @@ end
 
 # EpiRelEntropy
 function test_oracles(C::Type{<:Cones.EpiRelEntropy})
+    function neg_grad(u, v, w, d)
+        z = u - d * w * log(w / v)
+        return [1 / z, w / v / z + 1 / v, 1 / w - (log(w / v) + 1) / z]
+    end
+    test_central_ray(Cones.get_central_ray_epirelentropy, neg_grad)
     for dw in [1, 2, 4]
         test_oracles(C(1 + 2 * dw), init_tol = 1e-5)
     end
