@@ -95,6 +95,15 @@ end
 
 get_nu(cone::LinMatrixIneq) = cone.side
 
+# Σᵢ xᵢ Aᵢ for dense Aᵢ, accumulated in one matrix rather than one per term
+function dense_lin_comb(x::AbstractVector, As::Vector{<:Matrix})
+    S = first(x) * first(As)
+    for (xᵢ, Aᵢ) in Iterators.drop(zip(x, As), 1)
+        @. S += xᵢ * Aᵢ
+    end
+    return S
+end
+
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
     arr .= 0
     arr[1] = 1
@@ -109,7 +118,7 @@ function update_feas(cone::LinMatrixIneq)
         cone.sparsefact = cholesky(Hermitian(cone.sparsesumA); shift = false, check = false)
         cone.is_feas = isposdef(cone.sparsefact)
     else
-        cone.densesumA = sum(wᵢ * Aᵢ for (wᵢ, Aᵢ) in zip(cone.point, cone.denseAs))
+        cone.densesumA = dense_lin_comb(cone.point, cone.denseAs)
         cone.densefact = cholesky!(Hermitian(cone.densesumA); check = false)
         cone.is_feas = isposdef(cone.densefact)
     end
@@ -179,7 +188,7 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Li
     else
         sumAinvAs = cone.densesumAinvAs
         @inbounds for j in 1:size(arr, 2)
-            j_mat = Hermitian(sum(arr[i, j] * sumAinvAs[i] for i in 1:(cone.dim)))
+            j_mat = @views Hermitian(dense_lin_comb(arr[:, j], sumAinvAs))
             for i in 1:(cone.dim)
                 prod[i, j] = real(dot(j_mat, Hermitian(sumAinvAs[i])))
             end
@@ -202,7 +211,7 @@ function dder3(cone::LinMatrixIneq, dir::AbstractVector)
         end
     else
         sumAinvAs = cone.densesumAinvAs
-        dir_mat = sum(d_i * mat_i for (d_i, mat_i) in zip(dir, sumAinvAs))
+        dir_mat = dense_lin_comb(dir, sumAinvAs)
         Z = Hermitian(dir_mat * dir_mat')
         @inbounds for i in 1:(cone.dim)
             dder3[i] = real(dot(Z, Hermitian(sumAinvAs[i])))

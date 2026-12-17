@@ -717,6 +717,28 @@ function test_oracles(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
             test_oracles(C(Ps), noise = T(1e-2), init_tol = Inf)
         end
     end
+
+    # weighted sums of the n dense Aᵢ allocate one matrix, not one per term
+    if R <: LinearAlgebra.BlasFloat
+        (ds, n) = (20, 10)
+        max_bytes = 4 * sizeof(R) * ds^2
+        cone = C(rand_herms(ds, n, R))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, Cones.set_initial_point!(zeros(T, n), cone))
+        Cones.update_feas(cone)
+        Cones.reset_data(cone)
+        @test @allocated(Cones.update_feas(cone)) < max_bytes
+        Cones.update_grad(cone)
+        Cones.update_hess(cone)
+        cone.use_hess_prod_slow_updated = cone.use_hess_prod_slow = true
+        (arr, prod) = (randn(T, n, 1), zeros(T, n, 1))
+        Cones.hess_prod_slow!(prod, arr, cone)
+        @test @allocated(Cones.hess_prod_slow!(prod, arr, cone)) < max_bytes
+        dir = arr[:, 1]
+        Cones.dder3(cone, dir)
+        @test @allocated(Cones.dder3(cone, dir)) < max_bytes
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
