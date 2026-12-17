@@ -978,9 +978,11 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     test_barrier(C(1 + 2 * dw), barrier, TFD = BigFloat)
     # small eigenvalues
     test_barrier(C(1 + 2 * dw), barrier, scale = T(1e-6), TFD = BigFloat)
-    # partly clustered eigenvalues
-    test_barrier(C(1 + 2 * dw), barrier, noise = T(5e-6), tol = 2e-11, TFD = BigFloat)
-    test_barrier(C(1 + 2 * dw), barrier, noise = T(3e-4), tol = 1e-8, TFD = BigFloat)
+    # partly clustered eigenvalues; the reference's rounding error grows like 1 / noise^3
+    for noise in T[5e-6, 3e-4]
+        tol = 100 * (eps(T) + eps(BigFloat) / noise^3)
+        test_barrier(C(1 + 2 * dw), barrier, noise = noise, tol = tol, TFD = BigFloat)
+    end
     # divided differences of log at close and distant eigenvalues of various scales,
     # including a pair whose ratio overflows
     s = 4 * sqrt(floatmax(T))
