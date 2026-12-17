@@ -215,8 +215,8 @@ function update_inv_hess(cone::HypoPerLog)
 end
 
 # the u entry ζ² p + (ϕ - d) c2 + v t of the inverse Hessian product, where t is the trace
-# of the computed (v, W) block; fused so that the products ζ (ζ p) and (ϕ - d) c2 are not
-# rounded, so neither overflows before they cancel
+# of the computed (v, W) block; fused so that neither product ζ (ζ p) nor (ϕ - d) c2 is
+# rounded before it is added
 hypoperlog_u_entry(ζ, p, ϕd, c2, vt) = fma(ζ, ζ * p, fma(ϕd, c2, vt))
 
 function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
