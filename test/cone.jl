@@ -535,16 +535,11 @@ end
 # along the gradient and a nearby b, against high-precision references for the exponent 1/d.
 # Each cancels in floating point without the forward root's radial removal and the inverse
 # root's compensated mean and centering
-function test_uniform_root_energies(
-    cone::Cones.Cone{T},
-    cone_big,
-    x;
-    rtol_radial = 16 * eps(T),
-) where {T}
+function test_uniform_root_energies(cone::Cones.Cone{T}, cone_big, x) where {T}
     g = load_root_point(cone, x)
     h = x / 3
     ref = big_quad_form(cone, cone_big, identity, x, h)
-    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = rtol_radial
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = 16 * eps(T)
     # b: the gradient plus a small change orthogonal to x, so the mean part is unchanged
     @views xw = x[2:end]
     e = T.(sin.(1:length(xw)))
@@ -1118,8 +1113,7 @@ function test_oracles(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
     R_big = (R == T ? BigFloat : Complex{BigFloat})
     prec = max(256, 4 * precision(T))
     cone_big = setprecision(() -> Cones.HypoRootdetTri{BigFloat, R_big}(length(x)), prec)
-    # W's block of x / 3 is whitened as given, so θ ≈ 1 / gap scales its rounding
-    test_uniform_root_energies(C(length(x)), cone_big, x, rtol_radial = sqrt(eps(T)))
+    test_uniform_root_energies(C(length(x)), cone_big, x)
     # W with a nearly singular block, along u alone and along the other block alone
     v = sqrt(T(2)) * (1 - eps(T))
     x = vcat(T(-3), (R <: Complex ? T[1, v, 0, 1] : T[1, v, 1]))
@@ -1135,6 +1129,17 @@ function test_oracles(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
     h = copy(x)
     h[end] = 3
     test_sqrt_energy(C(length(x)), cone_big, x, h)
+    # numerically singular W, along x and along x with W's last entry zeroed, where
+    # A = diag(1, 1, 0) exactly
+    w = 1 + 2 * eps(T)
+    x = (R <: Complex ? T[-1, 4.5, 0, 3, w, 0, 0, 0, 0, 9] : T[-1, 4.5, 3, w, 0, 0, 9])
+    cone = C(length(x))
+    load_root_point(cone, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ 4 rtol = sqrt(eps(T))
+    h = copy(x)
+    h[end] = 0
+    ref = abs2((2 * cone.ϕ / 3 + 1) / cone.ζ) + (6 + 2 * cone.η) / 3
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = sqrt(eps(T))
     # u far below -ϕ, along W: removing a multiple of x must not scale u
     x = vcat(-floatmax(T) / 4, sv(Matrix{R}(I, 3, 3)))
     cone_big = Cones.HypoRootdetTri{BigFloat, R_big}(length(x))

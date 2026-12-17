@@ -339,11 +339,12 @@ end
 # with A = U⁻ᴴ R U⁻¹ (W = UᴴU), m = tr(A) / d, χ = (ϕ m - p) / ζ and θ = 1 + η:
 # H = S'S for S (p, R) = (χ, m I + sqrt(θ) (A - m I)), and S⁻ᵀ (b, B) =
 # (-ζ b, t I + (C - tr(C) I / d) / sqrt(θ)), where C = U B Uᴴ and t = (ϕ b + ⟨W, B⟩) / d,
-# in svec coordinates. The forward root whitens R as given: removing a multiple of W first,
-# as HypoGeoMean does, would round entries of R correlated with W, and this whitening
-# (unlike HypoGeoMean's division by each wᵢ) amplifies that rounding by up to cond(W). It
-# takes χ = a + (ϕ ⟨W⁻¹, R - a W⟩ / d - (p - a u)) / ζ for a = radial_multiple(x, (p, R)),
-# so radial directions do not cancel in the slack row
+# in svec coordinates. The forward root whitens the residual E = R - D W for the diagonal D
+# with Dᵢᵢ = Rᵢᵢ / Wᵢᵢ, formed row by row before unscaling by rt2, so whitening amplifies
+# rounding of E rather than of R. As U⁻ᴴ D Uᴴ is lower triangular with diagonal D, A has the
+# upper triangle of U⁻ᴴ E U⁻¹ plus D on its diagonal. The slack row takes
+# χ = a + (ϕ (m - a) - (p - a u)) / ζ for a = radial_multiple(x, (p, R)), with
+# m - a = (tr(U⁻ᴴ E U⁻¹) + Σ (Dᵢᵢ - a)) / d, so radial directions do not cancel there
 use_sqrt_hess_oracles(::Int, cone::HypoRootdetTri) = true
 
 # store m I + scale (B - mean_B I) in svec coordinates
@@ -357,26 +358,48 @@ end
 function sqrt_hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
-    cone::HypoRootdetTri{T},
-) where {T <: Real}
+    cone::HypoRootdetTri{T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
     @assert cone.grad_updated
     x = cone.point
+    d = cone.d
     U = cone.fact_W.U
     B = cone.mat2
+    D = cone.tempw
+    rt2i = inv(cone.rt2)
     # u and the diagonal of W in svec coordinates
-    idxs = Iterators.flatten((1:1, (1 + svec_length(eltype(B), i) for i in 1:(cone.d))))
+    idxs = Iterators.flatten((1:1, (1 + svec_length(R, i) for i in 1:d)))
     rtθ = sqrt(1 + cone.η)
     @views for j in axes(arr, 2)
-        a = radial_multiple(x, arr[:, j], idxs)
-        @. cone.tempw = fma(-a, x[2:end], arr[2:end, j])
-        m = dot(cone.Wi_vec, cone.tempw) / cone.d
-        prod[1, j] = a + _slack_quotient(cone.ϕ, m, fma(-a, x[1], arr[1, j]), x[1])
-        svec_to_smat!(B, arr[2:end, j], cone.rt2)
-        copytri!(B, 'U', true)
+        h = arr[:, j]
+        a = radial_multiple(x, h, idxs)
+        # B = R - D W, with entry (r, c) of row r scaled by Dᵣᵣ
+        k = 2
+        @inbounds for c in 1:d
+            D[c] = h[1 + svec_length(R, c)] / x[1 + svec_length(R, c)]
+            for r in 1:(c - 1)
+                upper = fma(-D[r], x[k], h[k])
+                lower = fma(-D[c], x[k], h[k])
+                if R <: Complex
+                    k += 1
+                    upper = complex(upper, fma(-D[r], x[k], h[k]))
+                    lower = complex(lower, fma(-D[c], x[k], h[k]))
+                end
+                B[r, c] = upper * rt2i
+                B[c, r] = conj(lower) * rt2i
+                k += 1
+            end
+            B[c, c] = fma(-D[c], x[k], h[k])
+            k += 1
+        end
         rdiv!(B, U)
         ldiv!(U', B)
-        hermitianpart!(B)
-        m = real(tr(B)) / cone.d
+        m = (real(tr(B)) + sum(D[i] - a for i in 1:d)) / d
+        prod[1, j] = a + _slack_quotient(cone.ϕ, m, fma(-a, x[1], h[1]), x[1])
+        @inbounds for i in 1:d
+            B[i, i] += D[i]
+        end
+        m = real(tr(B)) / d
         _rootdet_pack!(prod[2:end, j], B, m, m, rtθ, cone.rt2)
     end
     return prod
