@@ -283,21 +283,25 @@ function inv_hess_prod!(
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     cache = get_cache(cone)
     m = cache.m
-    α = cache.α
     γ = cache.γ
-    k1 = cache.k1
-    k2 = cache.k2
     k3 = cache.k3
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζ2 = abs2(cache.ζ)
+    t = cache.w1
 
+    # H⁻¹ (p, q) = (ζ² p + c'y, y) for c = (σ, ∇h) and y = H̃⁻¹ (q + p c), with H̃ the trailing
+    # block of H less ζ⁻² c c'; forming q + p c first avoids cancellation along the slack normal
     @inbounds for j in 1:size(arr, 2)
         p = arr[1, j]
         @views r = arr[3:end, j]
+        @views y = prod[3:end, j]
+        @. t = r + p * ∇h
 
-        cv = (k2 * p + arr[2, j] + dot(γ, r)) / k3
-
-        prod[1, j] = k1 * p + k2 * cv + dot(α, r)
+        cv = (arr[2, j] + σ * p + dot(γ, t)) / k3
+        @. y = m * t + cv * γ
+        prod[1, j] = ζ2 * p + σ * cv + dot(∇h, y)
         prod[2, j] = cv
-        @. @views prod[3:end, j] = p * α + cv * γ + m * r
     end
 
     return prod

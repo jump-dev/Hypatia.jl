@@ -400,29 +400,32 @@ function inv_hess_prod!(
     d = cone.d
     cache = get_cache(cone)
     viw_X = cache.viw_X
-    α = cache.α
     γ = cache.γ
-    k1 = cache.k1
-    k2 = cache.k2
     k3 = cache.k3
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζ2 = abs2(cache.ζ)
     r_X = cache.w1
     w2 = cache.w2
 
+    # as for vectors, in the eigenbasis of W, where ∇h is diagonal
     @inbounds for j in 1:size(arr, 2)
         p = arr[1, j]
         @views svec_to_smat!(r_X, arr[3:end, j], cache.rt2)
         mul!(w2, Hermitian(r_X, :U), viw_X)
         mul!(r_X, viw_X', w2)
+        for i in 1:d
+            r_X[i, i] += p * ∇h[i]
+        end
 
-        cv = (k2 * p + arr[2, j] + sum(γ[i] * real(r_X[i, i]) for i in 1:d)) / k3
-
-        prod[1, j] = k1 * p + k2 * cv + sum(α[i] * real(r_X[i, i]) for i in 1:d)
-        prod[2, j] = cv
+        cv = (arr[2, j] + σ * p + sum(γ[i] * real(r_X[i, i]) for i in 1:d)) / k3
 
         r_X ./= cache.θ
         for i in 1:d
-            r_X[i, i] += p * α[i] + cv * γ[i]
+            r_X[i, i] += cv * γ[i]
         end
+        prod[1, j] = ζ2 * p + σ * cv + sum(∇h[i] * real(r_X[i, i]) for i in 1:d)
+        prod[2, j] = cv
         mul!(w2, viw_X, Hermitian(r_X, :U))
         mul!(r_X, w2, viw_X')
         @views smat_to_svec!(prod[3:end, j], r_X, cache.rt2)
