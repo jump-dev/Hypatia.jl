@@ -55,10 +55,10 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     tempUU2::Matrix{T}
     tempURU2::Matrix{T}
     # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
-    # P * inv(Λ)[1, 1] * Ps = P * inv(Λ)i[2, 2] * Ps
+    # P * inv(Λ)[1, 1] * P' = P * inv(Λ)[2, 2] * P'
     PΛiP1::Matrix{T}
     # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
-    # P * inv(Λ)[2, 1] * Ps = P * inv(Λ)[1, 2]' * Ps
+    # P * inv(Λ)[2, 1] * P' = P * inv(Λ)[1, 2]' * P'
     PΛiP2::Matrix{T}
     ΛLiPs11::Vector{Vector{Matrix{T}}}
     ΛLiPs12::Vector{Vector{Matrix{T}}}
