@@ -119,7 +119,7 @@ sep_spectral_funs = [
             ν1 = Cones.get_nu(cone) - 1
             y = Cones.inv_hess_prod!(similar(b), b, cone)
             @test dot(b, y) ≈ ν1
-            @test Cones.use_sqrt_hess_oracles(length(b), cone)
+            @test Cones.use_sqrt_hess_oracles(1, cone)
             z = Cones.inv_sqrt_hess_prod!(similar(b), b, cone)
             @test dot(z, z) ≈ ν1
             Cones.sqrt_hess_prod!(z, y, cone)
@@ -154,6 +154,18 @@ sep_spectral_funs = [
             Cones.inv_hess_prod!(y, T[p, 2 - p, 2 + p], cone)
             @test y[1] ≈ s^2 * p
             @test y[2:3] ≈ [2, 2]
+        end
+
+        # for NegLog at (a / 2, a, a), H⁻¹e₃ = a² (-1, 2, 3) / 5 is finite though a² is not
+        @testset "$Q large point" for (Q, _) in reps
+            a = T(2)^512
+            cone = Cones.EpiPerSepSpectral{Q, T}(Cones.NegLogSSF(), 1)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, T[a / 2, a, a])
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            y = Cones.inv_hess_prod!(zeros(T, 3), T[0, 0, 1], cone)
+            @test y ≈ T[-1, 2, 3] * (a / 5) * a
         end
     end
 

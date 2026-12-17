@@ -229,13 +229,14 @@ function update_inv_hess_aux(cone::EpiPerSepSpectral{<:VectorCSqr})
     α = cache.α
     γ = cache.γ
 
-    # with ρ = w² h''(w / v) / (ζ v) = λ² h''(λ) v / ζ for λ = w / v, m = 1 / (ρ / w² + 1 / w²) and
-    # k3 = (1 + Σ ρ / (1 + ρ)) / v², formed so that √m and √k3 stay finite whenever they are
+    # with ρ = λ² h''(λ) v / ζ for λ = w / v, m = w² / (1 + ρ) and k3 = (1 + Σ ρ / (1 + ρ)) / v²;
+    # m, √m and √k3 are formed without squaring w or v
     s = zero(eltype(m))
     @inbounds for i in eachindex(m)
+        w = cone.w_view[i]
         ρ = viw[i] * (viw[i] * cache.∇2h[i]) * vζi
-        m[i] = abs2(cone.w_view[i]) / (1 + ρ)
-        cache.rtm[i] = cone.w_view[i] / sqrt(1 + ρ)
+        m[i] = w * (w / (1 + ρ))
+        cache.rtm[i] = w / sqrt(1 + ρ)
         γ[i] = viw[i] * ρ / (1 + ρ)
         s += ρ / (1 + ρ)
     end
