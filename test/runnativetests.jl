@@ -141,7 +141,7 @@ end
                 iter_limit = 2,
                 syssolver = dense(use_inv_hess),
             )
-            r = build_solve_check(c, A, b, G, zeros(T, 3), cones, test_tol(T); solver)
+            r = build_solve_check(c, A, b, G, T[1, 0, 0], cones, test_tol(T); solver)
             @test r.num_iters == 2
             return vcat(r.x, r.y, r.z, r.s)
         end
