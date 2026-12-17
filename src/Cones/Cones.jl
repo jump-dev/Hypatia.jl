@@ -294,10 +294,10 @@ function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
     return (_dot2(α, v)..., r)
 end
 
-# the multiple a of x that the uniform-power cones' forward roots remove from h, so radial
-# directions do not cancel in the slack row: the value nearest zero between the ratios
-# hᵢ / xᵢ over u (if nonzero) and the diagonal of W, indexed by idxs, so h - a x grows none
-# of those entries
+# the multiple a of x that the uniform-power cones' forward roots remove from h for the slack
+# row, so radial directions do not cancel there (HypoGeoMean removes it from all of h): the
+# value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
+# indexed by idxs, so h - a x grows none of those entries
 function radial_multiple(x::AbstractVector{T}, h::AbstractVector{T}, idxs) where {T <: Real}
     (lo, hi) = extrema(i -> h[i] / x[i], Iterators.filter(i -> !iszero(x[i]), idxs))
     return clamp(zero(T), lo, hi)

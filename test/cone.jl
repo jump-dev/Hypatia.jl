@@ -446,8 +446,8 @@ function test_inv_sqrt_grad(cone::Cones.Cone{T}, cone_big, point::Vector{T}) whe
     return
 end
 
-# 16000 equal Float32 powers round alike, so the rounding errors of their running sum share a
-# sign: the excess e of their sum over 1, alone and in α'(3, ..., 3) - 3 = 3 e
+# 16000 equal Float32 powers, whose running sum's rounding errors are correlated over long
+# runs: the excess e of their sum over 1, alone and in α'(3, ..., 3) - 3 = 3 e
 function test_unit_mass_sums()
     α = fill(inv(16000.0f0), 16000)
     e = sum(big, α) - 1
@@ -899,6 +899,17 @@ function test_oracles(C::Type{Cones.GeneralizedPower{T}}) where {T}
     cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 3), 1)
     ref = big_quad_form(cone, cone_big, c -> (c.α .= cone.α), x, x)
     @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ ref rtol = sqrt(eps(T))
+    # at x = s (1, 1, 1/2) for s near sqrt(floatmax), along h = t e₃ for a tiny t: the norm
+    # term is divided by √z twice, as dividing by z underflows; the reference scales out t
+    e = exponent(floatmax(T))
+    x = exp2(T(e ÷ 2 - 4)) * T[1, 1, 0.5]
+    t = exp2(T(-(e ÷ 5)))
+    cone = C(ones(T, 2), 1)
+    load_root_point(cone, x)
+    cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 2), 1)
+    ref = t * sqrt(big_quad_form(cone, cone_big, identity, x, T[0, 0, 1]))
+    @test norm(Cones.sqrt_hess_prod!(zeros(T, 3), T[0, 0, t], cone)) ≈ ref rtol =
+        sqrt(eps(T))
 end
 
 function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
