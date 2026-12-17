@@ -801,9 +801,8 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
 
-    # roots at relative gap eps^(3/4) with two binding entries of opposite phase and a zero
-    # entry: the steep direction u - |w₁| and a random direction against BigFloat, and
-    # logarithmic homogeneity
+    # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
+    # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
     dw = 4
     gap = eps(T)^(T(3) / 4)
     w = R[1, -1, 0, 1 // 3]
@@ -821,7 +820,19 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     pair = zero(point)
     pair[1] = T(1) / 10
     pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
-    for r in (steep, pair, randn(T, length(point)))
+    # products against the BigFloat Hessian on the same directions, the gradient included
+    dirs = (copy(Cones.grad(cone)), steep, pair, randn(T, length(point)))
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return [(H * big.(r), H \ big.(r)) for r in dirs]
+    end
+    for (r, (Hr, Hir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
         ref = big_quad_form(cone, cone_big, identity, point, r)
         @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
         ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
