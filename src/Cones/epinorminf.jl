@@ -29,6 +29,7 @@ mutable struct EpiNormInf{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     inv_hess_aux_updated::Bool
+    sqrt_hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, SparseMatrixCSC{T, Int}}
     inv_hess::Symmetric{T, Matrix{T}}
@@ -70,7 +71,8 @@ function reset_data(cone::EpiNormInf)
         cone.feas_updated =
             cone.grad_updated =
                 cone.hess_updated =
-                    cone.inv_hess_updated = cone.inv_hess_aux_updated = false
+                    cone.inv_hess_updated =
+                        cone.inv_hess_aux_updated = cone.sqrt_hess_aux_updated = false
     )
 end
 
@@ -83,7 +85,9 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     cone.zeta = zeros(T, d)
     cone.wumzi = zeros(R, d)
     cone.s1 = zeros(T, d)
-    if !cone.is_complex
+    if cone.is_complex
+        cone.rt_tan = zeros(T, d)
+    else
         cone.zti = zeros(T, d)
     end
     cone.phase = ones(R, d)
@@ -91,7 +95,6 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     cone.rt_x = zeros(T, d)
     cone.rt_inv = zeros(T, d)
     cone.rt_comp = zeros(T, d)
-    cone.rt_tan = zeros(T, d)
     return cone
 end
 
@@ -278,28 +281,6 @@ function update_inv_hess_aux(cone::EpiNormInf)
         @. cone.zti = u - wumzi * w
     end
 
-    # factor quantities for the square root oracles, from halves of A = u - a and
-    # B = u + a with a = |wᵢ| and of Q = hypot(A, B), so that none overflows;
-    # A B / Q² ≤ 1 / 2
-    rt_sum = zero(u)
-    @inbounds for i in 1:(cone.d)
-        wi = w[i]
-        a = abs(wi)
-        cone.phase[i] = (iszero(a) ? one(wi) : wi / a)
-        A = u / 2 - a / 2
-        B = u / 2 + a / 2
-        Q = hypot(A, B)
-        AQ = A / Q
-        BQ = B / Q
-        cone.rt_y[i] = AQ / B
-        cone.rt_x[i] = BQ / A
-        cone.rt_inv[i] = 2 * (AQ * B)
-        cone.rt_comp[i] = 2 * abs2(AQ)
-        cone.rt_tan[i] = sqrt(2 * A) * sqrt(B)
-        rt_sum += AQ * BQ
-    end
-    cone.rt_u = sqrt(1 + 2 * rt_sum)
-
     return cone.inv_hess_aux_updated = true
 end
 
@@ -391,17 +372,45 @@ function inv_hess_prod!(
     return prod
 end
 
-# H = S' S with u eliminated last: per tail entry, the radial part ρ = Re(conj(eᵢ) rᵢ) of
-# the input along the phase eᵢ of wᵢ enters (A² (p + ρ) - B² (p - ρ)) / (A B Q), which keeps
-# the barrier's directions u - a and u + a apart (sums and differences are taken of halves,
-# so they cannot overflow), the tangential part (complex only) is divided by √(A B / 2), and
-# the first entry is √(1 + Σ 2 A B / Q²) p / u
+# per tail entry, with A = u - |wᵢ| and B = u + |wᵢ|, the phase of wᵢ and, from halves of
+# A, B and Q = hypot(A, B) so that none overflows, 2 A / (B Q), 2 B / (A Q), A B / Q,
+# 2 A² / Q² and √(A B / 2); A B / Q² ≤ 1 / 2, so rt_u = √(1 + Σ 2 A B / Q²) ≤ √(1 + d)
+function update_sqrt_hess_aux(cone::EpiNormInf{T, R}) where {T, R}
+    @assert cone.is_feas
+    @assert !cone.sqrt_hess_aux_updated
+    u = cone.point[1]
+    rt_sum = zero(T)
+    @inbounds for i in 1:(cone.d)
+        wi = cone.w[i]
+        a = abs(wi)
+        cone.phase[i] = (iszero(a) ? one(wi) : wi / a)
+        A = u / 2 - a / 2
+        B = u / 2 + a / 2
+        Q = hypot(A, B)
+        AQ = A / Q
+        BQ = B / Q
+        cone.rt_y[i] = AQ / B
+        cone.rt_x[i] = BQ / A
+        cone.rt_inv[i] = 2 * (AQ * B)
+        cone.rt_comp[i] = 2 * abs2(AQ)
+        if R <: Complex
+            cone.rt_tan[i] = sqrt(2 * A) * sqrt(B)
+        end
+        rt_sum += AQ * BQ
+    end
+    cone.rt_u = sqrt(1 + 2 * rt_sum)
+    return cone.sqrt_hess_aux_updated = true
+end
+
+# H = S' S with u eliminated last: per tail entry, the radial part ρ = Re(conj(eᵢ) rᵢ) along
+# the phase eᵢ of wᵢ maps to (A² (p + ρ) - B² (p - ρ)) / (A B Q), the tangential part
+# (complex only) is divided by √(A B / 2), and the first entry is √(1 + Σ 2 A B / Q²) p / u
 function sqrt_hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
     cone::EpiNormInf{T, R},
 ) where {T, R}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
         p = arr[1, j]
@@ -414,21 +423,21 @@ function sqrt_hess_prod!(
             end
             _inf_write!(R, prod, i, j, v)
         end
-        prod[1, j] = cone.rt_u * p / u
+        prod[1, j] = cone.rt_u * (p / u)
     end
     return prod
 end
 
 # S⁻ᵀ: the tail entries scale the radial and tangential parts by A B / Q and √(A B / 2), and
-# the first entry is u (p + Σ (1 - 2 A² / Q²) ρ) / √(1 + Σ 2 A B / Q²); its sum cancels along
-# the directions u - a in which H is large, so p + Σ ρ is summed with Neumaier's compensation
-# and the small terms 2 A² ρ / Q² are subtracted after
+# the first entry is u (p + Σ (1 - 2 A² / Q²) ρ) / √(1 + Σ 2 A B / Q²); p + Σ ρ can cancel
+# across entries, so it is summed with compensation and the small terms 2 A² ρ / Q² are
+# subtracted after
 function inv_sqrt_hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
     cone::EpiNormInf{T, R},
 ) where {T, R}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
         s = arr[1, j]
@@ -436,9 +445,7 @@ function inv_sqrt_hess_prod!(
         for i in 1:(cone.d)
             rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
             ρ = real(rr)
-            t = s + ρ
-            e += ifelse(abs(s) >= abs(ρ), (s - t) + ρ, (ρ - t) + s)
-            s = t
+            (s, e) = _add2(s, e, ρ)
             c += cone.rt_comp[i] * ρ
             v = cone.rt_inv[i] * ρ
             if R <: Complex
@@ -446,7 +453,7 @@ function inv_sqrt_hess_prod!(
             end
             _inf_write!(R, prod, i, j, v)
         end
-        prod[1, j] = u * (s + (e - c)) / cone.rt_u
+        prod[1, j] = (u / cone.rt_u) * (s + (e - c))
     end
     return prod
 end
