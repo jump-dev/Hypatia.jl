@@ -79,6 +79,10 @@ mutable struct EpiTrRelEntropyTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     Wwd::Vector{T}
     VWwd::Vector{T}
     VWvd::Vector{T}
+    rtD::Vector{T}
+    K::Matrix{T}
+    fact_dzdV::Vector{T}
+    fact_dzdW::Vector{T}
 
     function EpiTrRelEntropyTri{T, R}(
         dim::Int;
@@ -381,6 +385,234 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiTrRe
     return prod
 end
 
+# The Hessian is a a' + [0 0; 0 M] with a = (1/z, dzdV, dzdW) and M positive definite.
+# In the eigenbases of V and W, the W block of M is a positive diagonal D and the
+# cross block is -Λ Q / z, where Λ scales entrywise by Δ2_V and Q conjugates by
+# V_vecs' * W_vecs. With K = Λ Q D^(-1/2) / z, the Hessian is U' U with
+# U = [1/z dzdV' dzdW'; 0 R T_V 0; 0 -K' T_V D^(1/2) T_W],
+# where T_V and T_W rotate into the eigenbases and R' R = S = M_vv - K K'
+# is the Schur complement in the eigenbasis of V, of order svec_length(d).
+# The factorization keeps the point data it uses, so it stays valid after the cone
+# loads another point, until the next factorization.
+struct EpiTrRelEntropyTriHessFact{
+    T <: Real,
+    R <: RealOrComplex{T},
+    F <: Factorization{T},
+} <: Factorization{T}
+    z::T
+    dzdV::Vector{T}
+    dzdW::Vector{T}
+    V_vecs::Matrix{R}
+    W_vecs::Matrix{R}
+    rtD::Vector{T}
+    K::Matrix{T}
+    S_fact::F
+    cone::EpiTrRelEntropyTri{T, R}
+end
+
+LinearAlgebra.issuccess(F::EpiTrRelEntropyTriHessFact) = issuccess(F.S_fact)
+
+Base.size(F::EpiTrRelEntropyTriHessFact) = (F.cone.dim, F.cone.dim)
+
+Base.size(F::EpiTrRelEntropyTriHessFact, i::Integer) = (i <= 2 ? F.cone.dim : 1)
+
+function alloc_hess_fact!(cone::EpiTrRelEntropyTri{T}) where {T <: Real}
+    vw_dim = cone.vw_dim
+    cone.rtD = zeros(T, vw_dim)
+    cone.K = zeros(T, vw_dim, vw_dim)
+    cone.hess_fact_mat = Symmetric(zeros(T, vw_dim, vw_dim), :U)
+    cone.fact_dzdV = zeros(T, vw_dim)
+    cone.fact_dzdW = zeros(T, vw_dim)
+    return
+end
+
+function update_hess_fact(
+    cone::EpiTrRelEntropyTri{T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
+    cone.hess_fact_updated && return true
+    cone.hess_aux_updated || update_hess_aux(cone)
+    isdefined(cone, :K) || alloc_hess_fact!(cone)
+    d = cone.d
+    rt2 = cone.rt2
+    zi = inv(cone.z)
+    V_λ = cone.V_fact.values
+    W_λ = cone.W_fact.values
+    P = mul!(cone.mat4, cone.V_fact.vectors', cone.W_fact.vectors)
+    Λ = cone.tempvec
+    rtD = cone.rtD
+    K = cone.K
+    # update_hess overwrites d2zdV2 before reading it
+    S = cone.d2zdV2
+    mat = cone.mat
+    mat2 = cone.mat2
+    Wsim_Δ3 = cone.Wsim_Δ3
+    scals = (R <: Complex{T} ? (inv(rt2), -im * inv(rt2)) : (inv(rt2),))
+
+    col = 1
+    @inbounds for j in 1:d
+        for i in 1:j
+            for s in (i == j ? (one(T),) : scals)
+                Λ[col] = cone.Δ2_V[i, j]
+                rtD[col] = sqrt(inv(W_λ[i]) * inv(W_λ[j]) + zi * cone.Δ2_W[i, j])
+                # Q applied to the basis matrix s e_j e_i' + conj(s) e_i e_j'
+                @views mul!(mat, P[:, j], P[:, i]', s, false)
+                @. mat2 = mat + mat'
+                i == j && (mat2 ./= 2)
+                @views smat_to_svec!(K[:, col], mat2, rt2)
+                # V block of M applied to the same basis matrix in the eigenbasis of V
+                fill!(mat, 0)
+                @views @. mat[:, i] += s * Wsim_Δ3[:, j, i]
+                @views @. mat[:, j] += conj(s) * Wsim_Δ3[:, i, j]
+                i == j && (mat ./= 2)
+                @. mat2 = mat + mat'
+                @views smat_to_svec!(S[:, col], mat2, rt2)
+                @views S[:, col] .*= -zi
+                S[col, col] += inv(V_λ[i]) * inv(V_λ[j])
+                col += 1
+            end
+        end
+    end
+
+    @. K *= zi * Λ / rtD'
+    mul!(S, K, K', -1, true)
+    S_fact = posdef_fact_copy!(cone.hess_fact_mat, Symmetric(S, :U), false)
+    cone.hess_fact = EpiTrRelEntropyTriHessFact(
+        cone.z,
+        copyto!(cone.fact_dzdV, cone.dzdV),
+        copyto!(cone.fact_dzdW, cone.dzdW),
+        cone.V_fact.vectors,
+        cone.W_fact.vectors,
+        rtD,
+        K,
+        S_fact,
+        cone,
+    )
+    cone.hess_fact_updated = true
+    return issuccess(S_fact)
+end
+
+function use_sqrt_hess_oracles(arr_dim::Int, cone::EpiTrRelEntropyTri)
+    if !cone.hess_fact_updated
+        (arr_dim < dimension(cone)) && return false # array is small
+        update_hess_fact(cone)
+    end
+    # S_fact is a Cholesky factorization only if it succeeded
+    return (cone.hess_fact.S_fact isa Cholesky)
+end
+
+function inv_fact!(mat::Matrix{T}, F::EpiTrRelEntropyTriHessFact{T}) where {T <: Real}
+    issuccess(F) || throw(SingularException(F.S_fact.info))
+    copyto!(mat, I)
+    return ldiv!(F, mat)
+end
+
+function LinearAlgebra.ldiv!(F::EpiTrRelEntropyTriHessFact, arr::AbstractVecOrMat)
+    size(arr, 1) == size(F, 1) || throw(DimensionMismatch())
+    cone = F.cone
+    arr_V = selectdim(arr, 1, cone.V_idxs)
+    arr_W = selectdim(arr, 1, cone.W_idxs)
+
+    eliminate_U_rows!(arr, arr, F)
+    ldiv!(F.S_fact, arr_V)
+    mul!(arr_W, F.K', arr_V, true, true)
+    arr_W ./= F.rtD
+    @inbounds for col in 1:size(arr, 2)
+        @views eig_rotate!(arr_V[:, col], arr_V[:, col], F.V_vecs, cone)
+        @views eig_rotate!(arr_W[:, col], arr_W[:, col], F.W_vecs, cone)
+        @views arr[1, col] =
+            F.z * (arr[1, col] - dot(F.dzdV, arr_V[:, col]) - dot(F.dzdW, arr_W[:, col]))
+    end
+    return arr
+end
+
+# solve U' prod = arr in all but the R' rows, which are left to solve
+function eliminate_U_rows!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    F::EpiTrRelEntropyTriHessFact,
+)
+    cone = F.cone
+    x = cone.tempvec
+    prod_V = selectdim(prod, 1, cone.V_idxs)
+    prod_W = selectdim(prod, 1, cone.W_idxs)
+
+    @inbounds for col in 1:size(arr, 2)
+        p = prod[1, col] = F.z * arr[1, col]
+        @views @. x = arr[cone.V_idxs, col] - p * F.dzdV
+        @views eig_rotate!(prod_V[:, col], x, F.V_vecs', cone)
+        @views @. x = arr[cone.W_idxs, col] - p * F.dzdW
+        @views eig_rotate!(prod_W[:, col], x, F.W_vecs', cone)
+    end
+    prod_W ./= F.rtD
+    mul!(prod_V, F.K, prod_W, true, true)
+    return prod
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiTrRelEntropyTri,
+)
+    @assert cone.hess_fact_updated
+    return sqrt_hess_prod!(prod, arr, cone.hess_fact)
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    F::EpiTrRelEntropyTriHessFact,
+)
+    size(prod) == size(arr) && size(arr, 1) == size(F, 1) || throw(DimensionMismatch())
+    cone = F.cone
+    prod_V = selectdim(prod, 1, cone.V_idxs)
+    prod_W = selectdim(prod, 1, cone.W_idxs)
+
+    @inbounds for col in 1:size(arr, 2)
+        @views arr_V = arr[cone.V_idxs, col]
+        @views arr_W = arr[cone.W_idxs, col]
+        prod[1, col] = arr[1, col] / F.z + dot(F.dzdV, arr_V) + dot(F.dzdW, arr_W)
+        @views eig_rotate!(prod_V[:, col], arr_V, F.V_vecs', cone)
+        @views eig_rotate!(prod_W[:, col], arr_W, F.W_vecs', cone)
+    end
+    prod_W .*= F.rtD
+    mul!(prod_W, F.K', prod_V, -1, true)
+    lmul!(F.S_fact.U, prod_V)
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiTrRelEntropyTri,
+)
+    @assert cone.hess_fact_updated
+    return inv_sqrt_hess_prod!(prod, arr, cone.hess_fact)
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    F::EpiTrRelEntropyTriHessFact,
+)
+    size(prod) == size(arr) && size(arr, 1) == size(F, 1) || throw(DimensionMismatch())
+    eliminate_U_rows!(prod, arr, F)
+    ldiv!(F.S_fact.U', selectdim(prod, 1, F.cone.V_idxs))
+    return prod
+end
+
+# svec of vecs * smat(x) * vecs'
+function eig_rotate!(
+    prod::AbstractVector,
+    x::AbstractVector,
+    vecs::AbstractMatrix,
+    cone::EpiTrRelEntropyTri,
+)
+    svec_to_smat!(cone.mat, x, cone.rt2)
+    spectral_outer!(cone.mat2, vecs, Hermitian(cone.mat, :U), cone.mat3)
+    smat_to_svec!(prod, cone.mat2, cone.rt2)
+    return prod
+end
+
 function update_dder3_aux(cone::EpiTrRelEntropyTri)
     @assert !cone.dder3_aux_updated
     cone.hess_aux_updated || update_hess_aux(cone)
@@ -540,26 +772,21 @@ function Δ2!(Δ2::Matrix{T}, λ::Vector{T}) where {T <: Real}
     return Δ2
 end
 
+# second divided differences of log at the sorted eigenvalues λ; the divided difference over
+# the widest gap loses a factor of about 4m / spread to cancellation for points of mean m, so
+# points of spread below m / 4 use the series about their mean instead
 function Δ3!(Δ3::Array{T, 3}, Δ2::Matrix{T}, λ::Vector{T}) where {T <: Real}
     @assert issymmetric(Δ2) # must be symmetric (wrapper is less efficient)
-    thresh = cbrt(eps(T))
     d = length(λ)
 
     @inbounds for k in 1:d, j in 1:k, i in 1:j
+        λ_i = λ[i]
         λ_j = λ[j]
         λ_k = λ[k]
-        λ_jk = λ_j - λ_k
-        if abs(λ_jk) < thresh * (λ_j + λ_k)
-            λ_i = λ[i]
-            λ_ij = λ_i - λ_j
-            if abs(λ_ij) < thresh * (λ_i + λ_j)
-                t = abs2(3 / (λ_i + λ_j + λ_k)) / -2
-            else
-                # λ is sorted, so λ_i - λ_k is the widest of the three gaps
-                t = (Δ2[i, j] - Δ2[j, k]) / (λ_i - λ_k)
-            end
+        t = if 4 * (λ_k - λ_i) < λ_i / 3 + λ_j / 3 + λ_k / 3
+            log_dd_series((λ_i, λ_j, λ_k))
         else
-            t = (Δ2[i, j] - Δ2[i, k]) / λ_jk
+            (Δ2[i, j] - Δ2[j, k]) / (λ_i - λ_k)
         end
 
         Δ3[i, j, k] =
@@ -567,6 +794,39 @@ function Δ3!(Δ3::Array{T, 3}, Δ2::Matrix{T}, λ::Vector{T}) where {T <: Real}
     end
 
     return Δ3
+end
+
+# divided difference of log at the N = n + 1 points x (N is 3 or 4) of mean m and spread below
+# m / 4, by the series (-1)^(n - 1) m^-n Σₖ (-1)ᵏ hₖ(e) / (k + n) for e = x / m - 1;
+# as Σe = 0, the complete homogeneous symmetric polynomials hₖ(e) satisfy
+# hₖ = -e₂ hₖ₋₂ + e₃ hₖ₋₃ - e₄ hₖ₋₄ for the elementary ones e₂ = -Σe² / 2, e₃ = Σe³ / 3 and e₄,
+# and as |e| < 3/16, once four consecutive hₖ are below eps(T) / 8 the rest are negligible
+function log_dd_series(x::NTuple{N, T}) where {N, T <: Real}
+    n = N - 1
+    m = sum(x_i -> x_i / N, x)
+    e = map(x_i -> (x_i - m) / m, x)
+    e2 = -sum(abs2, e) / 2
+    e3 = sum(e_i -> e_i^3, e) / 3
+    e4 = (N == 4 ? prod(e) : zero(T))
+    tol = eps(T) / 8
+
+    # hₖ₋₄, hₖ₋₃, hₖ₋₂, hₖ₋₁ for k = 1
+    h4 = h3 = h2 = zero(T)
+    h1 = one(T)
+    s = one(T) / n
+    k = 0
+    while max(abs(h1), abs(h2), abs(h3), abs(h4)) > tol
+        k += 1
+        h = -e2 * h2 + e3 * h3 - e4 * h4
+        s += (isodd(k) ? -h : h) / (k + n)
+        h4, h3, h2, h1 = h3, h2, h1, h
+    end
+
+    # m^n can overflow or underflow where the divided difference does not
+    for _ in 1:n
+        s /= m
+    end
+    return (isodd(n) ? s : -s)
 end
 
 # TODO consider refactor with eig_dot_kron!
@@ -657,6 +917,7 @@ function d3WlogVdV!(
     return d3WlogVdV
 end
 
+# third divided differences of log at λ[i], λ[j], λ[k], λ[l] for i ≤ j and k ≤ l, as for Δ3!
 function Δ4_ij!(
     Δ4_ij::Matrix,
     i::Int,
@@ -664,29 +925,18 @@ function Δ4_ij!(
     Δ3::Array{T, 3},
     λ::Vector{T},
 ) where {T <: Real}
-    thresh = eps(T)^(2/9)
     d = length(λ)
-    λ_i = λ[i]
-    λ_j = λ[j]
 
     @inbounds for l in 1:d, k in 1:l
-        λ_k = λ[k]
-        λ_l = λ[l]
-        λ_ij = λ_i - λ_j
-        λ_ik = λ_i - λ_k
-        λ_il = λ_i - λ_l
-        B_ik = (abs(λ_ik) < thresh * (λ_i + λ_k))
-        B_il = (abs(λ_il) < thresh * (λ_i + λ_l))
-
-        if (abs(λ_ij) < thresh * (λ_i + λ_j)) && B_ik && B_il
-            λ_mean = (λ_i + λ_j + λ_k + λ_l)/4
-            t = λ_mean^-3 / 3
-        elseif B_ik && B_il
-            t = (Δ3[i, k, l] - Δ3[j, k, l]) / λ_ij
-        elseif B_il
-            t = (Δ3[i, j, l] - Δ3[j, k, l]) / λ_ik
+        # λ is sorted, so a and c are the indices of the extreme points
+        a = min(i, k)
+        c = max(j, l)
+        b1 = max(i, k)
+        b2 = min(j, l)
+        t = if 4 * (λ[c] - λ[a]) < λ[i] / 4 + λ[j] / 4 + λ[k] / 4 + λ[l] / 4
+            log_dd_series((λ[i], λ[j], λ[k], λ[l]))
         else
-            t = (Δ3[i, j, k] - Δ3[j, k, l]) / λ_il
+            (Δ3[a, b1, b2] - Δ3[b1, b2, c]) / (λ[a] - λ[c])
         end
 
         Δ4_ij[k, l] = t
