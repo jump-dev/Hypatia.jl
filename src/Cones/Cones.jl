@@ -278,14 +278,12 @@ function check_numerics(
     dim = length(g)
     nu = get_nu(cone)
 
-    # grad check
-    (abs(1 + dot(g, cone.point) / nu) > gtol * dim) && return false
+    # grad check, written so that a NaN error fails
+    (abs(1 + dot(g, cone.point) / nu) <= gtol * dim) || return false
 
     # inv hess check
     Hig = inv_hess_prod!(cone.vec1, g, cone)
-    (abs(1 - dot(Hig, g) / nu) > Htol * dim) && return false
-
-    return true
+    return abs(1 - dot(Hig, g) / nu) <= Htol * dim
 end
 
 # compute squared proximity value for a cone
