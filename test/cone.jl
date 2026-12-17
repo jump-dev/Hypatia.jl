@@ -26,6 +26,41 @@ function Random.randn(::Type{Complex{BigFloat}}, dims::Integer...)
     return Complex{BigFloat}.(randn(ComplexF64, dims...))
 end
 
+# a cone with fixed gradient and inverse Hessian action, to test check_numerics directly
+struct HomogeneityProbe <: Cones.Cone{Float64}
+    point::Vector{Float64}
+    vec1::Vector{Float64}
+    nu::Int
+    grad::Vector{Float64}
+    inv_hess_grad::Vector{Float64}
+end
+
+function HomogeneityProbe(g::Float64, Hg::Float64, x::Float64 = 1.0)
+    return HomogeneityProbe([x], [0.0], 1, [g], [Hg])
+end
+
+Cones.grad(cone::HomogeneityProbe) = cone.grad
+
+function Cones.inv_hess_prod!(
+    prod::AbstractVecOrMat,
+    ::AbstractVecOrMat,
+    cone::HomogeneityProbe,
+)
+    return copyto!(prod, cone.inv_hess_grad)
+end
+
+# a NaN homogeneity error must fail the check, not pass it
+function test_check_numerics()
+    @test Cones.check_numerics(HomogeneityProbe(-1.0, -1.0), 0.0, 0.0)
+    @test Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 0.5, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -2.0), 1.0, 0.5)
+    @test !Cones.check_numerics(HomogeneityProbe(NaN, -1.0), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, NaN), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -1.0, NaN), 1.0, 1.0)
+    return
+end
+
 # sanity check oracles
 function test_oracles(
     cone::Cones.Cone{T};
