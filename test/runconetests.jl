@@ -167,6 +167,40 @@ sep_spectral_funs = [
             y = Cones.inv_hess_prod!(zeros(T, 3), T[0, 0, 1], cone)
             @test y ≈ T[-1, 2, 3] * (a / 5) * a
         end
+
+        # H⁻¹ and L' map the slack's gradient (1, -σ, -∇h(W / v)) to ζ² e₁ and ζ e₁, and with the
+        # cone's own σ and ∇h the large terms cancel exactly, also in W's eigenbasis
+        mats = (
+            (Cones.VectorCSqr{T}, T[1, 2, 3]),
+            (Cones.MatrixCSqr{T, T}, T[2 1 0; 1 2 1; 0 1 2]),
+            (Cones.MatrixCSqr{T, Complex{T}}, Complex{T}[2 im 0; -im 2 1; 0 1 2]),
+        )
+        @testset "$Q $(Cones.pretty_name(h)) slack gradient" for (Q, W) in mats,
+            h in sep_spectral_funs
+
+            (λ, w) = if W isa Vector
+                (W, W)
+            else
+                (
+                    eigvals(Hermitian(W)),
+                    Cones.smat_to_svec!(
+                        zeros(T, Cones.svec_length(eltype(W), 3)),
+                        W,
+                        sqrt(T(2)),
+                    ),
+                )
+            end
+            cone = Cones.EpiPerSepSpectral{Q, T}(h, 3)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, vcat(Cones.h_val(λ, h) + 1, 1, w))
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            y = Cones.inv_hess_prod!(zeros(T, 2 + length(w)), vcat(1, 0, w), cone)
+            cache = Cones.get_cache(cone)
+            b = vcat(1, -cache.σ, W isa Vector ? -cache.∇h : -cache.∇h_svec)
+            @test Cones.inv_hess_prod!(y, b, cone) == vcat(abs2(cache.ζ), 0, zero(w))
+            @test Cones.inv_sqrt_hess_prod!(y, b, cone) == vcat(cache.ζ, 0, zero(w))
+        end
     end
 
     println("starting oracle tests")
