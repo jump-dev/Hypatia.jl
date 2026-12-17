@@ -371,7 +371,11 @@ function sqrt_hess_prod!(
     idxs = Iterators.flatten((1:1, (1 + svec_length(R, i) for i in 1:d)))
     rtθ = sqrt(1 + cone.η)
     @views for j in axes(arr, 2)
-        h = arr[:, j]
+        # the root is linear in h, so h is scaled exactly by a power of two to near 1 (held
+        # in prod's column) and the result scaled back: then R - D W cannot overflow
+        sh = exponent(max(maximum(abs, arr[:, j]), floatmin(T)))
+        h = prod[:, j]
+        @. h = ldexp(arr[:, j], -sh)
         a = radial_multiple(x, h, idxs)
         # B = R - D W, with entry (r, c) of row r scaled by Dᵣᵣ
         k = 2
@@ -401,6 +405,7 @@ function sqrt_hess_prod!(
         end
         m = real(tr(B)) / d
         _rootdet_pack!(prod[2:end, j], B, m, m, rtθ, cone.rt2)
+        @. prod[:, j] = ldexp(prod[:, j], sh)
     end
     return prod
 end

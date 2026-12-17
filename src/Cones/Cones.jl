@@ -222,8 +222,9 @@ end
 # q = α ./ sqrt.(D), R = (I - β q q' / (1 + σ)) Diagonal(sqrt.(D)) satisfies
 # R'R = Diagonal(d) + β (Diagonal(α) - α α') for σ² = 1 - β q'q = Σ α d / D > 0 when
 # Σ α = 1; d may be a scalar. The stored weights sum to 1 + e only up to rounding, and the
-# roots are those of the unit-sum weights α / (1 + e), which change D and σ² by a relative
-# e alone; returns (σ², e)
+# roots approximate those of the unit-sum weights α / (1 + e) to working precision: D, d, σ²
+# and the inverse update keep the stored weights, which change them by a relative e, and the
+# forward means are corrected to first order in e; returns (σ², e)
 function variance_root_data(α, d, D)
     return (_bsum((α_i, d_i, D_i) -> α_i * d_i / D_i, α, d, D), _sum_minus_one(α))
 end
@@ -251,8 +252,8 @@ function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
     return (s - 1) + c
 end
 
-# y = R a, as sqrt.(D) (a - ā) + (d + σ D) / (1 + σ) ā ./ sqrt.(D), given the unit-sum mean
-# ā = α'a / (1 + e) as a pair (hi, lo); y may alias a
+# y = R a, as sqrt.(D) (a - ā) + (d + σ D) / (1 + σ) ā ./ sqrt.(D), given the mean for the
+# unit-sum weights to first order in e, ā = α'a (1 - e), as a pair (hi, lo); y may alias a
 function variance_root_prod!(y::AbstractVector, a::AbstractVector, ā, d, D, σ)
     (ā_hi, ā_lo) = ā
     @. y = sqrt(D) * ((a - ā_hi) - ā_lo) + (d + σ * D) / (1 + σ) / sqrt(D) * ā_hi
