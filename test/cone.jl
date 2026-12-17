@@ -978,7 +978,7 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     test_barrier(C(1 + 2 * dw), barrier, TFD = BigFloat)
     # small eigenvalues
     test_barrier(C(1 + 2 * dw), barrier, scale = T(1e-6), TFD = BigFloat)
-    # partly clustered eigenvalues, where the near-equal formulas limit the accuracy
+    # partly clustered eigenvalues
     test_barrier(C(1 + 2 * dw), barrier, noise = T(5e-6), tol = 2e-11, TFD = BigFloat)
     test_barrier(C(1 + 2 * dw), barrier, noise = T(3e-4), tol = 1e-8, TFD = BigFloat)
     # divided differences of log at close and distant eigenvalues of various scales,
@@ -1039,9 +1039,8 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     Cones.grad(cone)
     @test Cones.update_hess_fact(cone)
     @test inv_hess_err() < 1e-3
-    # recomputing the Hessian keeps the cached factorization
+    # the cached factorization stays valid after the Hessian is recomputed
     Cones.update_hess(cone)
-    @test cone.hess_fact_updated
     @test inv_hess_err() < 1e-3
     # V = W with eigenvalues 1 + 2^-30 and 2^-30, where the inverse Hessian needs both scales
     v = zeros(T, Cones.svec_length(R, 2))

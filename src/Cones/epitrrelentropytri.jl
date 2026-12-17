@@ -496,7 +496,7 @@ function use_sqrt_hess_oracles(arr_dim::Int, cone::EpiTrRelEntropyTri)
         (arr_dim < dimension(cone)) && return false # array is small
         update_hess_fact(cone)
     end
-    # a failed factorization of S is not a Cholesky factorization either
+    # S_fact is a Cholesky factorization only if it succeeded
     return (cone.hess_fact.S_fact isa Cholesky)
 end
 
