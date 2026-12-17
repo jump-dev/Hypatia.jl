@@ -106,6 +106,60 @@ end
             options = (; default_options..., syssolver = syssolver{T}(), reduce = false)
             test_instance_solver(inst_name, T, options, string_nameof(syssolver))
         end
+
+        if Hypatia.USE_GPL_LIBS
+            @testset "sparse LHS matches dense" begin
+                T = Float64
+                # diagonal, sparse and dense (inverse) Hessians in both orientations
+                cones = Cone{T}[
+                    Cones.Nonnegative{T}(3),
+                    Cones.EpiNormInf{T, T}(4, use_dual = true),
+                    Cones.EpiRelEntropy{T}(5),
+                    Cones.HypoPerLog{T}(4, use_dual = true),
+                    Cones.EpiNormInf{T, Complex{T}}(5),
+                    Cones.EpiRelEntropy{T}(7, use_dual = true),
+                    Cones.HypoPerLog{T}(3),
+                ]
+                q = sum(Cones.dimension, cones)
+                Random.seed!(1)
+                c = rand(T, q)
+                A = sparse(rand(T, 2, q))
+                b = rand(T, 2)
+                G = sparse(-one(T) * I, q, q)
+                model = Hypatia.Models.Model{T}(c, A, b, G, rand(T, q), cones)
+                n_p = q + 2
+
+                for (sparse_type, dense_type) in [
+                    (Solvers.NaiveSparseSystemSolver, Solvers.NaiveDenseSystemSolver),
+                    (Solvers.NaiveElimSparseSystemSolver, Solvers.NaiveElimDenseSystemSolver),
+                    (Solvers.SymIndefSparseSystemSolver, Solvers.SymIndefDenseSystemSolver),
+                ]
+                    solver = Solvers.Solver{T}(;
+                        verbose = false,
+                        iter_limit = 3,
+                        reduce = false,
+                        syssolver = sparse_type{T}(),
+                    )
+                    Solvers.load(solver, model)
+                    Solvers.solve(solver)
+                    @test Solvers.get_status(solver) == Solvers.IterationLimit
+                    dense = dense_type{T}()
+                    Solvers.load(dense, solver)
+                    Solvers.update_lhs(dense, solver)
+                    Solvers.update_lhs(solver.syssolver, solver)
+
+                    if sparse_type == Solvers.NaiveSparseSystemSolver
+                        @test Matrix(solver.syssolver.lhs) == dense.lhs
+                    elseif sparse_type == Solvers.NaiveElimSparseSystemSolver
+                        @test Matrix(solver.syssolver.lhs_sub) == dense.lhs_sub
+                    else
+                        # the sparse LHS has a diagonal perturbation in the x and y blocks
+                        lhs = Matrix(solver.syssolver.lhs_sub)
+                        @test lhs[(n_p + 1):end, :] == tril(dense.lhs_sub.data)[(n_p + 1):end, :]
+                    end
+                end
+            end
+        end
     end
 
     @testset "PredOrCentStepper tests" begin
