@@ -131,7 +131,10 @@ end
 
                 for (sparse_type, dense_type) in [
                     (Solvers.NaiveSparseSystemSolver, Solvers.NaiveDenseSystemSolver),
-                    (Solvers.NaiveElimSparseSystemSolver, Solvers.NaiveElimDenseSystemSolver),
+                    (
+                        Solvers.NaiveElimSparseSystemSolver,
+                        Solvers.NaiveElimDenseSystemSolver,
+                    ),
                     (Solvers.SymIndefSparseSystemSolver, Solvers.SymIndefDenseSystemSolver),
                 ]
                     solver = Solvers.Solver{T}(;
@@ -155,7 +158,8 @@ end
                     else
                         # the sparse LHS has a diagonal perturbation in the x and y blocks
                         lhs = Matrix(solver.syssolver.lhs_sub)
-                        @test lhs[(n_p + 1):end, :] == tril(dense.lhs_sub.data)[(n_p + 1):end, :]
+                        @test lhs[(n_p + 1):end, :] ==
+                              tril(dense.lhs_sub.data)[(n_p + 1):end, :]
                     end
                 end
             end
