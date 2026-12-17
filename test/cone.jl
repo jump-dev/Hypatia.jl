@@ -800,6 +800,35 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     for dw in [1, 2, 5]
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
+
+    # roots at relative gap eps^(3/4) with two binding entries of opposite phase and a zero
+    # entry: the steep direction u - |w₁| and a random direction against BigFloat, and
+    # logarithmic homogeneity
+    dw = 4
+    gap = eps(T)^(T(3) / 4)
+    w = R[1, -1, 0, 1 // 3]
+    point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+    cone = C(length(point))
+    cone_big = Cones.EpiNormInf{BigFloat, R <: Complex ? Complex{BigFloat} : BigFloat}(
+        length(point),
+    )
+    test_sqrt_hess_homogeneity(cone, point)
+    steep = zero(point)
+    steep[1] = 1
+    steep[2] = -1
+    # large opposite steep parts on both binding entries, whose sum with the first entry
+    # rounds unless compensated
+    pair = zero(point)
+    pair[1] = T(1) / 10
+    pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
+    for r in (steep, pair, randn(T, length(point)))
+        ref = big_quad_form(cone, cone_big, identity, point, r)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
+        ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol =
+            sqrt(eps(T))
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
