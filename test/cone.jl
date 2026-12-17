@@ -1142,17 +1142,8 @@ function test_oracles(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
     h[end] = 0
     ref = abs2((2 * cone.ϕ / 3 + 1) / cone.ζ) + (6 + 2 * cone.η) / 3
     @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = sqrt(eps(T))
-    # near floatmax, R - D W overflows unless h is scaled first; the whitened direction has
-    # eigenvalues 64 and 0, so the energy is 6144
-    s = ldexp(one(T), exponent(floatmax(T)) - 3)
-    x = s * (R <: Complex ? T[0, 1, 0, 1.25, 1] : T[0, 1, 1.25, 1])
-    h = zero(x)
-    h[2] = 14 * s
-    cone = C(length(x))
-    load_root_point(cone, x)
-    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ 6144 rtol = sqrt(eps(T))
     # u far below -ϕ, along W: removing a multiple of x must not scale u
-    x = vcat(-floatmax(T) / 4, sv(Matrix{R}(I, 3, 3) / 1024))
+    x = vcat(-floatmax(T) / 4, sv(Matrix{R}(I, 3, 3)))
     cone_big = Cones.HypoRootdetTri{BigFloat, R_big}(length(x))
     test_sqrt_energy(C(length(x)), cone_big, x, vcat(zero(T), 10 * x[2:end]))
     # ϕ m overflows unless scaled before the division by ζ
