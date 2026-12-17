@@ -373,7 +373,7 @@ function sqrt_hess_prod!(
     @views for j in axes(arr, 2)
         # the root is linear in h, so h is scaled exactly by a power of two to near 1 (held
         # in prod's column) and the result scaled back: then R - D W cannot overflow
-        sh = exponent(max(maximum(abs, arr[:, j]), floatmin(T)))
+        sh = frexp(maximum(abs, arr[:, j]))[2]
         h = prod[:, j]
         @. h = ldexp(arr[:, j], -sh)
         a = radial_multiple(x, h, idxs)
