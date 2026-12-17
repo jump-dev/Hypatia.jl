@@ -656,6 +656,14 @@ function test_oracles(C::Type{Cones.DoublyNonnegativeTri{T}}) where {T}
     for dW in [10, 20]
         test_oracles(C(Cones.svec_length(dW)), init_tol = sqrt(eps(T)), init_only = true)
     end
+    # the initial point of a larger single precision cone is also a center
+    cone = Cones.DoublyNonnegativeTri{Float32}(Cones.svec_length(97))
+    Cones.setup_data!(cone)
+    point = Cones.set_initial_point!(zeros(Float32, cone.dim), cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    @test norm(point + Cones.grad(cone), Inf) <= 64 * eps(Float32)
+    return
 end
 
 function test_barrier(C::Type{Cones.DoublyNonnegativeTri{T}}) where {T}
