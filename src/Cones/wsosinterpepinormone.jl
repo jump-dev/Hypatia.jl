@@ -50,16 +50,16 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     tempLU::Vector{Matrix{T}}
     tempLU2::Vector{Matrix{T}}
     Λ11LiP::Vector{Matrix{T}}
-    tempUU_vec::Vector{Matrix{T}} # reused in update_hess
+    PΛ11iP::Matrix{T}
     tempUU::Matrix{T}
     tempUU2::Matrix{T}
     tempURU2::Matrix{T}
-    # for each (2, 2)-block pertaining to (lambda_1, lambda_i),
+    # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
     # P * inv(Λ)[1, 1] * Ps = P * inv(Λ)i[2, 2] * Ps
-    PΛiPs1::Vector{Vector{Matrix{T}}}
-    # for each (2, 2)-block pertaining to (lambda_1, lambda_i),
+    PΛiP1::Matrix{T}
+    # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
     # P * inv(Λ)[2, 1] * Ps = P * inv(Λ)[1, 2]' * Ps
-    PΛiPs2::Vector{Vector{Matrix{T}}}
+    PΛiP2::Matrix{T}
     ΛLiPs11::Vector{Vector{Matrix{T}}}
     ΛLiPs12::Vector{Vector{Matrix{T}}}
     ΛLiP_dir11::Vector{Vector{Matrix{T}}}
@@ -117,14 +117,12 @@ function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}
     cone.tempLU = [zeros(T, L, U) for L in Ls]
     cone.tempLU2 = [zeros(T, L, U) for L in Ls]
     cone.Λ11LiP = [zeros(T, L, U) for L in Ls]
-    cone.tempUU_vec = [zeros(T, U, U) for _ in Ps]
+    cone.PΛ11iP = zeros(T, U, U)
     cone.tempUU = zeros(T, U, U)
     cone.tempUU2 = zeros(T, U, U)
     cone.tempURU2 = zeros(T, U * (R - 1), U)
-    cone.PΛiPs1 = [Vector{Matrix{T}}(undef, R) for Pk in Ps]
-    cone.PΛiPs2 = [Vector{Matrix{T}}(undef, R) for Pk in Ps]
-    cone.PΛiPs1 = [[zeros(T, U, U) for _ in 1:(R - 1)] for Pk in Ps]
-    cone.PΛiPs2 = [[zeros(T, U, U) for _ in 1:(R - 1)] for Pk in Ps]
+    cone.PΛiP1 = zeros(T, U, U)
+    cone.PΛiP2 = zeros(T, U, U)
     cone.ΛLiPs11 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
     cone.ΛLiPs12 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
     cone.ΛLiP_dir11 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
@@ -294,23 +292,25 @@ function update_hess_prod(cone::WSOSInterpEpiNormOne)
     end
     diag_blocks[R] .= 0
 
+    # each (k, r) pair of blocks is added to the Hessian blocks as soon as it
+    # is formed, so all pairs share the same U x U buffers
+    PΛ11iP = cone.PΛ11iP
+    PΛiP1 = cone.PΛiP1
+    PΛiP2 = cone.PΛiP2
     @inbounds for k in eachindex(cone.Ps)
         Λ11LiP = cone.Λ11LiP[k]
-        PΛ11iP = cone.tempUU_vec[k]
-        PΛiPs1 = cone.PΛiPs1[k]
-        PΛiPs2 = cone.PΛiPs2[k]
         ΛLiPs11 = cone.ΛLiPs11[k]
         ΛLiPs12 = cone.ΛLiPs12[k]
 
-        # P * inv(Λ_11) * P' for (1, 1) hessian block and adding to PΛiPs[r][r]
+        # P * inv(Λ_11) * P' for (1, 1) hessian block and adding to PΛiP1
         mul!(PΛ11iP, Λ11LiP', Λ11LiP)
         for r in 1:(R - 1)
-            mul!(PΛiPs2[r], ΛLiPs12[r]', ΛLiPs11[r])
-            mul!(PΛiPs1[r], ΛLiPs12[r]', ΛLiPs12[r])
-            @. PΛiPs1[r] += PΛ11iP
+            mul!(PΛiP2, ΛLiPs12[r]', ΛLiPs11[r])
+            mul!(PΛiP1, ΛLiPs12[r]', ΛLiPs12[r])
+            @. PΛiP1 += PΛ11iP
             for j in 1:U, i in 1:j
-                ij1 = PΛiPs1[r][i, j]
-                ij2 = PΛiPs2[r][i, j]
+                ij1 = PΛiP1[i, j]
+                ij2 = PΛiP2[i, j]
                 uu = 2 * (abs2(ij1) + abs2(ij2))
                 diag_blocks[1][i, j] += uu
                 diag_blocks[r + 1][i, j] += uu
