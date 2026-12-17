@@ -77,6 +77,17 @@ sep_spectral_funs = [
 ]
 
 @testset "cone tests" begin
+    @testset "separable spectral function values are type stable" begin
+        @testset "$T $(Cones.pretty_name(h))" for T in (Float64, BigFloat),
+            h in sep_spectral_funs
+
+            xs = T[0.5, 1.5, 2]
+            ys = (Cones.h_conj_dom_pos(h) ? xs : -xs)
+            @test @inferred(Cones.h_val(xs, h)) isa T
+            @test @inferred(Cones.h_conj(ys, h)) isa T
+        end
+    end
+
     println("starting oracle tests")
     @testset "oracle tests" begin
         real_types = [
