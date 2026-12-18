@@ -250,6 +250,67 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Hyp
     return prod
 end
 
+# the scalars sqrt(ζ / (ζ + v)) and sqrt(k) of the sum-log and log-determinant roots, where
+# k = (1 + d v / (ζ + v)) / v² is formed so that neither square root overflows
+function hypoperlog_root_scalars(ζ::T, v::T, d::Int) where {T <: Real}
+    ζv = ζ + v
+    return (sqrt(ζ / ζv), sqrt(1 + d * (v / ζv)) / v)
+end
+
+# H = S'S and H⁻¹ = L L' for S = L⁻¹ and, with t = r .+ p v ./ w and a = ζ / (ζ + v),
+# L' (p, q, r) = (-ζ p, (q + (ϕ - d) p + w't / (ζ + v)) / sqrt(k), sqrt(a) w .* t)
+# S (p, q, r) = ((v Σ r ./ w + (ϕ - d) q - p) / ζ, sqrt(k) q, (r ./ w .- q / (ζ + v)) / sqrt(a));
+# t is formed with one rounding, so it keeps what is left where r cancels p v ./ w
+use_sqrt_hess_oracles(::Int, cone::HypoPerLog) = true
+
+function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζvi = inv(ζ + v)
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    rwi = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        q = arr[2, j]
+        @. @views rwi = arr[3:end, j] / w
+        prod[1, j] = (v * sum(rwi) + σ * q - arr[1, j]) / ζ
+        prod[2, j] = rtk * q
+        @. prod[3:end, j] = fma(-q, ζvi, rwi) / rta
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::HypoPerLog,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζv = ζ + v
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    t = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @. @views t = fma(p, v / w, arr[3:end, j])
+        prod[1, j] = -ζ * p
+        prod[2, j] = (fma(σ, p, arr[2, j]) + sum(i -> w[i] / ζv * t[i], eachindex(t))) / rtk
+        @. prod[3:end, j] = (rta * w) * t
+    end
+
+    return prod
+end
+
 function dder3(cone::HypoPerLog{T}, dir::AbstractVector{T}) where {T <: Real}
     @assert cone.grad_updated
     v = cone.point[2]

@@ -1418,7 +1418,8 @@ function test_oracles(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
 
     # W within a few ulps of singular in Float64 (these points round to infeasible ones in
     # Float32, and are far from singular at BigFloat precision): the first entry must not
-    # divide the rounding of the (v, W) block by W
+    # divide the rounding of the (v, W) block by W, and the inverse root must not take p
+    # through the rounded W⁻¹
     T == Float64 || return
     for (x, b2) in (
         ([-36.10615338911715, 1, 1, 1.9375, 1.8769531250000002], 37.04365338911715),
@@ -1436,6 +1437,8 @@ function test_oracles(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
         ref =
             big_hess(Cones.HypoPerLogdetTri{BigFloat, Rbig}(length(point)), point) \ big.(b)
         @test dot(b, Cones.inv_hess_prod!(zero(b), b, cone)) ≈ dot(b, ref) rtol = 1e-6
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(b), b, cone)) ≈ dot(b, ref) rtol =
+            1e-6
     end
     return
 end
