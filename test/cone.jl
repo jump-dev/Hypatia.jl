@@ -874,6 +874,9 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
                 64 * eps(T)
             @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
         end
+        # an entry whose reciprocal overflows
+        point = T[1, 1 // 2, 0, nextfloat(zero(T)), 0]
+        @test all(isfinite, load_root_point(C(length(point)), point))
     end
     return
 end

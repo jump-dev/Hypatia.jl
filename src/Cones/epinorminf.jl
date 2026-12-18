@@ -144,13 +144,12 @@ function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
         if 0 < a < Inf
             e = wi / a
             (er, ei) = reim(e)
-            ai = inv(a)
-            δ = Complex(fma(-er, a, real(wi)), fma(-ei, a, imag(wi))) * ai
+            δ = Complex(fma(-er, a, real(wi)), fma(-ei, a, imag(wi))) / a
             (p, q) = (er * er, ei * ei)
             (s, err) = _two_sum(p, q)
             n = (s - 1) + (err + (fma(er, er, -p) + fma(ei, ei, -q)))
             lo = a * (n / 2 + (er * real(δ) + ei * imag(δ)))
-            δ -= e * (lo * ai)
+            δ -= e * (lo / a)
         end
         cone.phase[i] = e
         cone.phase_lo[i] = δ
