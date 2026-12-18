@@ -205,20 +205,14 @@ function update_grad(cone::EpiNormSpectralTri{T}) where {T}
     g = cone.grad
 
     @. mu = s / u
-    @. zeta = T(0.5) * (u - mu * s)
-    cone.cu = (cone.d - 1) / u
-
-    # with the halves Ah, Bh of A = u - |λ| and B = u + |λ|
+    # ζ = (u² - λ²) / (2 u) from the halves Ah, Bh of A = u - |λ| and B = u + |λ|
     @. cone.Ah = u / 2 - abs(s) / 2
     @. cone.Bh = u / 2 + abs(s) / 2
-    g1 = cone.cu
-    @inbounds for i in 1:(cone.d)
-        Bh = cone.Bh[i]
-        q = inv(2 * cone.Ah[i])
-        g1 -= (u / Bh) * q
-        s1[i] = (s[i] / Bh) * q
-    end
-    g[1] = g1
+    @. zeta = 2 * cone.Ah * cone.Bh / u
+    cone.cu = (cone.d - 1) / u
+
+    g[1] = cone.cu - sum(inv, zeta)
+    @. s1 = mu / zeta
     mul!(w1, V, Diagonal(s1))
     mul!(w2, w1, V')
     @views smat_to_svec!(g[2:end], w2, cone.rt2)
@@ -285,7 +279,8 @@ function update_hess(cone::EpiNormSpectralTri{T}) where {T}
 end
 
 # in the eigenbasis V of W, X = Vᴴ Ẇ V: the first entry and diagonal of X as in _norm_diag!,
-# and each pair i ≠ j weighted by 1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ), then rotated back
+# and each pair i ≠ j weighted by 1 / ((u - λᵢ) (u - λⱼ)) + 1 / ((u + λᵢ) (u + λⱼ)), then
+# rotated back
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
@@ -298,6 +293,23 @@ end
 function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
     @assert !cone.inv_hess_aux_updated
     @assert cone.grad_updated
+    u = cone.point[1]
+    s = cone.s
+
+    schur = one(T)
+    @inbounds for i in 1:(cone.d)
+        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+            _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
+        schur += h
+    end
+    cone.schur = schur
+
+    return cone.inv_hess_aux_updated = true
+end
+
+function update_inv_hess(cone::EpiNormSpectralTri)
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     u = cone.point[1]
     s = cone.s
     zeta = cone.zeta
@@ -316,21 +328,6 @@ function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
         zumziz[j, j] = z_j / (u - z_j) * z_j
     end
 
-    schur = one(T)
-    @inbounds for i in 1:(cone.d)
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
-            _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
-        schur += h
-    end
-    cone.schur = schur
-
-    return cone.inv_hess_aux_updated = true
-end
-
-function update_inv_hess(cone::EpiNormSpectralTri)
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    u = cone.point[1]
     V = cone.V
     s1 = cone.s1
     w1 = cone.w1

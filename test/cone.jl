@@ -944,8 +944,9 @@ end
 show_time_alloc(C::Type{<:Cones.EpiPerSquare}) = show_time_alloc(C(9))
 
 # spectral norm cones at relative gap eps^(3/4), at a point whose eigen or singular value
-# decomposition is exact: logarithmic homogeneity, and Hessian and inverse products and roots
-# against BigFloat on the gradient, the given directions and a random one
+# decomposition is exact: logarithmic homogeneity, the gradient, and Hessian and inverse
+# products and roots against BigFloat on the gradient, the given directions and a random one,
+# with (S⁻ᵀ r)'(S r) = r'r for the roots' shared output basis
 function test_spectral_roots(cone::Cones.Cone{T}, cone_big, point, dirs) where {T}
     test_sqrt_hess_homogeneity(cone, point)
     dirs = vcat([copy(Cones.grad(cone))], dirs, [randn(T, length(point))])
@@ -953,17 +954,24 @@ function test_spectral_roots(cone::Cones.Cone{T}, cone_big, point, dirs) where {
         Cones.setup_data!(cone_big)
         Cones.load_point(cone_big, big.(point))
         @test Cones.is_feas(cone_big)
-        Cones.grad(cone_big)
+        g_big = copy(Cones.grad(cone_big))
         H = Matrix(Cones.hess(cone_big))
-        return [(H * big.(r), H \ big.(r)) for r in dirs]
+        function ref(r)
+            (Hr, Hir) = (H * big.(r), H \ big.(r))
+            return (Hr, Hir, dot(big.(r), Hr), dot(big.(r), Hir))
+        end
+        return (g_big, map(ref, dirs))
     end
-    for (r, (Hr, Hir)) in zip(dirs, refs)
+    (g_big, refs) = refs
+    @test Cones.grad(cone) ≈ g_big rtol = 64 * eps(T)
+    for (r, (Hr, Hir, rHr, rHir)) in zip(dirs, refs)
         @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
         @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
-        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ dot(big.(r), Hr) rtol =
-            sqrt(eps(T))
-        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ dot(big.(r), Hir) rtol =
-            sqrt(eps(T))
+        Sr = Cones.sqrt_hess_prod!(zero(r), r, cone)
+        Mr = Cones.inv_sqrt_hess_prod!(zero(r), r, cone)
+        @test sum(abs2, Sr) ≈ rHr rtol = 64 * eps(T)
+        @test sum(abs2, Mr) ≈ rHir rtol = 64 * eps(T)
+        @test dot(Mr, Sr) ≈ dot(r, r) atol = 64 * eps(T) * norm(Mr) * norm(Sr)
     end
     return
 end

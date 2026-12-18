@@ -221,20 +221,14 @@ function update_grad(cone::EpiNormSpectral{T}) where {T}
     g = cone.grad
 
     @. mu = s / u
-    @. zeta = T(0.5) * (u - mu * s)
-    cone.cu = (cone.d1 - 1) / u
-
-    # with the halves Ah, Bh of A = u - σ and B = u + σ
+    # ζ = (u² - σ²) / (2 u) from the halves Ah, Bh of A = u - σ and B = u + σ
     @. cone.Ah = u / 2 - s / 2
     @. cone.Bh = u / 2 + s / 2
-    g1 = cone.cu
-    @inbounds for i in 1:(cone.d1)
-        Bh = cone.Bh[i]
-        q = inv(2 * cone.Ah[i])
-        g1 -= (u / Bh) * q
-        s1[i] = (s[i] / Bh) * q
-    end
-    g[1] = g1
+    @. zeta = 2 * cone.Ah * cone.Bh / u
+    cone.cu = (cone.d1 - 1) / u
+
+    g[1] = cone.cu - sum(inv, zeta)
+    @. s1 = mu / zeta
     mul!(U1, U, Diagonal(s1))
     mul!(w1, U1, Vt)
     @views vec_copyto!(g[2:end], w1)
@@ -330,6 +324,23 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
     @assert cone.grad_updated
     u = cone.point[1]
     s = cone.s
+
+    schur = one(T)
+    @inbounds for i in 1:(cone.d1)
+        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+            _norm_inv_entry(cone.Ah[i], cone.Bh[i], s[i], u)
+        schur += h
+    end
+    cone.schur = schur
+
+    return cone.inv_hess_aux_updated = true
+end
+
+function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    u = cone.point[1]
+    s = cone.s
     zeta = cone.zeta
     umzdd = cone.umzdd
     simdot = cone.simdot
@@ -355,23 +366,8 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
         simdot[j, j] = T(0.5)
     end
 
-    schur = one(T)
-    @inbounds for i in 1:(cone.d1)
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
-            _norm_inv_entry(cone.Ah[i], cone.Bh[i], s[i], u)
-        schur += h
-    end
-    cone.schur = schur
-
-    return cone.inv_hess_aux_updated = true
-end
-
-function update_inv_hess(cone::EpiNormSpectral)
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     d1 = cone.d1
     d2 = cone.d2
-    u = cone.point[1]
     U = cone.U
     Uz = cone.Uz
     sVt = cone.sVt
@@ -487,7 +483,6 @@ function _rect_apply!(
 ) where {T}
     U = cone.W_svd.U
     Vt = cone.W_svd.Vt
-    rt_tan = cone.rt_tan
     rt_pair = cone.rt_pair
     r = cone.w1
     Y = cone.w2
@@ -508,7 +503,7 @@ function _rect_apply!(
                 (a, b) = (X[k, l], conj(X[l, k]))
                 (p, m) = (rt_pair[k, l], rt_pair[l, k])
                 if mode == 1
-                    (x, y) = (p * p * (a + b), m * m * (a - b))
+                    (x, y) = ((a + b) * p * p, (a - b) * m * m)
                     (X[k, l], X[l, k]) = (x + y, conj(x - y))
                 elseif mode == 2
                     (x, y) = ((a + b) / p / p / 4, (a - b) / m / m / 4)

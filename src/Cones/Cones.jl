@@ -295,17 +295,17 @@ function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
 end
 
 # The norm cones' barrier terms -log(A B), with A = u - s and B = u + s for s an entry's
-# modulus, a singular value or a signed eigenvalue, are formed from the halves Ah = u / 2 - s / 2
-# and Bh = u / 2 + s / 2 so that neither cancels. With r = A / B, Q² = A² + B² and
-# s = 1 / (1 + r²), per term: the Hessian on (p, ρ) is (p - ρ)² / A² + (p + ρ)² / B², whose
+# modulus, a singular value or an eigenvalue's modulus, are formed from the halves
+# Ah = u / 2 - s / 2 and Bh = u / 2 + s / 2 so that B cannot overflow. With r = A / B,
+# Q² = A² + B² and q = 1 / (1 + r²), per term: the Hessian on (p, ρ) is (p - ρ)² / A² + (p + ρ)² / B², whose
 # action is returned as x = (p - ρ) / A², y = (p + ρ) / B² (first entry x + y, radial y - x);
 # ρ_lo is a low part of ρ, kept in the difference p - ρ that cancels near the boundary
 function _norm_hess_xy(Ah::T, Bh::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
     return (((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah), (p / 2 + ρ / 2) / Bh / (2 * Bh))
 end
 
-# the inverse's data c = (B² - A²) / Q², 1 - c = 2 A² / Q² = 2 r² s, the radial scale
-# (A B / Q)² = 4 Ah² s, and the term 2 A B / Q² = 2 r s of the scaled Schur complement
+# the inverse's data c = (B² - A²) / Q², 1 - c = 2 A² / Q² = 2 r² q, the radial scale
+# (A B / Q)² = 4 Ah² q, and the term 2 A B / Q² = 2 r q of the scaled Schur complement
 # 1 + Σ 2 A B / Q² ≤ 1 + d of u
 function _norm_inv_entry(Ah::T, Bh::T, s::T, u::T) where {T <: Real}
     r = Ah / Bh
