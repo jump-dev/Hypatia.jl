@@ -301,25 +301,103 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelE
     return prod
 end
 
-function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+# H = S' S: the first row of S is the gradient of z over z, and each (v, w) pair adds
+# q² + r² + t (q - r)² = (q + r)² / 2 + (t + 1 / 2) (q - r)² with q = dv / v, r = dw / w
+# and t = w / z; pair sums and differences are taken of halves, so they cannot overflow
+use_sqrt_hess_oracles(::Int, cone::EpiRelEntropy) = true
 
-    @inbounds @views begin
-        u_arr = arr[1, :]
-        u_prod = prod[1, :]
-        v_arr = arr[cone.v_idxs, :]
-        v_prod = prod[cone.v_idxs, :]
-        w_arr = arr[cone.w_idxs, :]
-        w_prod = prod[cone.w_idxs, :]
-        @. u_prod = cone.Hiuu * u_arr
-        mul!(u_prod, v_arr', cone.Hiuv, true, true)
-        mul!(u_prod, w_arr', cone.Hiuw, true, true)
-        mul!(v_prod, cone.Hiuv, u_arr')
-        mul!(w_prod, cone.Hiuw, u_arr')
-        @. v_prod += cone.Hivv * v_arr + cone.Hivw * w_arr
-        @. w_prod += cone.Hivw * v_arr + cone.Hiww * w_arr
+# √(t + 1 / 2) = √((2w + z) / (2z)) per pair, scaled so that neither t nor 2z can overflow
+function relent_diff_scales(cone::EpiRelEntropy)
+    z = cone.z
+    @views w = cone.point[cone.w_idxs]
+    return @. cone.temp2 = sqrt(w / 2 + z / 4) / sqrt(z / 2)
+end
+
+# init + Σ terms with Neumaier's compensation: the first entries of the products below sum
+# pair terms that cancel the u term and each other, which any plain summation order can
+# leave with no correct digits
+function relent_compensated_sum(init::T, terms::AbstractVector{T}) where {T <: Real}
+    s = init
+    c = zero(T)
+    @inbounds for t in terms
+        a = s + t
+        c += ifelse(abs(s) >= abs(t), (s - a) + t, (t - a) + s)
+        s = a
     end
+    return s + c
+end
 
+# solving S' x = arr[:, j] gives x₁ = y = z arr[1, j], and pair l then needs
+# a = v (arr_v - σ y) and b = w (arr_w - τ y), whose sum and difference give its entries
+function relent_pair_rhs(cone::EpiRelEntropy, arr::AbstractVecOrMat, j::Int, l::Int, y)
+    i = cone.v_idxs[l]
+    k = cone.w_idxs[l]
+    a = cone.point[i] * (arr[i, j] - cone.sigma[l] * y)
+    b = cone.point[k] * (arr[k, j] - cone.tau[l] * y)
+    return (a, b)
+end
+
+function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
+    @assert cone.grad_updated
+    z = cone.z
+    scal = relent_diff_scales(cone)
+    rt2 = sqrt(eltype(prod)(2))
+    pair_terms = cone.temp1
+    @inbounds for j in axes(arr, 2)
+        for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
+            q = arr[i, j] / cone.point[i] / 2
+            r = arr[k, j] / cone.point[k] / 2
+            pair_terms[l] = cone.sigma[l] * arr[i, j] + cone.tau[l] * arr[k, j]
+            prod[i, j] = rt2 * (q + r)
+            prod[k, j] = 2 * scal[l] * (q - r)
+        end
+        prod[1, j] = relent_compensated_sum(arr[1, j] / z, pair_terms)
+    end
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiRelEntropy,
+)
+    @assert cone.grad_updated
+    scal = relent_diff_scales(cone)
+    rt2 = sqrt(eltype(prod)(2))
+    @inbounds for j in axes(arr, 2)
+        y = prod[1, j] = cone.z * arr[1, j]
+        for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
+            (a, b) = relent_pair_rhs(cone, arr, j, l, y)
+            prod[i, j] = rt2 * (a / 2 + b / 2)
+            prod[k, j] = (a / 2 - b / 2) / scal[l]
+        end
+    end
+    return prod
+end
+
+# S⁻¹ S⁻ᵀ: each pair keeps its sum and its difference shrinks by z / (z + 2w); the weights
+# w / (z + 2w) and z / (z + 2w) avoid cancelling a pure difference or a small w, and the
+# first entry takes z (σ' prod_v + τ' prod_w) as Σ w zd (a - b) - log(w / v) prod_w,
+# which has no factor 1 / z
+function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
+    @assert cone.grad_updated
+    z = cone.z
+    pair_terms = cone.temp1
+    @inbounds for j in axes(arr, 2)
+        y = z * arr[1, j]
+        for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
+            v, w = cone.point[i], cone.point[k]
+            (a, b) = relent_pair_rhs(cone, arr, j, l, y)
+            den = z / 4 + w / 2
+            ab = ((w / 2) / den) * (a / 2 + b / 2)
+            zd = (z / 4) / den
+            prod[i, j] = v * (ab + zd * a)
+            prod[k, j] = w * (ab + zd * b)
+            wzd = w * zd
+            pair_terms[l] = cone.lwv[l] * prod[k, j] - (wzd * a - wzd * b)
+        end
+        prod[1, j] = relent_compensated_sum(z * y, pair_terms)
+    end
     return prod
 end
 
