@@ -943,11 +943,51 @@ end
 
 show_time_alloc(C::Type{<:Cones.EpiPerSquare}) = show_time_alloc(C(9))
 
+# spectral norm cones at relative gap eps^(3/4), at a point whose eigen or singular value
+# decomposition is exact: logarithmic homogeneity, and Hessian and inverse products and roots
+# against BigFloat on the gradient, the given directions and a random one
+function test_spectral_roots(cone::Cones.Cone{T}, cone_big, point, dirs) where {T}
+    test_sqrt_hess_homogeneity(cone, point)
+    dirs = vcat([copy(Cones.grad(cone))], dirs, [randn(T, length(point))])
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return [(H * big.(r), H \ big.(r)) for r in dirs]
+    end
+    for (r, (Hr, Hir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ dot(big.(r), Hr) rtol =
+            sqrt(eps(T))
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ dot(big.(r), Hir) rtol =
+            sqrt(eps(T))
+    end
+    return
+end
+
 # EpiNormSpectralTri
 function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     for d in [1, 2, 3, 5]
         test_oracles(C(1 + Cones.svec_length(R, d)))
     end
+
+    # eigenvalues 1, -1 and 1/3 at u = 1 + gap; directions along the steep u - λ₁, the cross
+    # pair of the two binding eigenvectors and u + λ₂
+    gap = eps(T)^(T(3) / 4)
+    tosvec(W) = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 3)), W, sqrt(T(2)))
+    point = vcat(1 + gap, tosvec(Matrix(Diagonal(R[1, -1, 1 // 3]))))
+    cone = C(length(point))
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    cone_big = Cones.EpiNormSpectralTri{BigFloat, RB}(length(point))
+    E(i, j) = (M = zeros(R, 3, 3); M[i, j] =  M[j, i] = 1 ; M)
+    steep = vcat(one(T), tosvec(-E(1, 1)))
+    cross = vcat(zero(T), tosvec(E(1, 2)))
+    other = vcat(one(T), tosvec(E(2, 2)))
+    test_spectral_roots(cone, cone_big, point, [steep, cross, other])
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
@@ -965,10 +1005,25 @@ function show_time_alloc(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
 end
 
 # EpiNormSpectral
-function test_oracles(C::Type{<:Cones.EpiNormSpectral})
+function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+
+    # singular values 1, 1 and 1/3 at u = 1 + gap; directions along the steep u - σ₁, the
+    # antisymmetric pair of the two binding singular vectors and the right null space
+    gap = eps(T)^(T(3) / 4)
+    tovec(W) = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 12)), W)
+    E(i, j) = (M = zeros(R, 3, 4); M[i, j] = 1; M)
+    point = vcat(1 + gap, tovec(E(1, 1) + E(2, 2) + E(3, 3) / 3))
+    cone = C(3, 4)
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    cone_big = Cones.EpiNormSpectral{BigFloat, RB}(3, 4)
+    steep = vcat(one(T), tovec(-E(1, 1)))
+    pair = vcat(zero(T), tovec(E(1, 2) - E(2, 1)))
+    null = vcat(zero(T), tovec(E(1, 4)))
+    test_spectral_roots(cone, cone_big, point, [steep, pair, null])
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}

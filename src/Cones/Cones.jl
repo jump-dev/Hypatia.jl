@@ -294,6 +294,111 @@ function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
     return (_dot2(α, v)..., r)
 end
 
+# The norm cones' barrier terms -log(A B), with A = u - s and B = u + s for s an entry's
+# modulus, a singular value or a signed eigenvalue, are formed from the halves Ah = u / 2 - s / 2
+# and Bh = u / 2 + s / 2 so that neither cancels. With r = A / B, Q² = A² + B² and
+# s = 1 / (1 + r²), per term: the Hessian on (p, ρ) is (p - ρ)² / A² + (p + ρ)² / B², whose
+# action is returned as x = (p - ρ) / A², y = (p + ρ) / B² (first entry x + y, radial y - x);
+# ρ_lo is a low part of ρ, kept in the difference p - ρ that cancels near the boundary
+function _norm_hess_xy(Ah::T, Bh::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
+    return (((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah), (p / 2 + ρ / 2) / Bh / (2 * Bh))
+end
+
+# the inverse's data c = (B² - A²) / Q², 1 - c = 2 A² / Q² = 2 r² s, the radial scale
+# (A B / Q)² = 4 Ah² s, and the term 2 A B / Q² = 2 r s of the scaled Schur complement
+# 1 + Σ 2 A B / Q² ≤ 1 + d of u
+function _norm_inv_entry(Ah::T, Bh::T, s::T, u::T) where {T <: Real}
+    r = Ah / Bh
+    q = inv(1 + abs2(r))
+    return ((s / Bh) * (u / Bh) * q, 2 * abs2(r) * q, 4 * Ah * (Ah * q), 2 * r * q)
+end
+
+# the factor's scales, with A / Q = r √q and B / Q = √q: 2 A / (B Q), 2 B / (A Q), A B / Q and
+# √(A B / 2)
+function _norm_root_entry(Ah::T, Bh::T) where {T <: Real}
+    r = Ah / Bh
+    BQ = inv(sqrt(1 + abs2(r)))
+    AQ = r * BQ
+    return (AQ / Bh, BQ / Ah, 2 * (AQ * Bh), sqrt(2 * Ah) * sqrt(Bh))
+end
+
+# the root's radial row (A² (p + ρ) - B² (p - ρ)) / (A B Q) from y = 2 A / (B Q), x = 2 B / (A Q)
+function _norm_root_row(y::T, x::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
+    return y * (p / 2 + ρ / 2) - x * ((p / 2 - ρ / 2) - ρ_lo / 2)
+end
+
+# p + Σ c ρ for the norm cones' inverse, with (ρ, ρ_lo) = frame(i) the radial part of entry i
+# as a pair; this cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
+# split as ρ - (1 - c) ρ, and those ρ are added to p with their rounding errors kept apart
+# (Ogita, Rump and Oishi's Sum2)
+function _norm_first(
+    frame::Function,
+    p::T,
+    inv_c::AbstractVector{T},
+    inv_a::AbstractVector{T},
+) where {T <: Real}
+    s = p
+    c = k = zero(T)
+    @inbounds for i in eachindex(inv_c)
+        (ρ, ρ_lo) = frame(i)
+        if inv_c[i] >= T(0.5)
+            (s, err) = _two_sum(s, ρ)
+            c += err + ρ_lo
+            k -= inv_a[i] * ρ
+        else
+            k += inv_c[i] * ρ
+        end
+    end
+    (s, err) = _two_sum(s, k)
+    return s + (c + err)
+end
+
+# √(1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)), the spectral norm cones' pair weight, from halves
+function _norm_pair(Ah_i::T, Bh_i::T, Ah_j::T, Bh_j::T) where {T <: Real}
+    return hypot(inv(sqrt(Ah_i) * sqrt(Ah_j)), inv(sqrt(Bh_i) * sqrt(Bh_j))) / 2
+end
+
+_with_real(::Real, v::Real) = v
+_with_real(z::Complex, v::Real) = complex(v, imag(z))
+_with_imag(z::Real, ::Real) = z
+_with_imag(z::Complex, t::Real) = complex(real(z), t * imag(z))
+
+# The spectral norm cones' diagonal block: in place on the real parts of the diagonal of the
+# rotated direction Z, the Hessian (mode 1), inverse Hessian (2), root S (3) or S⁻ᵀ (4) of the
+# norm cone kernel above with the (d - 1) log u term, for the values cone.s; returns the first
+# entry. A negative eigenvalue λ enters as |λ| with the sign of its diagonal entry flipped, so
+# that A = u - |λ| ≤ B as for the other entries
+function _norm_diag!(Z::AbstractMatrix, p::T, cone::Cone{T}, mode::Int) where {T}
+    u = cone.point[1]
+    Ah = cone.Ah
+    Bh = cone.Bh
+    λ = cone.s
+    rad(i) = @inbounds flipsign(real(Z[i, i]), λ[i])
+    if mode == 1
+        c = -(length(Ah) - 1) * (p / u) / u
+        @inbounds for i in eachindex(Ah)
+            (x, y) = _norm_hess_xy(Ah[i], Bh[i], p, rad(i), zero(T))
+            c += x + y
+            Z[i, i] = _with_real(Z[i, i], flipsign(y - x, λ[i]))
+        end
+        return c
+    elseif mode == 3
+        @inbounds for i in eachindex(Ah)
+            v = _norm_root_row(cone.rt_y[i], cone.rt_x[i], p, rad(i), zero(T))
+            Z[i, i] = _with_real(Z[i, i], v)
+        end
+        return cone.rt_u * (p / u)
+    end
+    f = _norm_first(i -> (rad(i), zero(T)), p, cone.inv_c, cone.inv_a)
+    y = (mode == 2 ? u / cone.schur * u * f : (u / cone.rt_u) * f)
+    @inbounds for i in eachindex(Ah)
+        ρ = rad(i)
+        v = (mode == 2 ? cone.inv_rad[i] * ρ + cone.inv_c[i] * y : cone.rt_inv[i] * ρ)
+        Z[i, i] = _with_real(Z[i, i], mode == 2 ? flipsign(v, λ[i]) : v)
+    end
+    return y
+end
+
 # the multiple a of x that the uniform-power cones' forward roots remove from h for the slack
 # row, so radial directions do not cancel there (HypoGeoMean removes it from all of h): the
 # value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
