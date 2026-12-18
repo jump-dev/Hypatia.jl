@@ -304,8 +304,8 @@ function update_hess(cone::EpiNormSpectral{T, R}) where {T, R}
     return cone.hess
 end
 
-# this form, not the block form of inv_hess_prod!: that is as accurate at random points, but
-# stops more tight-tolerance primal-barrier solves short of Optimal
+# this form, not the rotated block form that inv_hess_prod! inverts: that is as accurate at
+# random points, but stops more tight-tolerance primal-barrier solves short of Optimal
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
