@@ -101,19 +101,43 @@ function set_initial_point!(arr::AbstractVector{T}, cone::EpiNormInf{T}) where {
     return arr
 end
 
+# the barrier is -Σ log(A B) + (d - 1) log u with A = u - |wᵢ| and B = u + |wᵢ|, formed as
+# halves Ah and Bh so that B cannot overflow
 function update_feas(cone::EpiNormInf{T}) where {T}
     @assert !cone.feas_updated
     u = cone.point[1]
 
     if u > eps(T)
         @views vec_copyto!(cone.w, cone.point[2:end])
-        cone.is_feas = (u - maximum(abs, cone.w) > eps(T))
+        @inbounds for i in 1:(cone.d)
+            a = abs(cone.w[i])
+            cone.Ah[i] = _half_gap(u, cone.w[i], a)
+            cone.Bh[i] = u / 2 + a / 2
+        end
+        cone.is_feas = (2 * minimum(cone.Ah) > eps(T))
     else
         cone.is_feas = false
     end
 
     cone.feas_updated = true
     return cone.is_feas
+end
+
+_half_gap(u::T, ::T, a::T) where {T <: Real} = u / 2 - a / 2
+
+# for complex w, |w| = hypot(re, im) is rounded, so A is (u² - re² - im²) / B with the
+# numerator summed exactly, after scaling by 2⁻ᵏ ≈ 1 / u so that no square overflows
+function _half_gap(u::T, w::Complex{T}, a::T) where {T <: Real}
+    k = exponent(u)
+    v = ldexp(u, -k)
+    s = v * v
+    c = fma(v, v, -s)
+    for z in reim(w)
+        z = ldexp(z, -k)
+        p = z * z
+        (s, c) = _add2(s, c, -p, -fma(z, z, -p))
+    end
+    return ldexp((s + c) / (v + ldexp(a, -k)), k - 1)
 end
 
 function is_dual_feas(cone::EpiNormInf{T}) where {T}
@@ -147,9 +171,8 @@ Base.@propagate_inbounds function _inf_write!(::Type{R}, arr, i, j, v) where {R}
     return
 end
 
-# the barrier is -Σ log(A B) + (d - 1) log u with A = u - |wᵢ| and B = u + |wᵢ|, which are
-# formed as halves Ah and Bh so that neither cancels; every oracle works per tail entry in the
-# frame of its phase eᵢ, with ρ and τ the parts of a direction rᵢ along and across eᵢ
+# every oracle works per tail entry in the frame of its phase eᵢ, with ρ and τ the parts of a
+# direction rᵢ along and across eᵢ
 function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     @assert cone.is_feas
     u = cone.point[1]
@@ -159,11 +182,10 @@ function update_grad(cone::EpiNormInf{T, R}) where {T, R}
         wi = cone.w[i]
         a = abs(wi)
         cone.phase[i] = (iszero(a) ? one(R) : wi / a)
-        Ah = cone.Ah[i] = u / 2 - a / 2
-        Bh = cone.Bh[i] = u / 2 + a / 2
-        t = inv(2 * Ah) / Bh # 2 / (A B)
-        g1 -= u * t
-        _inf_write!(R, g, i, 1, t * wi)
+        Bh = cone.Bh[i]
+        q = inv(2 * cone.Ah[i])
+        g1 -= (u / Bh) * q
+        _inf_write!(R, g, i, 1, (wi / Bh) * q)
     end
     g[1] = g1
     cone.grad_updated = true
@@ -289,17 +311,27 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     return cone.inv_hess_aux_updated = true
 end
 
-# p + Σ (1 - 2 A² / Q²) ρ, which cancels along the directions in which H is large: p + Σ ρ is
-# summed with compensation and the small terms 2 A² ρ / Q² are subtracted after
-function _inf_first(cone::EpiNormInf{T, R}, arr::AbstractVecOrMat, j::Int) where {T, R}
+# p + Σ c ρ, which cancels along the directions in which H is large; each c ρ with c ≥ 1 / 2
+# is split as ρ - (1 - c) ρ so that those ρ meet p first, exactly if compensate
+Base.@propagate_inbounds function _inf_first(
+    cone::EpiNormInf{T, R},
+    arr::AbstractVecOrMat,
+    j::Int,
+    compensate::Bool,
+) where {T, R}
     s = arr[1, j]
-    e = c = zero(T)
-    @inbounds for i in 1:(cone.d)
+    e = k = zero(T)
+    for i in 1:(cone.d)
         ρ = real(conj(cone.phase[i]) * _inf_read(R, arr, i, j))
-        (s, e) = _add2(s, e, ρ)
-        c += cone.inv_a[i] * ρ
+        if cone.inv_c[i] >= T(0.5)
+            (s, e) = (compensate ? _add2(s, e, ρ) : (s + ρ, e))
+            k -= cone.inv_a[i] * ρ
+        else
+            k += cone.inv_c[i] * ρ
+        end
     end
-    return s + (e - c)
+    (s, e) = _add2(s, e, k)
+    return s + e
 end
 
 # eliminating u last, H⁻¹ = (0, D⁻¹) + u² v v' / (1 + Σ 2 A B / Q²) with v = (1, cᵢ eᵢ) and D⁻¹
@@ -329,9 +361,9 @@ function update_inv_hess(cone::EpiNormInf{T, R}) where {T, R}
             r = Ah / Bh
             dq = 2 * Ah * (a / Bh) * a / (1 + abs2(r)) # A B / 2 - (A B / Q)²
             k = 2 * i
-            Hi[k, k] += tan - dq * abs2(er)
+            Hi[k, k] += cone.inv_rad[i] * abs2(er) + tan * abs2(ei)
             Hi[k, k + 1] -= dq * er * ei
-            Hi[k + 1, k + 1] += tan - dq * abs2(ei)
+            Hi[k + 1, k + 1] += cone.inv_rad[i] * abs2(ei) + tan * abs2(er)
         else
             Hi[1 + i, 1 + i] += cone.inv_rad[i]
         end
@@ -352,7 +384,7 @@ function inv_hess_prod!(
     @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
-        y = u / cone.schur * u * _inf_first(cone, arr, j)
+        y = u / cone.schur * u * _inf_first(cone, arr, j, false)
         for i in 1:(cone.d)
             rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
             v = cone.inv_rad[i] * real(rr) + cone.inv_c[i] * y
@@ -423,7 +455,7 @@ function inv_sqrt_hess_prod!(
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
-        y = (u / cone.rt_u) * _inf_first(cone, arr, j)
+        y = (u / cone.rt_u) * _inf_first(cone, arr, j, true)
         for i in 1:(cone.d)
             rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
             v = cone.rt_inv[i] * real(rr)

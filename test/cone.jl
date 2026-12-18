@@ -820,24 +820,38 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     pair = zero(point)
     pair[1] = T(1) / 10
     pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
-    # products against the BigFloat Hessian on the same directions, the gradient included
-    dirs = (copy(Cones.grad(cone)), steep, pair, randn(T, length(point)))
-    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+    # the inverse sums p + Σ c ρ without compensation, so it is checked where that does not
+    # cancel; the products against the BigFloat Hessian
+    rand_dir = randn(T, length(point))
+    dirs = (copy(Cones.grad(cone)), steep, pair, rand_dir)
+    (Hrs, Hirs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
         Cones.setup_data!(cone_big)
         Cones.load_point(cone_big, big.(point))
         @test Cones.is_feas(cone_big)
         Cones.grad(cone_big)
         H = Matrix(Cones.hess(cone_big))
-        return [(H * big.(r), H \ big.(r)) for r in dirs]
+        return ([H * big.(r) for r in dirs], [H \ big.(r) for r in (steep, rand_dir)])
     end
-    for (r, (Hr, Hir)) in zip(dirs, refs)
-        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+    for (r, Hir) in zip((steep, rand_dir), Hirs)
         @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+    end
+    for (r, Hr) in zip(dirs, Hrs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
         ref = big_quad_form(cone, cone_big, identity, point, r)
         @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
         ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
         @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol =
             sqrt(eps(T))
+    end
+    if R <: Complex
+        # a binding entry of nonreal phase, whose modulus rounds
+        point[(end - 1):end] .= reim(R(3, 4) / 5)
+        (g, Hr) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            g = load_root_point(cone_big, big.(point))
+            return (copy(g), Matrix(Cones.hess(cone_big)) * big.(rand_dir))
+        end
+        @test load_root_point(cone, point) ≈ g rtol = 64 * eps(T)
+        @test Cones.hess_prod!(zero(rand_dir), rand_dir, cone) ≈ Hr rtol = 64 * eps(T)
     end
     return
 end
