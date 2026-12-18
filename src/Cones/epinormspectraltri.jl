@@ -278,16 +278,40 @@ function update_hess(cone::EpiNormSpectralTri{T}) where {T}
     return cone.hess
 end
 
-# in the eigenbasis V of W, X = Vᴴ Ẇ V: the first entry and diagonal of X as in _norm_diag!,
-# and each pair i ≠ j weighted by 1 / ((u - λᵢ) (u - λⱼ)) + 1 / ((u + λᵢ) (u + λⱼ)), then
-# rotated back
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
     cone::EpiNormSpectralTri{T},
 ) where {T}
-    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _tri_apply!(prod, arr, cone, 1)
+    cone.hess_aux_updated || update_hess_aux(cone)
+    d = cone.d
+    u = cone.point[1]
+    zeta = cone.zeta
+    Vrzi = cone.Vrzi
+    Vmrzi = cone.Vmrzi
+    sim = r = w1 = cone.w1
+    w2 = cone.w2
+    S1 = cone.w3
+    @views S1diag = S1[diagind(S1)]
+
+    @inbounds for j in 1:size(prod, 2)
+        p = arr[1, j]
+        @views svec_to_smat!(r, arr[2:end, j], cone.rt2)
+
+        pui = p / u
+        mul!(w2, Vrzi, Hermitian(r, :U))
+        mul!(sim, w2, Vmrzi')
+        @. S1 = T(0.5) * (sim + sim')
+        @. S1diag -= p / zeta
+
+        prod[1, j] = -sum((pui + real(S1[i, i])) / zeta[i] for i in 1:d) - cone.cu * pui
+
+        mul!(w2, Hermitian(S1, :U), Vmrzi, true, inv(u))
+        mul!(w1, Vrzi', w2)
+        @views smat_to_svec!(prod[2:end, j], w1, cone.rt2)
+    end
+
+    return prod
 end
 
 function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
@@ -355,14 +379,17 @@ function update_inv_hess(cone::EpiNormSpectralTri)
     return cone.inv_hess
 end
 
-# the inverse of each block of hess_prod!
+# in the eigenbasis V of W, X = Vᴴ Ẇ V, the Hessian is the norm cone kernel on the first
+# entry and the diagonal of X (see _norm_diag!) and weights each pair i ≠ j by
+# 1 / ((u - λᵢ) (u - λⱼ)) + 1 / ((u + λᵢ) (u + λⱼ)); this inverts each block, then rotates
+# back
 function inv_hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
     cone::EpiNormSpectralTri,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _tri_apply!(prod, arr, cone, 2)
+    return _tri_apply!(prod, arr, cone, 1)
 end
 
 # the pair weights √(1 / ((u - λᵢ) (u - λⱼ)) + 1 / ((u + λᵢ) (u + λⱼ))) above the diagonal,
@@ -394,7 +421,7 @@ function sqrt_hess_prod!(
     cone::EpiNormSpectralTri,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _tri_apply!(prod, arr, cone, 3)
+    return _tri_apply!(prod, arr, cone, 2)
 end
 
 # S⁻ᵀ, with the same output basis as S
@@ -404,10 +431,10 @@ function inv_sqrt_hess_prod!(
     cone::EpiNormSpectralTri,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _tri_apply!(prod, arr, cone, 4)
+    return _tri_apply!(prod, arr, cone, 3)
 end
 
-# mode 1: H, 2: H⁻¹, 3: S, 4: S⁻ᵀ; H and H⁻¹ rotate back to the standard basis
+# mode 1: H⁻¹, 2: S, 3: S⁻ᵀ; H⁻¹ rotates back to the standard basis
 function _tri_apply!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
@@ -429,17 +456,15 @@ function _tri_apply!(
             f = rt_pair[k, l]
             X[k, l] = (
                 if mode == 1
-                    X[k, l] * f * f
-                elseif mode == 2
                     X[k, l] / f / f
-                elseif mode == 3
+                elseif mode == 2
                     X[k, l] * f
                 else
                     X[k, l] / f
                 end
             )
         end
-        if mode <= 2
+        if mode == 1
             mul!(w2, V, Hermitian(X, :U))
             mul!(X, w2, V')
         end

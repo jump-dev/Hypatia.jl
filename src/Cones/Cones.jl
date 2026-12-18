@@ -297,17 +297,10 @@ end
 # The norm cones' barrier terms -log(A B), with A = u - s and B = u + s for s an entry's
 # modulus, a singular value or an eigenvalue's modulus, are formed from the halves
 # Ah = u / 2 - s / 2 and Bh = u / 2 + s / 2 so that B cannot overflow. With r = A / B,
-# Q² = A² + B² and q = 1 / (1 + r²), per term: the Hessian on (p, ρ) is
-# (p - ρ)² / A² + (p + ρ)² / B², whose action is returned as x = (p - ρ) / A²,
-# y = (p + ρ) / B² (first entry x + y, radial y - x); ρ_lo is a low part of ρ, kept in the
-# difference p - ρ that cancels near the boundary
-function _norm_hess_xy(Ah::T, Bh::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
-    return (((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah), (p / 2 + ρ / 2) / Bh / (2 * Bh))
-end
-
-# the inverse's data c = (B² - A²) / Q², 1 - c = 2 A² / Q² = 2 r² q, the radial scale
-# (A B / Q)² = 4 Ah² q, and the term 2 A B / Q² = 2 r q of the scaled Schur complement
-# 1 + Σ 2 A B / Q² ≤ 1 + d of u
+# Q² = A² + B² and q = 1 / (1 + r²), per term the Hessian on (p, ρ) is
+# (p - ρ)² / A² + (p + ρ)² / B². The inverse's data: c = (B² - A²) / Q²,
+# 1 - c = 2 A² / Q² = 2 r² q, the radial scale (A B / Q)² = 4 Ah² q, and the term
+# 2 A B / Q² = 2 r q of the scaled Schur complement 1 + Σ 2 A B / Q² ≤ 1 + d of u
 function _norm_inv_entry(Ah::T, Bh::T, s::T, u::T) where {T <: Real}
     r = Ah / Bh
     q = inv(1 + abs2(r))
@@ -365,7 +358,7 @@ _with_imag(z::Real, ::Real) = z
 _with_imag(z::Complex, t::Real) = complex(real(z), t * imag(z))
 
 # The spectral norm cones' diagonal block: in place on the real parts of the diagonal of the
-# rotated direction Z, the Hessian (mode 1), inverse Hessian (2), root S (3) or S⁻ᵀ (4) of the
+# rotated direction Z, the inverse Hessian (mode 1), root S (2) or S⁻ᵀ (3) of the
 # norm cone kernel above with the (d - 1) log u term, for the values cone.s; returns the first
 # entry. A negative eigenvalue λ enters as |λ| with the sign of its diagonal entry flipped, so
 # that A = u - |λ| ≤ B as for the other entries
@@ -375,15 +368,7 @@ function _norm_diag!(Z::AbstractMatrix, p::T, cone::Cone{T}, mode::Int) where {T
     Bh = cone.Bh
     λ = cone.s
     rad(i) = @inbounds flipsign(real(Z[i, i]), λ[i])
-    if mode == 1
-        c = -(length(Ah) - 1) * (p / u) / u
-        @inbounds for i in eachindex(Ah)
-            (x, y) = _norm_hess_xy(Ah[i], Bh[i], p, rad(i), zero(T))
-            c += x + y
-            Z[i, i] = _with_real(Z[i, i], flipsign(y - x, λ[i]))
-        end
-        return c
-    elseif mode == 3
+    if mode == 2
         @inbounds for i in eachindex(Ah)
             v = _norm_root_row(cone.rt_y[i], cone.rt_x[i], p, rad(i), zero(T))
             Z[i, i] = _with_real(Z[i, i], v)
@@ -391,11 +376,11 @@ function _norm_diag!(Z::AbstractMatrix, p::T, cone::Cone{T}, mode::Int) where {T
         return cone.rt_u * (p / u)
     end
     f = _norm_first(i -> (rad(i), zero(T)), p, cone.inv_c, cone.inv_a)
-    y = (mode == 2 ? u / cone.schur * u * f : (u / cone.rt_u) * f)
+    y = (mode == 1 ? u / cone.schur * u * f : (u / cone.rt_u) * f)
     @inbounds for i in eachindex(Ah)
         ρ = rad(i)
-        v = (mode == 2 ? cone.inv_rad[i] * ρ + cone.inv_c[i] * y : cone.rt_inv[i] * ρ)
-        Z[i, i] = _with_real(Z[i, i], mode == 2 ? flipsign(v, λ[i]) : v)
+        v = (mode == 1 ? cone.inv_rad[i] * ρ + cone.inv_c[i] * y : cone.rt_inv[i] * ρ)
+        Z[i, i] = _with_real(Z[i, i], mode == 1 ? flipsign(v, λ[i]) : v)
     end
     return y
 end

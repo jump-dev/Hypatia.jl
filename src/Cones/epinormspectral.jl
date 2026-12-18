@@ -305,18 +305,41 @@ function update_hess(cone::EpiNormSpectral{T, R}) where {T, R}
     return cone.hess
 end
 
-# with the thin SVD W = U Diagonal(σ) V', Y = Uᴴ Ẇ and X = Y V: the first entry and the real
-# diagonal of X as in _norm_diag!, the imaginary diagonal and Y - X V' (rows weighted by
-# 2 / (Aᵢ Bᵢ)), and per pair i < j, with a = Xᵢⱼ and b = conj(Xⱼᵢ), the form
-# P |a + b|² + M |a - b|² for P = (1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)) / 2 and
-# M = (1 / (Aᵢ Bⱼ) + 1 / (Bᵢ Aⱼ)) / 2, then rotated back
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
     cone::EpiNormSpectral{T},
 ) where {T}
-    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _rect_apply!(prod, arr, cone, 1)
+    cone.hess_aux_updated || update_hess_aux(cone)
+    d1 = cone.d1
+    u = cone.point[1]
+    zeta = cone.zeta
+    Urzi = cone.Urzi
+    mrziVt = cone.mrziVt
+    r = w1 = cone.w1
+    simU = w2 = cone.w2
+    sim = cone.U1
+    S1 = cone.U2
+    @views S1diag = S1[diagind(S1)]
+
+    @inbounds for j in 1:size(prod, 2)
+        p = arr[1, j]
+        @views vec_copyto!(r, arr[2:end, j])
+
+        pui = p / u
+        mul!(simU, Urzi', r)
+        mul!(sim, simU, mrziVt')
+        @. S1 = T(0.5) * (sim + sim')
+        @. S1diag -= p / zeta
+
+        prod[1, j] = -sum((pui + real(S1[i, i])) / zeta[i] for i in 1:d1) - cone.cu * pui
+
+        mul!(w2, Hermitian(S1, :U), mrziVt, true, inv(u))
+        mul!(w1, Urzi, w2)
+        @views vec_copyto!(prod[2:end, j], w1)
+    end
+
+    return prod
 end
 
 function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
@@ -423,14 +446,19 @@ function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
     return cone.inv_hess
 end
 
-# the inverse of each block of hess_prod!
+# with the thin SVD W = U Diagonal(σ) V', Y = Uᴴ Ẇ and X = Y V, the Hessian's quadratic form
+# is the norm cone kernel's on the first entry and the real diagonal of X (see _norm_diag!),
+# weights the imaginary diagonal and the rows of Y - X V' by 2 / (Aᵢ Bᵢ), and per pair
+# i < j, with a = Xᵢⱼ and b = conj(Xⱼᵢ), is P |a + b|² + M |a - b|² for
+# P = (1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)) / 2 and M = (1 / (Aᵢ Bⱼ) + 1 / (Bᵢ Aⱼ)) / 2; this inverts
+# each block, then rotates back
 function inv_hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
     cone::EpiNormSpectral,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _rect_apply!(prod, arr, cone, 2)
+    return _rect_apply!(prod, arr, cone, 1)
 end
 
 # the roots' scales, and the pair weights √P above and √M below the diagonal
@@ -461,7 +489,7 @@ function sqrt_hess_prod!(
     cone::EpiNormSpectral,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _rect_apply!(prod, arr, cone, 3)
+    return _rect_apply!(prod, arr, cone, 2)
 end
 
 # S⁻ᵀ, with the same output basis as S
@@ -471,10 +499,10 @@ function inv_sqrt_hess_prod!(
     cone::EpiNormSpectral,
 )
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
-    return _rect_apply!(prod, arr, cone, 4)
+    return _rect_apply!(prod, arr, cone, 3)
 end
 
-# mode 1: H, 2: H⁻¹, 3: S, 4: S⁻ᵀ; H and H⁻¹ rotate back by U
+# mode 1: H⁻¹, 2: S, 3: S⁻ᵀ; H⁻¹ rotates back by U
 function _rect_apply!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
@@ -503,12 +531,9 @@ function _rect_apply!(
                 (a, b) = (X[k, l], conj(X[l, k]))
                 (p, m) = (rt_pair[k, l], rt_pair[l, k])
                 if mode == 1
-                    (x, y) = ((a + b) * p * p, (a - b) * m * m)
-                    (X[k, l], X[l, k]) = (x + y, conj(x - y))
-                elseif mode == 2
                     (x, y) = ((a + b) / p / p / 4, (a - b) / m / m / 4)
                     (X[k, l], X[l, k]) = (x + y, conj(x - y))
-                elseif mode == 3
+                elseif mode == 2
                     (X[k, l], X[l, k]) = (p * (a + b), m * (a - b))
                 else
                     (X[k, l], X[l, k]) = ((a + b) / (2 * p), (a - b) / (2 * m))
@@ -516,21 +541,20 @@ function _rect_apply!(
             end
         end
         mul!(Y, X, Vt, true, true)
-        @views vec_copyto!(prod[2:end, j], (mode <= 2 ? mul!(r, U, Y) : Y))
+        @views vec_copyto!(prod[2:end, j], (mode == 1 ? mul!(r, U, Y) : Y))
     end
 
     return prod
 end
 
-# the weight of row k off the pairs: 2 / (A B) for H, A B / 2 for H⁻¹, and its square roots
+# the weight of row k off the pairs: A B / 2 for H⁻¹, and the square roots √(2 / (A B))
+# for S and √(A B / 2) for S⁻ᵀ
 function _rect_weight(cone::EpiNormSpectral, k::Int, mode::Int)
     t = cone.rt_tan[k]
     return (
         if mode == 1
-            inv(2 * cone.Ah[k]) / cone.Bh[k]
-        elseif mode == 2
             2 * cone.Ah[k] * cone.Bh[k]
-        elseif mode == 3
+        elseif mode == 2
             inv(t)
         else
             t

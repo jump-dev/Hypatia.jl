@@ -262,7 +262,8 @@ function hess_prod!(
             Bh = cone.Bh[i]
             ri = _inf_read(R, arr, i, j)
             (ρ, ρ_lo, τ) = _frame(cone, i, ri)
-            (x, y) = _norm_hess_xy(Ah, Bh, p, ρ, ρ_lo)
+            x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
+            y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
             c += x + y
             v = y - x
             if R <: Complex
