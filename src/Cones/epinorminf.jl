@@ -109,11 +109,7 @@ function update_feas(cone::EpiNormInf{T}) where {T}
 
     if u > eps(T)
         @views vec_copyto!(cone.w, cone.point[2:end])
-        @inbounds for i in 1:(cone.d)
-            a = abs(cone.w[i])
-            cone.Ah[i] = _half_gap(u, cone.w[i], a)
-            cone.Bh[i] = u / 2 + a / 2
-        end
+        _set_halves!(cone, u)
         cone.is_feas = (2 * minimum(cone.Ah) > eps(T))
     else
         cone.is_feas = false
@@ -123,21 +119,32 @@ function update_feas(cone::EpiNormInf{T}) where {T}
     return cone.is_feas
 end
 
-_half_gap(u::T, ::T, a::T) where {T <: Real} = u / 2 - a / 2
+function _set_halves!(cone::EpiNormInf{T, T}, u::T) where {T <: Real}
+    @. cone.Ah = u / 2 - abs(cone.w) / 2
+    @. cone.Bh = u / 2 + abs(cone.w) / 2
+    return
+end
 
 # for complex w, |w| = hypot(re, im) is rounded, so A is (u² - re² - im²) / B with the
-# numerator summed exactly, after scaling by 2⁻ᵏ ≈ 1 / u so that no square overflows
-function _half_gap(u::T, w::Complex{T}, a::T) where {T <: Real}
+# numerator compensated, after scaling by 2⁻ᵏ ≈ 1 / u so that no square overflows
+function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
     k = exponent(u)
-    v = ldexp(u, -k)
-    s = v * v
-    c = fma(v, v, -s)
-    for z in reim(w)
-        z = ldexp(z, -k)
-        p = z * z
-        (s, c) = _add2(s, c, -p, -fma(z, z, -p))
+    sc = ldexp(one(T), -k)
+    v = sc * u
+    v2 = v * v
+    v2_lo = fma(v, v, -v2)
+    @inbounds for i in 1:(cone.d)
+        a = abs(cone.w[i])
+        (s, c) = (v2, v2_lo)
+        for z in reim(cone.w[i])
+            z *= sc
+            p = z * z
+            (s, c) = _add2(s, c, -p, -fma(z, z, -p))
+        end
+        cone.Ah[i] = (s + c) / (v + sc * a) / (2 * sc)
+        cone.Bh[i] = u / 2 + a / 2
     end
-    return ldexp((s + c) / (v + ldexp(a, -k)), k - 1)
+    return
 end
 
 function is_dual_feas(cone::EpiNormInf{T}) where {T}
@@ -312,7 +319,7 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
 end
 
 # p + Σ c ρ, which cancels along the directions in which H is large; each c ρ with c ≥ 1 / 2
-# is split as ρ - (1 - c) ρ so that those ρ meet p first, exactly if compensate
+# is split as ρ - (1 - c) ρ so that those ρ meet p first, with compensation if compensate
 Base.@propagate_inbounds function _inf_first(
     cone::EpiNormInf{T, R},
     arr::AbstractVecOrMat,
