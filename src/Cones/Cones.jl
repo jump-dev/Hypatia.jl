@@ -297,9 +297,10 @@ end
 # The norm cones' barrier terms -log(A B), with A = u - s and B = u + s for s an entry's
 # modulus, a singular value or an eigenvalue's modulus, are formed from the halves
 # Ah = u / 2 - s / 2 and Bh = u / 2 + s / 2 so that B cannot overflow. With r = A / B,
-# Q² = A² + B² and q = 1 / (1 + r²), per term: the Hessian on (p, ρ) is (p - ρ)² / A² + (p + ρ)² / B², whose
-# action is returned as x = (p - ρ) / A², y = (p + ρ) / B² (first entry x + y, radial y - x);
-# ρ_lo is a low part of ρ, kept in the difference p - ρ that cancels near the boundary
+# Q² = A² + B² and q = 1 / (1 + r²), per term: the Hessian on (p, ρ) is
+# (p - ρ)² / A² + (p + ρ)² / B², whose action is returned as x = (p - ρ) / A²,
+# y = (p + ρ) / B² (first entry x + y, radial y - x); ρ_lo is a low part of ρ, kept in the
+# difference p - ρ that cancels near the boundary
 function _norm_hess_xy(Ah::T, Bh::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
     return (((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah), (p / 2 + ρ / 2) / Bh / (2 * Bh))
 end

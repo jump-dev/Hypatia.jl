@@ -990,7 +990,11 @@ function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     cone = C(length(point))
     RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
     cone_big = Cones.EpiNormSpectralTri{BigFloat, RB}(length(point))
-    E(i, j) = (M = zeros(R, 3, 3); M[i, j] =  M[j, i] = 1 ; M)
+    function E(i, j)
+        M = zeros(R, 3, 3)
+        M[i, j] = M[j, i] = 1
+        return M
+    end
     steep = vcat(one(T), tosvec(-E(1, 1)))
     cross = vcat(zero(T), tosvec(E(1, 2)))
     other = vcat(one(T), tosvec(E(2, 2)))
