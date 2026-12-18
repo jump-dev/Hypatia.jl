@@ -365,7 +365,6 @@ _with_imag(z::Complex, t::Real) = complex(real(z), t * imag(z))
 function _norm_diag!(Z::AbstractMatrix, p::T, cone::Cone{T}, mode::Int) where {T}
     u = cone.point[1]
     Ah = cone.Ah
-    Bh = cone.Bh
     λ = cone.s
     rad(i) = @inbounds flipsign(real(Z[i, i]), λ[i])
     if mode == 2

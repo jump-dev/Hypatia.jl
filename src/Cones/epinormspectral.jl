@@ -50,7 +50,6 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     Urzi::Matrix{R}
     mrziVt::Matrix{R}
     cu::T
-    Zu::T
     Uz::Matrix{R}
     sVt::Matrix{R}
     umzdd::Matrix{T}
@@ -224,7 +223,7 @@ function update_grad(cone::EpiNormSpectral{T}) where {T}
     # ζ = (u² - σ²) / (2 u) from the halves Ah, Bh of A = u - σ and B = u + σ
     @. cone.Ah = u / 2 - s / 2
     @. cone.Bh = u / 2 + s / 2
-    @. zeta = 2 * cone.Ah * cone.Bh / u
+    @. zeta = 2 * cone.Ah * (cone.Bh / u)
     cone.cu = (cone.d1 - 1) / u
 
     g[1] = cone.cu - sum(inv, zeta)
@@ -305,6 +304,8 @@ function update_hess(cone::EpiNormSpectral{T, R}) where {T, R}
     return cone.hess
 end
 
+# this form, not the block form of inv_hess_prod!: that is as accurate at random points, but
+# stops more tight-tolerance primal-barrier solves short of Optimal
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
@@ -360,7 +361,7 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
 end
 
 function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    @assert cone.grad_updated
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     u = cone.point[1]
     s = cone.s
@@ -371,7 +372,7 @@ function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
     mul!(cone.sVt, Diagonal(s), cone.Vt)
     mul!(cone.Uz, cone.U, Diagonal(zeta))
 
-    cone.Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
+    Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
 
     # umzdd = 0.5 * (u .+ mu * s')
     # simdot = zeta ./ (u .- mu * s')
@@ -394,7 +395,6 @@ function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
     U = cone.U
     Uz = cone.Uz
     sVt = cone.sVt
-    umzdd = cone.umzdd
     s1 = cone.s1
     w1 = cone.w1
     w2 = cone.w2
@@ -403,7 +403,7 @@ function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
     Hi = cone.inv_hess.data
 
     # u, u
-    hiuu = Hi[1, 1] = u / cone.Zu
+    hiuu = Hi[1, 1] = u / Zu
 
     # w, w
     Ut = copyto!(cone.U3, U')
