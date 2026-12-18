@@ -373,13 +373,13 @@ Base.@propagate_inbounds function _inf_first(
     c = k = zero(T)
     for i in 1:(cone.d)
         ri = _inf_read(R, arr, i, j)
+        (ρ, ρ_lo, _) = _frame(cone, i, ri)
         if cone.inv_c[i] >= T(0.5)
-            (ρ, ρ_lo, τ) = _frame(cone, i, ri)
             (s, err) = _two_sum(s, ρ)
             c += err + ρ_lo
             k -= cone.inv_a[i] * ρ
         else
-            k += cone.inv_c[i] * real(conj(cone.phase[i]) * ri)
+            k += cone.inv_c[i] * ρ
         end
     end
     (s, err) = _two_sum(s, k)
