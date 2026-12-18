@@ -36,6 +36,8 @@ mutable struct EpiNormInf{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
 
     w::Vector{R}
     phase::Vector{R}
+    absw::Vector{T}
+    absw_lo::Vector{T}
     Ah::Vector{T}
     Bh::Vector{T}
     inv_c::Vector{T}
@@ -79,6 +81,7 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     d = cone.d
     cone.w = zeros(R, d)
     cone.phase = ones(R, d)
+    cone.absw = zeros(T, d)
     cone.Ah = zeros(T, d)
     cone.Bh = zeros(T, d)
     cone.inv_c = zeros(T, d)
@@ -88,6 +91,7 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     cone.rt_x = zeros(T, d)
     cone.rt_inv = zeros(T, d)
     if cone.is_complex
+        cone.absw_lo = zeros(T, d)
         cone.rt_tan = zeros(T, d)
     end
     return cone
@@ -107,7 +111,7 @@ function update_feas(cone::EpiNormInf{T}) where {T}
     @assert !cone.feas_updated
     u = cone.point[1]
 
-    if u > eps(T)
+    if isfinite(u) && u > eps(T)
         @views vec_copyto!(cone.w, cone.point[2:end])
         _set_halves!(cone, u)
         cone.is_feas = (2 * minimum(cone.Ah) > eps(T))
@@ -120,28 +124,32 @@ function update_feas(cone::EpiNormInf{T}) where {T}
 end
 
 function _set_halves!(cone::EpiNormInf{T, T}, u::T) where {T <: Real}
-    @. cone.Ah = u / 2 - abs(cone.w) / 2
-    @. cone.Bh = u / 2 + abs(cone.w) / 2
+    @. cone.absw = abs(cone.w)
+    @. cone.Ah = u / 2 - cone.absw / 2
+    @. cone.Bh = u / 2 + cone.absw / 2
     return
 end
 
-# for complex w, |w| = hypot(re, im) is rounded, so A is (u² - re² - im²) / B with the
-# numerator compensated, after scaling by 2⁻ᵏ ≈ 1 / u so that no square overflows
+# for complex w, |w| = hypot(re, im) is rounded, so its remainder (re² + im² - |w|²) / 2 |w| is
+# kept, compensated after scaling by 2⁻ᵏ ≈ 1 / |w| so that no square overflows or underflows
 function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
-    k = exponent(u)
-    sc = ldexp(one(T), -k)
-    v = sc * u
-    v2 = v * v
-    v2_lo = fma(v, v, -v2)
     @inbounds for i in 1:(cone.d)
-        a = abs(cone.w[i])
-        (s, c) = (v2, v2_lo)
-        for z in reim(cone.w[i])
-            z *= sc
-            p = z * z
-            (s, c) = _add2(s, c, -p, -fma(z, z, -p))
+        a = cone.absw[i] = abs(cone.w[i])
+        lo = zero(T)
+        if 0 < a < Inf
+            k = exponent(a)
+            (x, y) = ldexp.(reim(cone.w[i]), -k)
+            as = ldexp(a, -k)
+            p = x * x
+            (s, c) = (p, fma(x, x, -p))
+            p = y * y
+            (s, c) = _add2(s, c, p, fma(y, y, -p))
+            p = as * as
+            (s, c) = _add2(s, c, -p, -fma(as, as, -p))
+            lo = ldexp((s + c) / (2 * as), k)
         end
-        cone.Ah[i] = (s + c) / (v + sc * a) / (2 * sc)
+        cone.absw_lo[i] = lo
+        cone.Ah[i] = (u / 2 - a / 2) - lo / 2
         cone.Bh[i] = u / 2 + a / 2
     end
     return
@@ -187,7 +195,7 @@ function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     g1 = (cone.d - 1) / u
     @inbounds for i in 1:(cone.d)
         wi = cone.w[i]
-        a = abs(wi)
+        a = cone.absw[i]
         cone.phase[i] = (iszero(a) ? one(R) : wi / a)
         Bh = cone.Bh[i]
         q = inv(2 * cone.Ah[i])
@@ -210,7 +218,7 @@ function update_hess(cone::EpiNormInf{T, R}) where {T, R}
     k = 2
     @inbounds for i in 1:(cone.d)
         t = inv(2 * cone.Ah[i]) / cone.Bh[i]
-        at = abs(cone.w[i]) * t
+        at = cone.absw[i] * t
         huu += t + abs2(at)
         hur = -at * (u * t)
         if R <: Complex
@@ -248,13 +256,14 @@ function hess_prod!(
         for i in 1:(cone.d)
             Ah = cone.Ah[i]
             Bh = cone.Bh[i]
-            rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
-            x = (p / 2 - real(rr) / 2) / Ah / (2 * Ah)
-            y = (p / 2 + real(rr) / 2) / Bh / (2 * Bh)
+            ri = _inf_read(R, arr, i, j)
+            (ρ, ρ_lo) = _proj2(cone, i, ri)
+            x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
+            y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
             c += x + y
             v = y - x
             if R <: Complex
-                v = R(v, imag(rr) / (2 * Ah) / Bh)
+                v = R(v, imag(conj(cone.phase[i]) * ri) / (2 * Ah) / Bh)
             end
             _inf_write!(R, prod, i, j, cone.phase[i] * v)
         end
@@ -276,19 +285,20 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     @inbounds for i in 1:(cone.d)
         Ah = cone.Ah[i]
         Bh = cone.Bh[i]
-        rr = conj(cone.phase[i]) * _inf_read(R, dir, i, 1)
-        α = (p / 2 - real(rr) / 2) / Ah
-        β = (p / 2 + real(rr) / 2) / Bh
+        ri = _inf_read(R, dir, i, 1)
+        (ρ, ρ_lo) = _proj2(cone, i, ri)
+        α = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah
+        β = (p / 2 + ρ / 2) / Bh
         x = abs2(α) / (2 * Ah)
         y = abs2(β) / (2 * Bh)
         c += x + y
         v = y - x
         if R <: Complex
-            τ = imag(rr)
+            τ = imag(conj(cone.phase[i]) * ri)
             t = inv(2 * Ah) / Bh
             τt = abs2(τ) * t / 2 # τ² / (A B)
             c += u * t * τt
-            v = R(v - abs(cone.w[i]) * t * τt, (α + β) * τ * t)
+            v = R(v - cone.absw[i] * t * τt, (α + β) * τ * t)
         end
         _inf_write!(R, dder3, i, 1, cone.phase[i] * v)
     end
@@ -309,7 +319,7 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
         Bh = cone.Bh[i]
         r = Ah / Bh
         s = inv(1 + abs2(r))
-        cone.inv_c[i] = (abs(cone.w[i]) / Bh) * (u / Bh) * s
+        cone.inv_c[i] = (cone.absw[i] / Bh) * (u / Bh) * s
         cone.inv_a[i] = 2 * abs2(r) * s
         cone.inv_rad[i] = 4 * Ah * (Ah * s)
         schur += 2 * r * s
@@ -318,23 +328,43 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     return cone.inv_hess_aux_updated = true
 end
 
-# p + Σ c ρ, which cancels along the directions in which H is large; each c ρ with c ≥ 1 / 2
-# is split as ρ - (1 - c) ρ so that those ρ meet p first, with compensation if compensate
+# ρ = Re(conj(eᵢ) r) as a pair (hi, lo), for the differences p ∓ ρ that cancel near the
+# boundary: exact for real phases, and for complex ones the compensated Re(conj(wᵢ) r) over
+# |wᵢ| with its remainder, so that the rounding of eᵢ does not enter
+function _proj2(cone::EpiNormInf{T, T}, i::Int, r::T) where {T <: Real}
+    return (cone.phase[i] * r, zero(T))
+end
+
+function _proj2(cone::EpiNormInf{T, Complex{T}}, i::Int, r::Complex{T}) where {T <: Real}
+    a = cone.absw[i]
+    iszero(a) && return (real(r), zero(T))
+    (wr, wi) = reim(cone.w[i])
+    (rr, ri) = reim(r)
+    p = wr * rr
+    q = wi * ri
+    (s, c) = _two_sum(p, q)
+    c += fma(wr, rr, -p) + fma(wi, ri, -q)
+    h = s / a
+    return (h, (fma(-h, a, s) + c - h * cone.absw_lo[i]) / a)
+end
+
+# p + Σ c ρ, which cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
+# split as ρ - (1 - c) ρ, and those ρ are added to p with compensation
 Base.@propagate_inbounds function _inf_first(
     cone::EpiNormInf{T, R},
     arr::AbstractVecOrMat,
     j::Int,
-    compensate::Bool,
 ) where {T, R}
     s = arr[1, j]
     e = k = zero(T)
     for i in 1:(cone.d)
-        ρ = real(conj(cone.phase[i]) * _inf_read(R, arr, i, j))
+        ri = _inf_read(R, arr, i, j)
         if cone.inv_c[i] >= T(0.5)
-            (s, e) = (compensate ? _add2(s, e, ρ) : (s + ρ, e))
+            (ρ, ρ_lo) = _proj2(cone, i, ri)
+            (s, e) = _add2(s, e, ρ, ρ_lo)
             k -= cone.inv_a[i] * ρ
         else
-            k += cone.inv_c[i] * ρ
+            k += cone.inv_c[i] * real(conj(cone.phase[i]) * ri)
         end
     end
     (s, e) = _add2(s, e, k)
@@ -362,7 +392,7 @@ function update_inv_hess(cone::EpiNormInf{T, R}) where {T, R}
         if R <: Complex
             Ah = cone.Ah[i]
             Bh = cone.Bh[i]
-            a = abs(cone.w[i])
+            a = cone.absw[i]
             (er, ei) = reim(cone.phase[i])
             tan = 2 * Ah * Bh
             r = Ah / Bh
@@ -391,7 +421,7 @@ function inv_hess_prod!(
     @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
-        y = u / cone.schur * u * _inf_first(cone, arr, j, false)
+        y = u / cone.schur * u * _inf_first(cone, arr, j)
         for i in 1:(cone.d)
             rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
             v = cone.inv_rad[i] * real(rr) + cone.inv_c[i] * y
@@ -439,11 +469,11 @@ function sqrt_hess_prod!(
     @inbounds for j in axes(arr, 2)
         p = arr[1, j]
         for i in 1:(cone.d)
-            rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
-            ρ = real(rr)
-            v = cone.rt_y[i] * (p / 2 + ρ / 2) - cone.rt_x[i] * (p / 2 - ρ / 2)
+            ri = _inf_read(R, arr, i, j)
+            (ρ, ρ_lo) = _proj2(cone, i, ri)
+            v = cone.rt_y[i] * (p / 2 + ρ / 2) - cone.rt_x[i] * ((p / 2 - ρ / 2) - ρ_lo / 2)
             if R <: Complex
-                v = R(v, imag(rr) / cone.rt_tan[i])
+                v = R(v, imag(conj(cone.phase[i]) * ri) / cone.rt_tan[i])
             end
             _inf_write!(R, prod, i, j, v)
         end
@@ -462,7 +492,7 @@ function inv_sqrt_hess_prod!(
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
-        y = (u / cone.rt_u) * _inf_first(cone, arr, j, true)
+        y = (u / cone.rt_u) * _inf_first(cone, arr, j)
         for i in 1:(cone.d)
             rr = conj(cone.phase[i]) * _inf_read(R, arr, i, j)
             v = cone.rt_inv[i] * real(rr)
