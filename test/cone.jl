@@ -840,21 +840,26 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
             sqrt(eps(T))
     end
     if R <: Complex
-        # binding entries of nonreal phase, whose moduli and phases round: the gradient, and
-        # products, root quadratic forms and the third-order oracle against BigFloat, on the
-        # point and on directions along which the binding entries' radial parts cancel
-        e = cis.(T[1, 2])
-        w = R[e[1], e[2], 0, 1 // 3]
-        point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+        # binding entries of nonreal phase, whose phases round, at relative gap √eps, where the
+        # pair projections leave (eps / gap)² = eps: the gradient, and products, root quadratic
+        # forms and the third-order oracle against BigFloat, on the point, along and against a
+        # binding entry's ray, and where the binding entries' radial parts cancel
+        w = R[3 + 4im, 5 * cis(T(2)), 0, 5 // 3]
+        point = vcat(
+            5 + 5 * sqrt(eps(T)),
+            Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w),
+        )
         g = copy(load_root_point(cone, point))
-        steep = zero(point)
-        steep[1] = 1
-        steep[2:3] .= reim(-e[1])
+        ray = zero(point)
+        ray[1] = 5
+        ray[2:3] .= reim(w[1])
+        steep = copy(ray)
+        steep[1] = -5
         pair = zero(point)
         pair[1] = T(1) / 10
-        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(e[1])
-        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(e[2])
-        dirs = (copy(g), copy(point), steep, pair, randn(T, length(point)))
+        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(w[1])
+        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(w[2])
+        dirs = (copy(g), copy(point), ray, steep, pair, randn(T, length(point)))
         (g_big, refs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
             g_big = copy(load_root_point(cone_big, big.(point)))
             H = Matrix(Cones.hess(cone_big))
