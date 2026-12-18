@@ -34,6 +34,7 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess_aux_updated::Bool
     inv_hess_aux_updated::Bool
     hess_fact_updated::Bool
+    sqrt_hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
@@ -49,11 +50,22 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     Urzi::Matrix{R}
     mrziVt::Matrix{R}
     cu::T
-    Zu::T
     Uz::Matrix{R}
     sVt::Matrix{R}
     umzdd::Matrix{T}
     simdot::Matrix{T}
+    Ah::Vector{T}
+    Bh::Vector{T}
+    inv_c::Vector{T}
+    inv_a::Vector{T}
+    inv_rad::Vector{T}
+    schur::T
+    rt_y::Vector{T}
+    rt_x::Vector{T}
+    rt_inv::Vector{T}
+    rt_tan::Vector{T}
+    rt_pair::Matrix{T}
+    rt_u::T
 
     w1::Matrix{R}
     w2::Matrix{R}
@@ -87,9 +99,12 @@ function reset_data(cone::EpiNormSpectral)
                 cone.hess_updated =
                     cone.inv_hess_updated =
                         cone.hess_aux_updated =
-                            cone.inv_hess_aux_updated = cone.hess_fact_updated = false
+                            cone.inv_hess_aux_updated =
+                                cone.sqrt_hess_aux_updated = cone.hess_fact_updated = false
     )
 end
+
+use_sqrt_hess_oracles(::Int, cone::EpiNormSpectral) = true
 
 function setup_extra_data!(
     cone::EpiNormSpectral{T, R},
@@ -110,6 +125,16 @@ function setup_extra_data!(
     cone.U1 = zeros(R, d1, d1)
     cone.U2 = zeros(R, d1, d1)
     cone.U3 = zeros(R, d1, d1)
+    cone.Ah = zeros(T, d1)
+    cone.Bh = zeros(T, d1)
+    cone.inv_c = zeros(T, d1)
+    cone.inv_a = zeros(T, d1)
+    cone.inv_rad = zeros(T, d1)
+    cone.rt_y = zeros(T, d1)
+    cone.rt_x = zeros(T, d1)
+    cone.rt_inv = zeros(T, d1)
+    cone.rt_tan = zeros(T, d1)
+    cone.rt_pair = zeros(T, d1, d1)
     return cone
 end
 
@@ -195,11 +220,13 @@ function update_grad(cone::EpiNormSpectral{T}) where {T}
     g = cone.grad
 
     @. mu = s / u
-    @. zeta = T(0.5) * (u - mu * s)
+    # ζ = (u² - σ²) / (2 u) from the halves Ah, Bh of A = u - σ and B = u + σ
+    @. cone.Ah = u / 2 - s / 2
+    @. cone.Bh = u / 2 + s / 2
+    @. zeta = 2 * cone.Ah * (cone.Bh / u)
     cone.cu = (cone.d1 - 1) / u
 
     g[1] = cone.cu - sum(inv, zeta)
-
     @. s1 = mu / zeta
     mul!(U1, U, Diagonal(s1))
     mul!(w1, U1, Vt)
@@ -277,6 +304,8 @@ function update_hess(cone::EpiNormSpectral{T, R}) where {T, R}
     return cone.hess
 end
 
+# this form, not the rotated block form that inv_hess_prod! inverts: that is as accurate at
+# random points, but stops more tight-tolerance primal-barrier solves short of Optimal
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
@@ -319,6 +348,23 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
     @assert cone.grad_updated
     u = cone.point[1]
     s = cone.s
+
+    schur = one(T)
+    @inbounds for i in 1:(cone.d1)
+        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+            _norm_inv_entry(cone.Ah[i], cone.Bh[i], s[i], u)
+        schur += h
+    end
+    cone.schur = schur
+
+    return cone.inv_hess_aux_updated = true
+end
+
+function update_inv_hess(cone::EpiNormSpectral{T}) where {T}
+    @assert cone.grad_updated
+    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    u = cone.point[1]
+    s = cone.s
     zeta = cone.zeta
     umzdd = cone.umzdd
     simdot = cone.simdot
@@ -326,7 +372,7 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
     mul!(cone.sVt, Diagonal(s), cone.Vt)
     mul!(cone.Uz, cone.U, Diagonal(zeta))
 
-    cone.Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
+    Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
 
     # umzdd = 0.5 * (u .+ mu * s')
     # simdot = zeta ./ (u .- mu * s')
@@ -344,19 +390,11 @@ function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
         simdot[j, j] = T(0.5)
     end
 
-    return cone.inv_hess_aux_updated = true
-end
-
-function update_inv_hess(cone::EpiNormSpectral)
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     d1 = cone.d1
     d2 = cone.d2
-    u = cone.point[1]
     U = cone.U
     Uz = cone.Uz
     sVt = cone.sVt
-    umzdd = cone.umzdd
     s1 = cone.s1
     w1 = cone.w1
     w2 = cone.w2
@@ -365,7 +403,7 @@ function update_inv_hess(cone::EpiNormSpectral)
     Hi = cone.inv_hess.data
 
     # u, u
-    hiuu = Hi[1, 1] = u / cone.Zu
+    hiuu = Hi[1, 1] = u / Zu
 
     # w, w
     Ut = copyto!(cone.U3, U')
@@ -408,44 +446,120 @@ function update_inv_hess(cone::EpiNormSpectral)
     return cone.inv_hess
 end
 
+# with the thin SVD W = U Diagonal(σ) V', Y = Uᴴ Ẇ and X = Y V, the Hessian's quadratic form
+# is the norm cone kernel's on the first entry and the real diagonal of X (see _norm_diag!),
+# weights the imaginary diagonal and the rows of Y - X V' by 2 / (Aᵢ Bᵢ), and per pair
+# i < j, with a = Xᵢⱼ and b = conj(Xⱼᵢ), is P |a + b|² + M |a - b|² for
+# P = (1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)) / 2 and M = (1 / (Aᵢ Bⱼ) + 1 / (Bᵢ Aⱼ)) / 2; this inverts
+# each block, then rotates back
 function inv_hess_prod!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
     cone::EpiNormSpectral,
 )
+    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
+    return _rect_apply!(prod, arr, cone, 1)
+end
+
+# the roots' scales, and the pair weights √P above and √M below the diagonal
+function update_sqrt_hess_aux(cone::EpiNormSpectral{T}) where {T}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
-    d1 = cone.d1
-    u = cone.point[1]
-    zeta = cone.zeta
-    umzdd = cone.umzdd
-    sVt = cone.sVt
-    r = w1 = cone.w1
-    simU = w2 = cone.w2
-    sim = cone.U1
-    S1 = cone.U2
-    @views S1diag = S1[diagind(S1)]
+    @assert !cone.sqrt_hess_aux_updated
+    Ah = cone.Ah
+    Bh = cone.Bh
+    rt2i = inv(sqrt(T(2)))
+    @inbounds for j in 1:(cone.d1)
+        (cone.rt_y[j], cone.rt_x[j], cone.rt_inv[j], cone.rt_tan[j]) =
+            _norm_root_entry(Ah[j], Bh[j])
+        for i in 1:(j - 1)
+            cone.rt_pair[i, j] = rt2i * _norm_pair(Ah[i], Bh[i], Ah[j], Bh[j])
+            cone.rt_pair[j, i] = rt2i * _norm_pair(Bh[i], Ah[i], Ah[j], Bh[j])
+        end
+    end
+    cone.rt_u = sqrt(cone.schur)
+    return cone.sqrt_hess_aux_updated = true
+end
 
-    @inbounds for j in 1:size(prod, 2)
-        p = arr[1, j]
+# H = S' S, where S maps Ẇ to the first entry and K(X) V' + D (Y - X V') with
+# D = Diagonal(1 ./ rt_tan): K maps the diagonal as in _norm_diag! (imaginary parts by D)
+# and each pair (a, b) to √P (a + b) at (i, j) and √M (a - b) at (j, i)
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiNormSpectral,
+)
+    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
+    return _rect_apply!(prod, arr, cone, 2)
+end
+
+# S⁻ᵀ, with the same output basis as S
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiNormSpectral,
+)
+    cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
+    return _rect_apply!(prod, arr, cone, 3)
+end
+
+# mode 1: H⁻¹, 2: S, 3: S⁻ᵀ; H⁻¹ rotates back by U
+function _rect_apply!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::EpiNormSpectral{T},
+    mode::Int,
+) where {T}
+    U = cone.W_svd.U
+    Vt = cone.W_svd.Vt
+    rt_pair = cone.rt_pair
+    r = cone.w1
+    Y = cone.w2
+    X = cone.U1
+
+    @inbounds for j in axes(arr, 2)
         @views vec_copyto!(r, arr[2:end, j])
-
-        mul!(simU, cone.U', r)
-        mul!(sim, simU, sVt')
-
-        c1 = u * (p + sum(real(sim[i, i]) / umzdd[i, i] for i in 1:d1)) / cone.Zu
-        prod[1, j] = c1
-
-        sim .*= cone.simdot
-        @. S1 = sim + sim'
-        @. S1diag -= c1 / zeta
-        S1 ./= umzdd
-
-        mul!(w2, Hermitian(S1, :U), sVt, -1, u)
-        mul!(w1, cone.Uz, w2)
-        @views vec_copyto!(prod[2:end, j], w1)
+        mul!(Y, U', r)
+        mul!(X, Y, Vt')
+        mul!(Y, X, Vt, -1, true)
+        for l in axes(Y, 2), k in axes(Y, 1)
+            Y[k, l] *= _rect_weight(cone, k, mode)
+        end
+        prod[1, j] = _norm_diag!(X, arr[1, j], cone, mode)
+        for l in 1:(cone.d1)
+            X[l, l] = _with_imag(X[l, l], _rect_weight(cone, l, mode))
+            for k in 1:(l - 1)
+                (a, b) = (X[k, l], conj(X[l, k]))
+                (p, m) = (rt_pair[k, l], rt_pair[l, k])
+                if mode == 1
+                    (x, y) = ((a + b) / p / p / 4, (a - b) / m / m / 4)
+                    (X[k, l], X[l, k]) = (x + y, conj(x - y))
+                elseif mode == 2
+                    (X[k, l], X[l, k]) = (p * (a + b), m * (a - b))
+                else
+                    (X[k, l], X[l, k]) = ((a + b) / (2 * p), (a - b) / (2 * m))
+                end
+            end
+        end
+        mul!(Y, X, Vt, true, true)
+        @views vec_copyto!(prod[2:end, j], (mode == 1 ? mul!(r, U, Y) : Y))
     end
 
     return prod
+end
+
+# the weight of row k off the pairs: A B / 2 for H⁻¹, and the square roots √(2 / (A B))
+# for S and √(A B / 2) for S⁻ᵀ
+function _rect_weight(cone::EpiNormSpectral, k::Int, mode::Int)
+    t = cone.rt_tan[k]
+    return (
+        if mode == 1
+            2 * cone.Ah[k] * cone.Bh[k]
+        elseif mode == 2
+            inv(t)
+        else
+            t
+        end
+    )
 end
 
 function dder3(cone::EpiNormSpectral{T}, dir::AbstractVector{T}) where {T}
