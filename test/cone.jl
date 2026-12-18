@@ -840,19 +840,40 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
             sqrt(eps(T))
     end
     if R <: Complex
-        # a binding entry of nonreal phase, whose modulus rounds: the gradient, products and
-        # radial identities (|S⁻ᵀ g|² = ν is left out, as rounding g perturbs it by eps / gap)
-        point[(end - 1):end] .= reim(cis(one(T)))
-        r = dirs[4]
-        (g, Hr) = setprecision(BigFloat, max(256, 4 * precision(T))) do
-            g = load_root_point(cone_big, big.(point))
-            return (copy(g), Matrix(Cones.hess(cone_big)) * big.(r))
+        # binding entries of nonreal phase, whose moduli and phases round: the gradient, and
+        # products, root quadratic forms and the third-order oracle against BigFloat, on the
+        # point and on directions along which the binding entries' radial parts cancel
+        e = cis.(T[1, 2])
+        w = R[e[1], e[2], 0, 1 // 3]
+        point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+        g = copy(load_root_point(cone, point))
+        steep = zero(point)
+        steep[1] = 1
+        steep[2:3] .= reim(-e[1])
+        pair = zero(point)
+        pair[1] = T(1) / 10
+        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(e[1])
+        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(e[2])
+        dirs = (copy(g), copy(point), steep, pair, randn(T, length(point)))
+        (g_big, refs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            g_big = copy(load_root_point(cone_big, big.(point)))
+            H = Matrix(Cones.hess(cone_big))
+            refs = map(big.(r) for r in dirs) do r
+                (Hr, Hir) = (H * r, H \ r)
+                return (Hr, Hir, dot(r, Hr), dot(r, Hir), copy(Cones.dder3(cone_big, r)))
+            end
+            return (g_big, refs)
         end
-        @test load_root_point(cone, point) ≈ g rtol = 64 * eps(T)
-        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
-        @test Cones.hess_prod!(zero(point), point, cone) ≈ -g rtol = 64 * eps(T)
-        @test sum(abs2, Cones.sqrt_hess_prod!(zero(point), point, cone)) ≈
-              Cones.get_nu(cone) rtol = 64 * eps(T)
+        @test g ≈ g_big rtol = 64 * eps(T)
+        for (r, (Hr, Hir, rHr, rHir, T3r)) in zip(dirs, refs)
+            @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+            @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+            @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ rHr rtol =
+                64 * eps(T)
+            @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol =
+                64 * eps(T)
+            @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
+        end
     end
     return
 end

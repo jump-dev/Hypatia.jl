@@ -36,8 +36,8 @@ mutable struct EpiNormInf{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
 
     w::Vector{R}
     phase::Vector{R}
+    phase_lo::Vector{R}
     absw::Vector{T}
-    absw_lo::Vector{T}
     Ah::Vector{T}
     Bh::Vector{T}
     inv_c::Vector{T}
@@ -91,7 +91,7 @@ function setup_extra_data!(cone::EpiNormInf{T, R}) where {T <: Real, R <: RealOr
     cone.rt_x = zeros(T, d)
     cone.rt_inv = zeros(T, d)
     if cone.is_complex
-        cone.absw_lo = zeros(T, d)
+        cone.phase_lo = zeros(R, d)
         cone.rt_tan = zeros(T, d)
     end
     return cone
@@ -124,31 +124,36 @@ function update_feas(cone::EpiNormInf{T}) where {T}
 end
 
 function _set_halves!(cone::EpiNormInf{T, T}, u::T) where {T <: Real}
-    @. cone.absw = abs(cone.w)
-    @. cone.Ah = u / 2 - cone.absw / 2
-    @. cone.Bh = u / 2 + cone.absw / 2
+    @inbounds for i in 1:(cone.d)
+        a = cone.absw[i] = abs(cone.w[i])
+        cone.phase[i] = (iszero(a) ? one(T) : sign(cone.w[i]))
+        cone.Ah[i] = u / 2 - a / 2
+        cone.Bh[i] = u / 2 + a / 2
+    end
     return
 end
 
-# for complex w, |w| = hypot(re, im) is rounded, so its remainder (re² + im² - |w|²) / 2 |w| is
-# kept, compensated after scaling by 2⁻ᵏ ≈ 1 / |w| so that no square overflows or underflows
+# for complex w, the modulus a = |w| and phase e = w / a are rounded; their low parts follow
+# from the phase's remainder δ = (w - a e) / a, exact up to one rounding by fma, as
+# |w| = a |e + δ| with |e|² - 1 formed exactly (the pair sum of the squares is near 1)
 function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
     @inbounds for i in 1:(cone.d)
-        a = cone.absw[i] = abs(cone.w[i])
-        lo = zero(T)
+        wi = cone.w[i]
+        a = cone.absw[i] = abs(wi)
+        (e, δ, lo) = (one(Complex{T}), zero(Complex{T}), zero(T))
         if 0 < a < Inf
-            k = exponent(a)
-            (x, y) = ldexp.(reim(cone.w[i]), -k)
-            as = ldexp(a, -k)
-            p = x * x
-            (s, c) = (p, fma(x, x, -p))
-            p = y * y
-            (s, c) = _add2(s, c, p, fma(y, y, -p))
-            p = as * as
-            (s, c) = _add2(s, c, -p, -fma(as, as, -p))
-            lo = ldexp((s + c) / (2 * as), k)
+            e = wi / a
+            (er, ei) = reim(e)
+            ai = inv(a)
+            δ = Complex(fma(-er, a, real(wi)), fma(-ei, a, imag(wi))) * ai
+            (p, q) = (er * er, ei * ei)
+            (s, err) = _two_sum(p, q)
+            n = (s - 1) + (err + (fma(er, er, -p) + fma(ei, ei, -q)))
+            lo = a * (n / 2 + (er * real(δ) + ei * imag(δ)))
+            δ -= e * (lo * ai)
         end
-        cone.absw_lo[i] = lo
+        cone.phase[i] = e
+        cone.phase_lo[i] = δ
         cone.Ah[i] = (u / 2 - a / 2) - lo / 2
         cone.Bh[i] = u / 2 + a / 2
     end
@@ -195,8 +200,6 @@ function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     g1 = (cone.d - 1) / u
     @inbounds for i in 1:(cone.d)
         wi = cone.w[i]
-        a = cone.absw[i]
-        cone.phase[i] = (iszero(a) ? one(R) : wi / a)
         Bh = cone.Bh[i]
         q = inv(2 * cone.Ah[i])
         g1 -= (u / Bh) * q
@@ -329,46 +332,53 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
 end
 
 # ρ = Re(conj(eᵢ) r) as a pair (hi, lo), for the differences p ∓ ρ that cancel near the
-# boundary: exact for real phases, and for complex ones the compensated Re(conj(wᵢ) r) over
-# |wᵢ| with its remainder, so that the rounding of eᵢ does not enter
-function _proj2(cone::EpiNormInf{T, T}, i::Int, r::T) where {T <: Real}
+# boundary: exact for real phases, and for complex ones compensated with the phase's low part,
+# so that the rounding of eᵢ does not enter
+Base.@propagate_inbounds function _proj2(
+    cone::EpiNormInf{T, T},
+    i::Int,
+    r::T,
+) where {T <: Real}
     return (cone.phase[i] * r, zero(T))
 end
 
-function _proj2(cone::EpiNormInf{T, Complex{T}}, i::Int, r::Complex{T}) where {T <: Real}
-    a = cone.absw[i]
-    iszero(a) && return (real(r), zero(T))
-    (wr, wi) = reim(cone.w[i])
+Base.@propagate_inbounds function _proj2(
+    cone::EpiNormInf{T, Complex{T}},
+    i::Int,
+    r::Complex{T},
+) where {T <: Real}
+    (er, ei) = reim(cone.phase[i])
     (rr, ri) = reim(r)
-    p = wr * rr
-    q = wi * ri
+    p = er * rr
+    q = ei * ri
     (s, c) = _two_sum(p, q)
-    c += fma(wr, rr, -p) + fma(wi, ri, -q)
-    h = s / a
-    return (h, (fma(-h, a, s) + c - h * cone.absw_lo[i]) / a)
+    c += (fma(er, rr, -p) + fma(ei, ri, -q)) + real(conj(cone.phase_lo[i]) * r)
+    return (s, c)
 end
 
 # p + Σ c ρ, which cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
-# split as ρ - (1 - c) ρ, and those ρ are added to p with compensation
+# split as ρ - (1 - c) ρ, and those ρ are added to p with their rounding errors kept apart
+# (Ogita, Rump and Oishi's Sum2)
 Base.@propagate_inbounds function _inf_first(
     cone::EpiNormInf{T, R},
     arr::AbstractVecOrMat,
     j::Int,
 ) where {T, R}
     s = arr[1, j]
-    e = k = zero(T)
+    c = k = zero(T)
     for i in 1:(cone.d)
         ri = _inf_read(R, arr, i, j)
         if cone.inv_c[i] >= T(0.5)
             (ρ, ρ_lo) = _proj2(cone, i, ri)
-            (s, e) = _add2(s, e, ρ, ρ_lo)
+            (s, err) = _two_sum(s, ρ)
+            c += err + ρ_lo
             k -= cone.inv_a[i] * ρ
         else
             k += cone.inv_c[i] * real(conj(cone.phase[i]) * ri)
         end
     end
-    (s, e) = _add2(s, e, k)
-    return s + e
+    (s, err) = _two_sum(s, k)
+    return s + (c + err)
 end
 
 # eliminating u last, H⁻¹ = (0, D⁻¹) + u² v v' / (1 + Σ 2 A B / Q²) with v = (1, cᵢ eᵢ) and D⁻¹
