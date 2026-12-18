@@ -800,6 +800,101 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     for dw in [1, 2, 5]
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
+
+    # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
+    # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
+    dw = 4
+    gap = eps(T)^(T(3) / 4)
+    w = R[1, -1, 0, 1 // 3]
+    point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+    cone = C(length(point))
+    cone_big = Cones.EpiNormInf{BigFloat, R <: Complex ? Complex{BigFloat} : BigFloat}(
+        length(point),
+    )
+    test_sqrt_hess_homogeneity(cone, point)
+    steep = zero(point)
+    steep[1] = 1
+    steep[2] = -1
+    # large opposite steep parts on both binding entries, whose sum with the first entry
+    # rounds unless compensated
+    pair = zero(point)
+    pair[1] = T(1) / 10
+    pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
+    # products against the BigFloat Hessian on the same directions, the gradient included
+    dirs = (copy(Cones.grad(cone)), steep, pair, randn(T, length(point)))
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return [(H * big.(r), H \ big.(r)) for r in dirs]
+    end
+    for (r, (Hr, Hir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+        ref = big_quad_form(cone, cone_big, identity, point, r)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
+        ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol =
+            sqrt(eps(T))
+    end
+    if R <: Complex
+        # binding entries of nonreal phase, whose phases round, at relative gap √eps, where the
+        # pair projections leave (eps / gap)² = eps: the gradient, and products, root quadratic
+        # forms and the third-order oracle against BigFloat, on the point, along and against a
+        # binding entry's ray, and where the binding entries' radial parts cancel
+        w = R[3 + 4im, 5 * cis(T(2)), 0, 5 // 3]
+        point = vcat(
+            5 + 5 * sqrt(eps(T)),
+            Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w),
+        )
+        g = copy(load_root_point(cone, point))
+        ray = zero(point)
+        ray[1] = 5
+        ray[2:3] .= reim(w[1])
+        steep = copy(ray)
+        steep[1] = -5
+        pair = zero(point)
+        pair[1] = T(1) / 10
+        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(w[1])
+        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(w[2])
+        dirs = (copy(g), copy(point), ray, steep, pair, randn(T, length(point)))
+        (g_big, refs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            g_big = copy(load_root_point(cone_big, big.(point)))
+            H = Matrix(Cones.hess(cone_big))
+            refs = map(big.(r) for r in dirs) do r
+                (Hr, Hir) = (H * r, H \ r)
+                return (Hr, Hir, dot(r, Hr), dot(r, Hir), copy(Cones.dder3(cone_big, r)))
+            end
+            return (g_big, refs)
+        end
+        @test g ≈ g_big rtol = 64 * eps(T)
+        for (r, (Hr, Hir, rHr, rHir, T3r)) in zip(dirs, refs)
+            @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+            @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+            @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ rHr rtol =
+                64 * eps(T)
+            @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol =
+                64 * eps(T)
+            @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
+        end
+        # an entry whose modulus is subnormal or whose reciprocal overflows
+        t = nextfloat(zero(T))
+        point = T[1, 1 // 2, 0, t, t]
+        r = randn(T, length(point))
+        (Hr, Hir) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, Complex{BigFloat}}(length(point))
+            load_root_point(cone_big, big.(point))
+            H = Matrix(Cones.hess(cone_big))
+            return (H * big.(r), H \ big.(r))
+        end
+        cone = C(length(point))
+        @test all(isfinite, load_root_point(cone, point))
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
