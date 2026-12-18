@@ -15,7 +15,6 @@ using LinearAlgebra
 import LinearAlgebra.copytri!
 import LinearAlgebra.HermOrSym
 import LinearAlgebra.BlasReal
-import PolynomialRoots
 using SparseArrays
 import Hypatia.RealOrComplex
 import Hypatia.USE_GPL_LIBS
@@ -218,6 +217,114 @@ function inv_sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone
     return prod
 end
 
+# weighted-variance root: for positive weights α, d > 0 and β ≥ 0, with D = d + β α and
+# q = α ./ sqrt.(D), R = (I - β q q' / (1 + σ)) Diagonal(sqrt.(D)) satisfies
+# R'R = Diagonal(d) + β (Diagonal(α) - α α') for σ² = 1 - β q'q = Σ α d / D > 0 when
+# Σ α = 1; d may be a scalar. The stored weights sum to 1 + e only up to rounding, and the
+# roots approximate those of the unit-sum weights α / (1 + e) to working precision: D, d, σ²
+# and the inverse update keep the stored weights, which change them by a relative e, and the
+# forward means are corrected to first order in e; returns (σ², e)
+function variance_root_data(α, d, D)
+    return (_bsum((α_i, d_i, D_i) -> α_i * d_i / D_i, α, d, D), _sum_minus_one(α))
+end
+
+# (t, err) with s + a = t + err exactly (Knuth's TwoSum)
+function _two_sum(s::T, a::T) where {T <: Real}
+    t = s + a
+    z = t - s
+    return (t, (s - (t - z)) + (a - z))
+end
+
+# the pair (s, c) plus a + r, renormalized so c stays within half an ulp of s: each step
+# rounds only c + err + r, so n steps leave an error of about n eps² max |s|
+function _add2(s::T, c::T, a::T, r::T = zero(T)) where {T <: Real}
+    (s, err) = _two_sum(s, a)
+    return _two_sum(s, c + (err + r))
+end
+
+# Σ α - 1 from the pair sum (s, c), where s - 1 is exact for s near 1
+function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
+    s = c = zero(T)
+    @inbounds for a in α
+        (s, c) = _add2(s, c, a)
+    end
+    return (s - 1) + c
+end
+
+# y = R a, as sqrt.(D) (a - ā) + (d + σ D) / (1 + σ) ā ./ sqrt.(D), given the mean for the
+# unit-sum weights to first order in e, ā = α'a (1 - e), as a pair (hi, lo); y may alias a
+function variance_root_prod!(y::AbstractVector, a::AbstractVector, ā, d, D, σ)
+    (ā_hi, ā_lo) = ā
+    @. y = sqrt(D) * ((a - ā_hi) - ā_lo) + (d + σ * D) / (1 + σ) / sqrt(D) * ā_hi
+    return y
+end
+
+# y = R⁻ᵀ b, where sumb = Σ b is computed by the caller before forming the rounded b, so
+# β α'(b ./ D) = sumb - d'(b ./ D) needs no cancelling sum; y may alias b
+function variance_root_inv_adj!(y::AbstractVector, b::AbstractVector, sumb, α, d, D, σ)
+    t = (sumb - _bsum((d_i, b_i, D_i) -> d_i * b_i / D_i, d, b, D)) / (σ * (1 + σ))
+    @. y = (b + α * t) / sqrt(D)
+    return y
+end
+
+_bsum(f, args...) = sum(Broadcast.instantiate(Broadcast.broadcasted(f, args...)))
+
+# x0 y0 + x'y with compensated accuracy (Ogita, Rump and Oishi's Dot2), as the pair
+# (hi, lo), each product added with its remainder by _add2
+function _dot2(
+    x::AbstractVector{T},
+    y::AbstractVector{T},
+    x0::T = zero(T),
+    y0::T = zero(T),
+) where {T <: Real}
+    s = x0 * y0
+    c = fma(x0, y0, -s)
+    @inbounds for i in eachindex(x, y)
+        p = x[i] * y[i]
+        (s, c) = _add2(s, c, p, fma(x[i], y[i], -p))
+    end
+    return (s, c)
+end
+
+# v = p ./ u, and α'v as a pair (hi, lo) with the remainder α'(p ./ u - v) of the rounded
+# quotients; v may alias p
+function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
+    r = _bsum((α_i, p_i, u_i) -> α_i * fma(-(p_i / u_i), u_i, p_i) / u_i, α, p, u)
+    @. v = p / u
+    return (_dot2(α, v)..., r)
+end
+
+# the multiple a of x that the uniform-power cones' forward roots remove from h for the slack
+# row, so radial directions do not cancel there (HypoGeoMean removes it from all of h): the
+# value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
+# indexed by idxs, so h - a x grows none of those entries
+function radial_multiple(x::AbstractVector{T}, h::AbstractVector{T}, idxs) where {T <: Real}
+    (lo, hi) = extrema(i -> h[i] / x[i], Iterators.filter(i -> !iszero(x[i]), idxs))
+    return clamp(zero(T), lo, hi)
+end
+
+# (ϕ (m + m_lo) - p) / (ϕ - u), scaled by powers of two so ζ = ϕ - u is finite, in [0.5, 1)
+function _slack_quotient(ϕ::T, m::T, p::T, u::T, m_lo::T = zero(T)) where {T <: Real}
+    k = -exponent(max(ϕ, abs(u))) - 1
+    ζ = ldexp(ϕ, k) - ldexp(u, k)
+    k2 = -exponent(ζ) - 1
+    ϕ = ldexp(ϕ, k + k2)
+    return (fma(ϕ, m, -ldexp(p, k + k2)) + ϕ * m_lo) / ldexp(ζ, k2)
+end
+
+# (ϕ b₁ + Σᵢ₌₂ xᵢ bᵢ) / d, the mean part of the uniform-power cones' inverse root, whose
+# terms can cancel
+function uniform_dual_mean(cone::Cone, b::AbstractVector, d::Int)
+    @views first(_dot2(cone.point[2:end], b[2:end], cone.ϕ, b[1])) / d
+end
+
+# the midpoint of the range of real(v); subtracted before a mean, the mean sums small
+# residuals rather than nearly equal large values
+function midrange(v::AbstractVector)
+    (lo, hi) = extrema(real, v)
+    return lo / 2 + hi / 2
+end
+
 update_hess_aux(cone::Cone) = nothing
 
 function update_use_hess_prod_slow(cone::Cone{T}) where {T <: Real}
@@ -278,14 +385,12 @@ function check_numerics(
     dim = length(g)
     nu = get_nu(cone)
 
-    # grad check
-    (abs(1 + dot(g, cone.point) / nu) > gtol * dim) && return false
+    # grad check, written so that a NaN error fails
+    (abs(1 + dot(g, cone.point) / nu) <= gtol * dim) || return false
 
     # inv hess check
     Hig = inv_hess_prod!(cone.vec1, g, cone)
-    (abs(1 - dot(Hig, g) / nu) > Htol * dim) && return false
-
-    return true
+    return abs(1 - dot(Hig, g) / nu) <= Htol * dim
 end
 
 # compute squared proximity value for a cone

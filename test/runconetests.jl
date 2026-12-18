@@ -88,6 +88,10 @@ sep_spectral_funs = [
         end
     end
 
+    @testset "check_numerics" begin
+        test_check_numerics()
+    end
+
     println("starting oracle tests")
     @testset "oracle tests" begin
         real_types = [
