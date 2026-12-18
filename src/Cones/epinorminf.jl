@@ -135,13 +135,15 @@ end
 
 # for complex w, the modulus a = |w| and phase e = w / a are rounded; their low parts follow
 # from the phase's remainder δ = (w - a e) / a, exact up to one rounding by fma, as
-# |w| = a |e + δ| with |e|² - 1 formed exactly (the pair sum of the squares is near 1)
+# |w| = a |e + δ| with |e|² - 1 formed exactly (the pair sum of the squares is near 1); an
+# entry below floatmin, whose rounded modulus may be far from |w|, takes the unit phase of a
+# zero entry, as its Hessian block is isotropic up to a relative O(|w| / u)
 function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
     @inbounds for i in 1:(cone.d)
         wi = cone.w[i]
         a = cone.absw[i] = abs(wi)
         (e, δ, lo) = (one(Complex{T}), zero(Complex{T}), zero(T))
-        if 0 < a < Inf
+        if floatmin(T) <= a < Inf
             e = wi / a
             (er, ei) = reim(e)
             δ = Complex(fma(-er, a, real(wi)), fma(-ei, a, imag(wi))) / a

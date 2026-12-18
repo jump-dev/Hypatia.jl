@@ -874,9 +874,20 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
                 64 * eps(T)
             @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
         end
-        # an entry whose reciprocal overflows
-        point = T[1, 1 // 2, 0, nextfloat(zero(T)), 0]
-        @test all(isfinite, load_root_point(C(length(point)), point))
+        # an entry whose modulus is subnormal or whose reciprocal overflows
+        t = nextfloat(zero(T))
+        point = T[1, 1 // 2, 0, t, t]
+        r = randn(T, length(point))
+        (Hr, Hir) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, Complex{BigFloat}}(length(point))
+            load_root_point(cone_big, big.(point))
+            H = Matrix(Cones.hess(cone_big))
+            return (H * big.(r), H \ big.(r))
+        end
+        cone = C(length(point))
+        @test all(isfinite, load_root_point(cone, point))
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
     end
     return
 end
