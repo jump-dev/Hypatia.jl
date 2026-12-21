@@ -702,6 +702,7 @@ end
 # check convergence criteria, with relaxed tolerances if check_near
 function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <: Real}
     near_factor = (check_near ? solver.near_factor : one(T))
+    near = (check_near ? "near " : "")
     tau = solver.point.tau[]
     primal_obj_t = solver.primal_obj_t
     dual_obj_t = solver.dual_obj_t
@@ -715,7 +716,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
         is_rel_opt = (worst_gap <= near_factor * solver.tol_rel_opt * max_tau_obj)
         if is_abs_opt || is_rel_opt
-            solver.verbose && println("optimal solution found; terminating")
+            solver.verbose && println(near, "optimal solution found; terminating")
             solver.status = (check_near ? NearOptimal : Optimal)
             return true
         end
@@ -726,7 +727,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         tol = near_factor * solver.tol_infeas
 
         if (dual_obj_t > eps(T)) && (solver.x_norm_res_t <= tol * dual_obj_t)
-            solver.verbose && println("primal infeasibility detected; terminating")
+            solver.verbose && println(near, "primal infeasibility detected; terminating")
             solver.status = (check_near ? NearPrimalInfeasible : PrimalInfeasible)
             solver.primal_obj = primal_obj_t
             solver.dual_obj = dual_obj_t
@@ -735,7 +736,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
 
         yz_res = max(solver.y_norm_res_t, solver.z_norm_res_t)
         if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
-            solver.verbose && println("dual infeasibility detected; terminating")
+            solver.verbose && println(near, "dual infeasibility detected; terminating")
             solver.status = (check_near ? NearDualInfeasible : DualInfeasible)
             solver.primal_obj = primal_obj_t
             solver.dual_obj = dual_obj_t
@@ -745,7 +746,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
 
     # check ill-posedness
     if max(tau, solver.point.kap[]) <= near_factor * solver.tol_illposed
-        solver.verbose && println("ill-posedness detected; terminating")
+        solver.verbose && println(near, "ill-posedness detected; terminating")
         solver.status = (check_near ? NearIllPosed : IllPosed)
         return true
     end
