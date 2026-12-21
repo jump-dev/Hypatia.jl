@@ -95,6 +95,8 @@ end
 
 get_nu(cone::EpiPerSepSpectral) = 2 + cone.d
 
+use_sqrt_hess_oracles(::Int, cone::EpiPerSepSpectral) = true
+
 include("vectorcsqr.jl")
 include("matrixcsqr.jl")
 

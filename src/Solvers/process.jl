@@ -14,40 +14,50 @@ const MatrixyAG = Union{AbstractMatrix, UniformScaling}
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
-    model = solver.model
-    (c, A, b, G, h) = (model.c, model.A, model.b, model.G, model.h)
+    (A, G) = (solver.model.A, solver.model.G)
     if !isa(A, MatrixyAG) || !isa(G, MatrixyAG)
         return false
     end
+    return rescale_data(solver, A, G)
+end
+
+# separate method so that A and G have concrete types
+function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
+    model = solver.model
+    (c, b, h) = (model.c, model.b, model.h)
 
     minval = sqrt(eps(T))
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    maxabsmincol(v::UniformScaling, ::Int) = max(abs(v.λ), minval)
-    maxabsmincol(v::AbstractMatrix, j::Int) = maxabsmin(view(v, :, j))
-    maxabsminrow(v::UniformScaling, ::Int) = max(abs(v.λ), minval)
-    maxabsminrow(v::AbstractMatrix, i::Int) = maxabsmin(view(v, i, :))
-    maxabsminrows(v::UniformScaling, ::UnitRange{Int}) = max(abs(v.λ), minval)
-    maxabsminrows(v::AbstractMatrix, rows::UnitRange{Int}) = maxabsmin(view(v, rows, :))
+    # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
+    # O(nnz + rows + columns) time for a SparseMatrixCSC
+    maxabsmin(v::UniformScaling, ::Int, len::Int) = fill(max(abs(v.λ), minval), len)
+    function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
+        # keep any wider entry type until the square root
+        R = promote_type(T, eltype(v))
+        r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
+        return vec(maximum!(abs, r, v; init = false))
+    end
+    A_cols = maxabsmin(A, 1, model.n)
+    A_rows = maxabsmin(A, 2, model.p)
+    G_cols = maxabsmin(G, 1, model.n)
+    G_rows = maxabsmin(G, 2, model.q)
 
     @inbounds solver.c_scale =
-        c_scale = T[
-            sqrt(max(abs(c[j]), maxabsmincol(A, j), maxabsmincol(G, j))) for
-            j in eachindex(c)
-        ]
+        c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
     @inbounds solver.b_scale =
-        b_scale = T[sqrt(max(abs(b[i]), maxabsminrow(A, i))) for i in eachindex(b)]
+        b_scale = T[sqrt(max(abs(b[i]), A_rows[i])) for i in eachindex(b)]
 
     h_scale = solver.h_scale = ones(T, model.q)
     for (k, cone) in enumerate(model.cones)
         idxs = model.cone_idxs[k]
         if cone isa Cones.Nonnegative
             for i in idxs
-                @inbounds h_scale[i] = sqrt(max(abs(h[i]), maxabsminrow(G, i)))
+                @inbounds h_scale[i] = sqrt(max(abs(h[i]), G_rows[i]))
             end
         else
             # TODO store single scale value only?
             @inbounds @views h_scale[idxs] .=
-                sqrt(max(maxabsmin(h[idxs]), maxabsminrows(G, idxs)))
+                sqrt(max(maxabsmin(h[idxs]), maxabsmin(G_rows[idxs])))
         end
     end
 

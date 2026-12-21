@@ -960,6 +960,22 @@ function test_oracles(C::Type{<:Cones.MatrixEpiPerSquare})
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+    # setup and the matrix-free oracles store no ds x ds matrix, which only the explicit
+    # Hessian needs
+    ds = 500
+    Cones.setup_data!(C(1, ds))
+    cone = C(1, ds)
+    @test 2 * @allocated(Cones.setup_data!(cone)) < Base.elsize(cone.W) * ds^2
+    point = Cones.set_initial_point!(zeros(eltype(cone.point), Cones.dimension(cone)), cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    prod = similar(point)
+    Cones.hess_prod!(prod, point, cone)
+    Cones.inv_hess_prod!(prod, point, cone)
+    Cones.dder3(cone, point)
+    @test !isdefined(cone, :tempd2d2)
+    return
 end
 
 function test_barrier(C::Type{Cones.MatrixEpiPerSquare{T, R}}) where {T, R}
@@ -1658,25 +1674,152 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     test_barrier(C(1 + 2 * dw), barrier, TFD = BigFloat)
     # small eigenvalues
     test_barrier(C(1 + 2 * dw), barrier, scale = T(1e-6), TFD = BigFloat)
-    # partly clustered eigenvalues, where the near-equal formulas limit the accuracy
-    test_barrier(C(1 + 2 * dw), barrier, noise = T(5e-6), tol = 2e-11, TFD = BigFloat)
-    test_barrier(C(1 + 2 * dw), barrier, noise = T(3e-4), tol = 1e-8, TFD = BigFloat)
+    # partly clustered eigenvalues; the reference's rounding error grows like 1 / noise^3
+    for noise in T[5e-6, 3e-4]
+        tol = 100 * (eps(T) + eps(BigFloat) / noise^3)
+        test_barrier(C(1 + 2 * dw), barrier, noise = noise, tol = tol, TFD = BigFloat)
+    end
     # divided differences of log at close and distant eigenvalues of various scales,
     # including a pair whose ratio overflows
     s = 4 * sqrt(floatmax(T))
     λ = sort(T[1e8, 1e-12, 1 + 1e-9, 1.00001e-12, s, 1, inv(s)])
     dd(a, b) = (a == b ? inv(big(a)) : (log(big(a)) - log(big(b))) / (big(a) - big(b)))
+    # references with 512 bits, which T = BigFloat needs
+    ref(f, x...) = setprecision(() -> f(x...), BigFloat, 512)
     Δ2 = Cones.Δ2!(zeros(T, 7, 7), λ)
-    @test all(isapprox.(Δ2, dd.(λ, λ'), rtol = 10 * eps(T)))
-    # Δ3 and Δ4 at partly clustered eigenvalues, with gaps on both sides of the cutoffs
+    @test all(isapprox.(Δ2, ref.(dd, λ, λ'), rtol = 10 * eps(T)))
+    # Δ3 and Δ4 at partly clustered eigenvalues
     dd3(a, b, c) = (dd(a, b) - dd(b, c)) / (big(a) - big(c))
     dd4(a, b, c, d) = (dd3(a, b, c) - dd3(b, c, d)) / (big(a) - big(d))
     λ = T[1, 1 + 3e-3, 1 + 3.1e-3, 1 + 3.1001e-3, 1 + 3.1002e-3]
     Δ3 = Cones.Δ3!(zeros(T, 5, 5, 5), Cones.Δ2!(zeros(T, 5, 5), λ), λ)
-    @test Δ3[2, 3, 4] ≈ dd3(λ[2:4]...) rtol = 2e-11
-    @test Δ3[3, 4, 5] ≈ dd3(λ[3:5]...) rtol = 1e-12
-    @test Cones.Δ4_ij!(zeros(T, 5, 5), 2, 1, Δ3, λ)[3, 4] ≈ dd4(λ[1:4]...) rtol = 1e-8
-    @test Cones.Δ4_ij!(zeros(T, 5, 5), 2, 3, Δ3, λ)[1, 4] ≈ dd4(λ[1:4]...) rtol = 1e-8
+    tol = 32 * eps(T)
+    @test Δ3[1, 1, 2] ≈ ref(dd3, λ[1], λ[1], λ[2]) rtol = tol
+    @test Δ3[2, 3, 4] ≈ ref(dd3, λ[2:4]...) rtol = tol
+    @test Δ3[3, 4, 5] ≈ ref(dd3, λ[3:5]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 1, 2, Δ3, λ)[3, 4] ≈ ref(dd4, λ[1:4]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 2, 3, Δ3, λ)[1, 4] ≈ ref(dd4, λ[1:4]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 3, 4, Δ3, λ)[2, 5] ≈ ref(dd4, λ[2:5]...) rtol = tol
+    # Δ3 and Δ4 on both sides of their series cutoff, a spread of a quarter of the mean
+    for μ in (T[1, 1.1, 1.2, 1.24], T[1, 1.1, 1.2, 1.3])
+        Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+        @test Δ3_μ[1, 3, 4] ≈ ref(dd3, μ[[1, 3, 4]]...) rtol = tol
+        @test Cones.Δ4_ij!(zeros(T, 4, 4), 1, 2, Δ3_μ, μ)[3, 4] ≈ ref(dd4, μ...) rtol = 4tol
+    end
+    # Δ4 over the widest gap, with k and l below i and j
+    μ = T[1, 1 + 1e-6, 1 + 2e-6, 2]
+    Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+    @test Cones.Δ4_ij!(zeros(T, 4, 4), 3, 4, Δ3_μ, μ)[1, 2] ≈ ref(dd4, μ...) rtol = 4tol
+    # near the boundary, where the slack is 1e-10 relative to the relative entropy
+    T == Float64 || return
+    V = Hermitian(R[2 1 0; 1 2 1; 0 1 2])
+    W = Hermitian(R[4 1 0; 1 2 1; 0 1 1])
+    point = zeros(T, 1 + 2 * dw)
+    Cones.smat_to_svec!(view(point, 1 .+ (1:dw)), V, sqrt(T(2)))
+    Cones.smat_to_svec!(view(point, (2 + dw):length(point)), W, sqrt(T(2)))
+    x = big.(point)
+    Vb = new_herm(x[1 .+ (1:dw)], dW, R)
+    Wb = new_herm(x[(2 + dw):end], dW, R)
+    point[1] = (1 + 1e-10) * real(dot(Wb, log(Wb) - log(Vb)))
+    x[1] = point[1]
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    # local norm of inv_hess_prod!(grad) + point, which is zero in exact arithmetic
+    function inv_hess_err()
+        e = big.(Cones.inv_hess_prod!(zero(point), Cones.grad(cone), cone)) + x
+        f(t) = barrier(x + t * e)
+        eHe = ForwardDiff.derivative(s -> ForwardDiff.derivative(f, s), zero(BigFloat))
+        return sqrt(eHe / Cones.get_nu(cone))
+    end
+    Cones.grad(cone)
+    @test Cones.update_hess_fact(cone)
+    @test inv_hess_err() < 1e-3
+    # the cached factorization stays valid after the Hessian is recomputed
+    Cones.update_hess(cone)
+    @test inv_hess_err() < 1e-3
+    # V = W with eigenvalues 1 + 2^-30 and 2^-30, where the inverse Hessian needs both scales
+    v = zeros(T, Cones.svec_length(R, 2))
+    Cones.smat_to_svec!(v, Hermitian(R[0.5+2^-30 0.5; 0.5 0.5+2^-30]), sqrt(T(2)))
+    point = vcat(one(T), v, v)
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    @test Cones.inv_hess_prod!(zero(point), Cones.grad(cone), cone) ≈ -point rtol = 1e-6
+    # the factorization still inverts this Hessian after another point is loaded
+    g = -Cones.grad(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, vcat(one(T), v, 1.1 * v))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test ldiv!(cone.hess_fact, g) ≈ point rtol = 1e-6
+    # at z = 2^-54 the Schur complement rounds to zero, so the factorization fails and the
+    # inverse is not formed
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[2 ^ -54, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.update_hess_fact(cone)
+    @test !Cones.update_hess_fact(cone) # a repeat call reports the same failure
+    @test_throws SingularException Cones.inv_hess(cone)
+    @test !cone.inv_hess_updated
+    @test_throws DimensionMismatch ldiv!(cone.hess_fact, ones(T, 4))
+    @test size(cone.hess_fact, 1) == 3
+    # the root oracles need a Cholesky factor, which a small array does not trigger
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[1, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.use_sqrt_hess_oracles(1, cone)
+    @test !cone.hess_fact_updated
+    @test Cones.use_sqrt_hess_oracles(3, cone)
+    @test_throws DimensionMismatch Cones.sqrt_hess_prod!(zeros(T, 4), ones(T, 4), cone)
+    @test_throws DimensionMismatch Cones.inv_sqrt_hess_prod!(zeros(T, 4), ones(T, 4), cone)
+    # at z near eps(T), rounding can leave the Schur complement indefinite
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[5 * 2.0 ^ -58, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.update_hess_fact(cone)
+    @test !(cone.hess_fact.S_fact isa Cholesky)
+    @test !Cones.use_sqrt_hess_oracles(3, cone)
+    # equal eigenvalues whose squares overflow
+    point = fill(T(2)^512, 3)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    g = Cones.grad(cone)
+    @test point[1] * Cones.hess_prod!(zero(point), point, cone) ≈ T[1, 2, 0] atol = tol
+    @test Cones.inv_hess_prod!(zero(point), g, cone) ≈ -point rtol = tol
+    # equal eigenvalues whose cubes overflow, where Δ4 is subnormal
+    μ = [T(2)^342]
+    Δ3_μ = Cones.Δ3!(zeros(T, 1, 1, 1), Cones.Δ2!(zeros(T, 1, 1), μ), μ)
+    Δ4_μ = Cones.Δ4_ij!(zeros(T, 1, 1), 1, 1, Δ3_μ, μ)[1, 1]
+    @test Δ4_μ ≈ inv(3 * big(μ[1])^3) rtol = tol
+    # a cluster whose sum overflows, where Δ3 and Δ4 underflow to zero
+    μ = floatmax(T) / 2 * T[1, 1 + 1e-6, 1 + 2e-6, 1 + 3e-6]
+    Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+    @test all(iszero, Δ3_μ)
+    @test all(iszero, Cones.Δ4_ij!(zeros(T, 4, 4), 1, 2, Δ3_μ, μ))
+    R <: Real || return
+    # clustered eigenvalues near the boundary, where the squared proximity of these dual
+    # points (computed with 512 bits) exceeds the step search's bound 0.99^2
+    for (b, h, t, prox) in ((1.00001, 0.4, 0.75, 1.76508), (1.000014, 0, 0.9, 1.62002))
+        point = T[1e-12, 1, 0, b, 1, 0, b]
+        cone = C(7)
+        Cones.setup_data!(cone)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.load_dual_point(cone, T[0, h, t, -h, h, t, -h] - Cones.grad(cone))
+        @test Cones.get_proxsqr(cone, one(T), true) ≈ prox rtol = 1e-3
+    end
     return
 end
 
