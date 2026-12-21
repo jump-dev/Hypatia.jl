@@ -801,6 +801,27 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
 
+    # many tied binding entries at relative gap eps^(3/4): the gradient's first entry
+    # sums large, nearly equal terms, and the proximity at the dual point -g is about 0
+    dw = 600
+    w = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), ones(R, dw))
+    point = vcat(1 + eps(T)^(T(3) / 4), w)
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    g_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        return copy(Cones.grad(cone_big))
+    end
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_feas(cone)
+    @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
+    @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
     dw = 4
