@@ -121,6 +121,21 @@ sep_spectral_funs = [
             Cones.sqrt_hess_prod!(z, y, cone)
             @test dot(z, z) ≈ ν
         end
+
+        # along the ray (0, v, w) of alternating pairs v = (1/2, 2), w = 1, the pair terms
+        # of the first entry cancel, so the root's squared norm is exactly 2 per pair
+        @testset "EpiRelEntropy radial pairs" for n in (32, 1024)
+            cone = Cones.EpiRelEntropy{T}(1 + 2n)
+            Cones.setup_data!(cone)
+            v = T[isodd(i) ? 0.5 : 2 for i in 1:n]
+            x = vcat(4eps(T), v, ones(T, n))
+            Cones.load_point(cone, x)
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            a = vcat(0, x[2:end])
+            z = Cones.sqrt_hess_prod!(similar(a), a, cone)
+            @test dot(z, z) ≈ 2n
+        end
     end
 
     println("starting oracle tests")

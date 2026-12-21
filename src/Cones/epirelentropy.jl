@@ -320,9 +320,8 @@ function relent_compensated_sum(init::T, terms::AbstractVector{T}) where {T <: R
     s = init
     c = zero(T)
     @inbounds for t in terms
-        a = s + t
-        c += ifelse(abs(s) >= abs(t), (s - a) + t, (t - a) + s)
-        s = a
+        (s, err) = _two_sum(s, t)
+        c += err
     end
     return s + c
 end
@@ -347,11 +346,15 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Ep
         for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
             q = arr[i, j] / cone.point[i] / 2
             r = arr[k, j] / cone.point[k] / 2
-            pair_terms[l] = cone.sigma[l] * arr[i, j] + cone.tau[l] * arr[k, j]
+            w = cone.point[k]
+            # σ dv + τ dw times z / 2, grouped so that a radial pair (dv, dw) = (v, w)
+            # cancels exactly before the single division by z; halves cannot overflow
+            dw2 = arr[k, j] / 2
+            pair_terms[l] = (w * (arr[i, j] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
             prod[i, j] = rt2 * (q + r)
             prod[k, j] = 2 * scal[l] * (q - r)
         end
-        prod[1, j] = relent_compensated_sum(arr[1, j] / z, pair_terms)
+        prod[1, j] = 2 * (relent_compensated_sum(arr[1, j] / 2, pair_terms) / z)
     end
     return prod
 end
