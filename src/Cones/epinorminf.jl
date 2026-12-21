@@ -133,8 +133,8 @@ function _set_halves!(cone::EpiNormInf{T, T}, u::T) where {T <: Real}
     return
 end
 
-# |w| ≈ a + lo for the rounded modulus a, with the phase e = w / a and its remainder δ, so
-# that w ≈ a (e + δ) and |e + δ| ≈ 1; see _set_halves!
+# |w| ≈ a + lo for the rounded modulus a, with the rounded phase e = w / a and a correction
+# δ such that w ≈ (a + lo) (e + δ) and |e + δ| ≈ 1; see _set_halves!
 function _modulus2(w::Complex{T}) where {T <: Real}
     a = abs(w)
     (floatmin(T) <= a < Inf) || return (a, zero(T), one(Complex{T}), zero(Complex{T}))
