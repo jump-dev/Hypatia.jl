@@ -827,8 +827,8 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     Cones.load_dual_point(cone, -T.(g_big))
     @test Cones.is_feas(cone)
     @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
-    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 64 * eps(T)
-    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 64 * eps(T)
+    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 8 * eps(T)
+    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 8 * eps(T)
     @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
     # the stored Hessian's quadratic form x'Hx = ν, evaluated exactly to isolate the rounding
     # of its entries, at a gap where that rounding leaves a few percent
@@ -841,6 +841,43 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
     end
     @test xHx ≈ Cones.get_nu(cone) rtol = T(0.05)
+    # at gap eps^(3/4) the rounded -g can be dual infeasible by a margin that a plain sum of
+    # its entries rounds away
+    point[1] = 1 + eps(T)^(T(3) / 4)
+    (g_big, dual_feas) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        g_big = copy(Cones.grad(cone_big))
+        Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+        return (g_big, Cones.is_dual_feas(cone_big))
+    end
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_dual_feas(cone) == dual_feas
+
+    # the inverse Hessian's Schur denominator 1 + Σ hᵢ over many entries
+    dw = 10_000
+    point =
+        vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), fill(R(0.6), dw)))
+    schur_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        Cones.update_inv_hess_aux(cone_big)
+        return cone_big.schur
+    end
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    Cones.update_inv_hess_aux(cone)
+    @test cone.schur ≈ schur_big rtol = 8 * eps(T)
 
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat

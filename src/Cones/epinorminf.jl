@@ -166,12 +166,13 @@ function is_dual_feas(cone::EpiNormInf{T}) where {T}
     dp = cone.dual_point
     u = dp[1]
     if u > eps(T)
+        # compensated, since near many binding entries the terms are large and nearly equal
         if cone.is_complex
-            @inbounds norm1 = sum(hypot(dp[2i], dp[2i + 1]) for i in 1:(cone.d))
+            margin = _add2_sum(i -> -hypot(dp[2i], dp[2i + 1]), u, 1:(cone.d))
         else
-            @views norm1 = sum(abs, dp[2:end])
+            margin = _add2_sum(i -> -abs(dp[1 + i]), u, 1:(cone.d))
         end
-        return (u - norm1 > eps(T))
+        return (margin > eps(T))
     end
     return false
 end
@@ -321,7 +322,8 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     @assert cone.grad_updated
     @assert !cone.inv_hess_aux_updated
     u = cone.point[1]
-    schur = one(T)
+    # compensated, since near many binding entries the Schur terms are large
+    (schur, e) = (one(T), zero(T))
     @inbounds for i in 1:(cone.d)
         Ah = cone.Ah[i]
         Bh = cone.Bh[i]
@@ -330,9 +332,9 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
         cone.inv_c[i] = (cone.absw[i] / Bh) * (u / Bh) * s
         cone.inv_a[i] = 2 * abs2(r) * s
         cone.inv_rad[i] = 4 * Ah * (Ah * s)
-        schur += 2 * r * s
+        (schur, e) = _add2(schur, e, 2 * r * s)
     end
-    cone.schur = schur
+    cone.schur = schur + e
     return cone.inv_hess_aux_updated = true
 end
 
@@ -375,20 +377,20 @@ Base.@propagate_inbounds function _inf_first(
     j::Int,
 ) where {T, R}
     s = arr[1, j]
-    c = k = zero(T)
+    c = k = ck = zero(T)
     for i in 1:(cone.d)
         ri = _inf_read(R, arr, i, j)
         (ρ, ρ_lo, _) = _frame(cone, i, ri)
         if cone.inv_c[i] >= T(0.5)
             (s, err) = _two_sum(s, ρ)
             c += err + ρ_lo
-            k -= cone.inv_a[i] * ρ
+            (k, ck) = _add2(k, ck, -cone.inv_a[i] * ρ)
         else
-            k += cone.inv_c[i] * ρ
+            (k, ck) = _add2(k, ck, cone.inv_c[i] * ρ)
         end
     end
     (s, err) = _two_sum(s, k)
-    return s + (c + err)
+    return s + (c + (err + ck))
 end
 
 # eliminating u last, H⁻¹ = (0, D⁻¹) + u² v v' / (1 + Σ 2 A B / Q²) with v = (1, cᵢ eᵢ) and D⁻¹
