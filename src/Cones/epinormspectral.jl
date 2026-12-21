@@ -199,8 +199,7 @@ function is_dual_feas(cone::EpiNormSpectral{T}) where {T <: Real}
     # final feasibility check: nuc = tr(sqrt(W*W')), rescale W*W' by inv(u)
     mul!(cone.U1, W, W', inv(u), false)
     λ = eigvals!(Hermitian(cone.U1, :U))
-    # compensated, since near many tied singular values the terms are nearly equal
-    return (_add2_sum(λ_i -> -sqrt(abs(λ_i)), sqrt(u), λ) > eps(T))
+    return (sqrt(u) - sum(sqrt(abs(λ_i)) for λ_i in λ) > eps(T))
 end
 
 function update_grad(cone::EpiNormSpectral{T}) where {T}

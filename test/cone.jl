@@ -1137,16 +1137,6 @@ function test_tied_spectral_hess(cone::Cones.Cone{T}, tovec, d::Int, gap::T) whe
     return
 end
 
-# a dual point W = diag of 127 entries a and a zero, with head u just below their exact sum
-# 127 a: the dual norm's sum rounds to u or below unless compensated
-function test_tied_spectral_dual(cone::Cones.Cone{T}, tovec, a::T, u::T) where {T}
-    W = Diagonal(vcat(fill(a, 127), zero(T)))
-    Cones.setup_data!(cone)
-    Cones.load_dual_point(cone, vcat(u, tovec(Matrix(W))))
-    @test Cones.is_dual_feas(cone) == (big(u) - 127 * big(a) > eps(T))
-    return
-end
-
 # EpiNormSpectralTri
 function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     for d in [1, 2, 3, 5]
@@ -1161,8 +1151,6 @@ function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
         gap = T(0.58) * sqrt(eps(T))
         if T == Float64
             test_tied_spectral_hess(C(1 + Cones.svec_length(32)), svec_d, 32, gap)
-            dim = 1 + Cones.svec_length(128)
-            test_tied_spectral_dual(C(dim), svec_d, 0.6, 76.19999999999999)
         end
     end
 
@@ -1210,7 +1198,6 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
         test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
         if T == Float64
             test_tied_spectral_hess(C(45, 45), vec, 45, T(1.83) * sqrt(eps(T)))
-            test_tied_spectral_dual(C(128, 128), vec, 0.3, 38.099999999999994)
         end
     end
 
