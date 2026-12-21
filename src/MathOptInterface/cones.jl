@@ -913,17 +913,20 @@ const SupportedCone{T <: Real} = Union{
     _DualRankOnePSD{T},
 }
 
-# these sets hold arrays, which are not copied because they can be large
-for S in (
-    PosSemidefTriSparseCone,
-    LinMatrixIneqCone,
-    GeneralizedPowerCone,
-    HypoPowerMeanCone,
-    EpiPerSepSpectralCone,
-    WSOSInterpNonnegativeCone,
-    WSOSInterpPosSemidefTriCone,
-    WSOSInterpEpiNormOneCone,
-    WSOSInterpEpiNormEuclCone,
+# predefined sets that are not bits types, copied without copying their arrays,
+# which can be large
+function Base.copy(
+    cone::Union{
+        PosSemidefTriSparseCone,
+        LinMatrixIneqCone,
+        GeneralizedPowerCone,
+        HypoPowerMeanCone,
+        EpiPerSepSpectralCone,
+        WSOSInterpNonnegativeCone,
+        WSOSInterpPosSemidefTriCone,
+        WSOSInterpEpiNormOneCone,
+        WSOSInterpEpiNormEuclCone,
+    },
 )
-    @eval Base.copy(cone::$S) = cone
+    return cone
 end

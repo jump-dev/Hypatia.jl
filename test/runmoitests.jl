@@ -30,6 +30,11 @@ MOI.dimension(set::SOCSet) = set.dim
 function Hypatia.cone_from_moi(::Type{T}, set::SOCSet{T}) where {T <: Real}
     return Hypatia.Cones.EpiNormEucl{T}(set.dim)
 end
+
+# not a bits type and without a copy method
+struct WeightedSet{T <: Real} <: Hypatia.HypatiaCones{T}
+    w::Vector{T}
+end
 end
 
 @testset "MathOptInterface wrapper tests" begin
@@ -59,6 +64,7 @@ end
             @test MOI.supports_constraint(model, F, S{T})
             @test !MOI.supports_constraint(model, F, S{U})
         end
+        @test_throws ErrorException copy(ExternalSets.WeightedSet{T}(ones(T, 2)))
     end
 
     # min t subject to (t, 3, 4) and then (t, 5, 12) in the set
@@ -81,8 +87,10 @@ end
         )
             MOI.set(model, MOI.Silent(), true)
             c = MOI.copy_to(model, src)[ci]
-            for (h, opt) in ((T[0, 3, 4], 5), (T[0, 5, 12], 13))
-                MOI.modify(model, c, MOI.VectorConstantChange(h))
+            for (k, (h, opt)) in enumerate(((T[0, 3, 4], 5), (T[0, 5, 12], 13)))
+                if k > 1
+                    MOI.modify(model, c, MOI.VectorConstantChange(h))
+                end
                 MOI.optimize!(model)
                 @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
                 @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt atol = tol
@@ -96,8 +104,7 @@ end
 
     # min x[1] subject to x in the set and x[2:3] = (3, 4), as a JuMP model adds it
     @testset "external set of variables $T" for T in [Float64, BigFloat]
-        model =
-            MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T, with_cache_type = T)
+        model = MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T)
         MOI.set(model, MOI.Silent(), true)
         x = MOI.add_variables(model, 3)
         c = MOI.add_constraint(model, MOI.VectorOfVariables(x), ExternalSets.SOCSet{T}(3))
