@@ -107,8 +107,6 @@ function setup_extra_data!(
     cone.mu = zeros(T, d)
     cone.Vrzi = zeros(R, d, d)
     cone.Vmrzi = zeros(R, d, d)
-    cone.sumzi = zeros(T, d)
-    cone.zumziz = zeros(T, d, d)
     cone.w1 = zeros(R, d, d)
     cone.w2 = zeros(R, d, d)
     cone.w3 = zeros(R, d, d)
@@ -332,9 +330,13 @@ function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
     return cone.inv_hess_aux_updated = true
 end
 
-function update_inv_hess(cone::EpiNormSpectralTri)
+function update_inv_hess(cone::EpiNormSpectralTri{T}) where {T}
     @assert cone.grad_updated
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    if !isdefined(cone, :sumzi)
+        cone.sumzi = zeros(T, cone.d)
+        cone.zumziz = zeros(T, cone.d, cone.d)
+    end
     u = cone.point[1]
     s = cone.s
     zeta = cone.zeta

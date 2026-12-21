@@ -309,9 +309,7 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     return dder3
 end
 
-# with r = A / B ≤ 1, s = 1 / (1 + r²) and Q² = A² + B²: c = (B² - A²) / Q², 1 - c =
-# 2 A² / Q² = 2 r² s, the inverse's radial scale (A B / Q)² = 4 Ah² s, and the scaled Schur
-# complement 1 + Σ 2 A B / Q² = 1 + Σ 2 r s ≤ 1 + d of u
+# per-entry inverse data from _norm_inv_entry
 function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     @assert cone.grad_updated
     @assert !cone.inv_hess_aux_updated
@@ -432,8 +430,7 @@ function inv_hess_prod!(
     return prod
 end
 
-# the factor's scales, with A / Q = r √s and B / Q = √s: 2 A / (B Q), 2 B / (A Q), A B / Q,
-# √(A B / 2) per tail entry and √(1 + Σ 2 A B / Q²)
+# per-entry root scales from _norm_root_entry, and √(1 + Σ 2 A B / Q²) for u
 function update_sqrt_hess_aux(cone::EpiNormInf{T, R}) where {T, R}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     @assert !cone.sqrt_hess_aux_updated
