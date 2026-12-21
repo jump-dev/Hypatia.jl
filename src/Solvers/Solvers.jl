@@ -78,7 +78,7 @@ $(TYPEDEF)
 Hypatia's interior point solver type. See source for options and defaults.
 """
 mutable struct Solver{T <: Real}
-    # main options
+    # options (all fields before `status`), set by the constructor keyword arguments
     verbose::Bool
     iter_limit::Int
     time_limit::Float64
@@ -284,6 +284,9 @@ mutable struct Solver{T <: Real}
         return solver
     end
 end
+
+# names of the options of `Solver`, which are its fields before `status`
+const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Solver)) - 1)]
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     solver.orig_model = model

@@ -16,6 +16,7 @@ A MathOptInterface optimizer type for Hypatia.
 """
 mutable struct Optimizer{T <: Real} <: MOI.AbstractOptimizer
     solver::Solvers.Solver{T} # Hypatia solver object
+    silent::Bool # takes precedence over the solver's verbose option
 
     # data for transforming certificates
     obj_sense::MOI.OptimizationSense
@@ -26,6 +27,7 @@ mutable struct Optimizer{T <: Real} <: MOI.AbstractOptimizer
     function Optimizer{T}(; options...) where {T <: Real}
         opt = new{T}()
         opt.solver = Solvers.Solver{T}(; options...)
+        opt.silent = false
         return opt
     end
 end
@@ -37,6 +39,8 @@ MOI.is_empty(opt::Optimizer) = (opt.solver.status == Solvers.NotLoaded)
 MOI.empty!(opt::Optimizer) = (opt.solver.status = Solvers.NotLoaded)
 
 MOI.get(::Optimizer, ::MOI.SolverName) = "Hypatia"
+
+MOI.get(::Optimizer, ::MOI.SolverVersion) = "v" * HYPATIA_VERSION
 
 function MOI.get(
     ::Optimizer{T},
@@ -50,11 +54,11 @@ MOI.get(opt::Optimizer, ::MOI.RawSolver) = opt.solver
 MOI.supports(::Optimizer, ::MOI.Silent) = true
 
 function MOI.set(opt::Optimizer, ::MOI.Silent, value::Bool)
-    opt.solver.verbose = !value
+    opt.silent = value
     return
 end
 
-MOI.get(opt::Optimizer, ::MOI.Silent) = !opt.solver.verbose
+MOI.get(opt::Optimizer, ::MOI.Silent) = opt.silent
 
 MOI.supports(::Optimizer, ::MOI.TimeLimitSec) = true
 
@@ -81,11 +85,22 @@ MOI.get(opt::Optimizer, ::MOI.RawStatusString) = string(opt.solver.status)
 
 MOI.get(opt::Optimizer, ::MOI.BarrierIterations) = opt.solver.num_iters
 
+function MOI.supports(::Optimizer, param::MOI.RawOptimizerAttribute)
+    return Symbol(param.name) in Solvers.option_names
+end
+
 function MOI.set(opt::Optimizer, param::MOI.RawOptimizerAttribute, value)
-    return setproperty!(opt.solver, Symbol(param.name), value)
+    if !MOI.supports(opt, param)
+        throw(MOI.UnsupportedAttribute(param))
+    end
+    setproperty!(opt.solver, Symbol(param.name), value)
+    return
 end
 
 function MOI.get(opt::Optimizer, param::MOI.RawOptimizerAttribute)
+    if !MOI.supports(opt, param)
+        throw(MOI.UnsupportedAttribute(param))
+    end
     return getproperty(opt.solver, Symbol(param.name))
 end
 
@@ -231,7 +246,21 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
     return idx_map
 end
 
-MOI.optimize!(opt::Optimizer) = Solvers.solve(opt.solver)
+function MOI.optimize!(opt::Optimizer)
+    solver = opt.solver
+    if !in(solver.status, (Solvers.NotLoaded, Solvers.Loaded, Solvers.Modified))
+        # solve again from the original model, for example after an option changed
+        Solvers.load(solver, solver.orig_model)
+    end
+    verbose = solver.verbose
+    solver.verbose = verbose && !opt.silent
+    try
+        Solvers.solve(solver)
+    finally
+        solver.verbose = verbose
+    end
+    return
+end
 
 function MOI.modify(
     opt::Optimizer{T},
@@ -281,7 +310,7 @@ end
 
 function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
     status = opt.solver.status
-    if status in (Solvers.NotLoaded, Solvers.Loaded)
+    if status in (Solvers.NotLoaded, Solvers.Loaded, Solvers.Modified)
         return MOI.OPTIMIZE_NOT_CALLED
     elseif status == Solvers.Optimal
         return MOI.OPTIMAL
@@ -312,7 +341,7 @@ function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.PrimalStatus)
-    if attr.result_index != 1
+    if attr.result_index > MOI.get(opt, MOI.ResultCount())
         return MOI.NO_SOLUTION
     end
     status = opt.solver.status
@@ -334,7 +363,7 @@ function MOI.get(opt::Optimizer, attr::MOI.PrimalStatus)
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
-    if attr.result_index != 1
+    if attr.result_index > MOI.get(opt, MOI.ResultCount())
         return MOI.NO_SOLUTION
     end
     status = opt.solver.status
@@ -367,7 +396,18 @@ function MOI.get(opt::Optimizer, attr::MOI.DualObjectiveValue)
     return _sense_val(opt.obj_sense) * opt.solver.dual_obj
 end
 
-MOI.get(opt::Optimizer, ::MOI.ResultCount) = 1
+# statuses for which the solver has no solution or certificate
+const _no_result_statuses = (
+    Solvers.NotLoaded,
+    Solvers.Loaded,
+    Solvers.Modified,
+    Solvers.PrimalInconsistent,
+    Solvers.DualInconsistent,
+)
+
+function MOI.get(opt::Optimizer, ::MOI.ResultCount)
+    return (opt.solver.status in _no_result_statuses ? 0 : 1)
+end
 
 function MOI.get(opt::Optimizer, attr::MOI.VariablePrimal, vi::VI)
     MOI.check_result_index_bounds(opt, attr)
