@@ -13,6 +13,7 @@ MathOptInterface wrapper of Hypatia solver
 $(TYPEDEF)
 
 A MathOptInterface optimizer type for Hypatia.
+The keyword arguments are the options of [`Solvers.Solver`](@ref).
 """
 mutable struct Optimizer{T <: Real} <: MOI.AbstractOptimizer
     solver::Solvers.Solver{T} # Hypatia solver object

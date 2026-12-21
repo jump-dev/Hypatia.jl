@@ -75,7 +75,56 @@ abstract type SystemSolver{T <: Real} end
 """
 $(TYPEDEF)
 
-Hypatia's interior point solver type. See source for options and defaults.
+Hypatia's interior point solver type.
+
+# Options
+
+The options are keyword arguments of the constructor `Solver{T}(; options...)`.
+Except for `default_tol_power` and `default_tol_relax`, each option is also a
+field of the solver that can be changed after construction; with JuMP or
+MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
+arguments or set as raw optimizer attributes.
+
+  - `verbose::Bool = true`: print the iteration log and status messages.
+  - `iter_limit::Int = 1000`: maximum number of iterations.
+  - `time_limit::Real = Inf`: time limit in seconds.
+  - `tol_rel_opt`: relative optimality gap tolerance; default `eps(T)^p`.
+  - `tol_abs_opt`: absolute optimality gap tolerance; default `eps(T)^(1.5 p)`.
+  - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
+  - `tol_infeas`: tolerance for detecting primal or dual infeasibility; default
+    `eps(T)^(1.5 p)`.
+  - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
+    variable `tau` is at most this value; default `1e-2`.
+  - `tol_illposed`: tolerance for detecting ill-posedness; default
+    `eps(T)^(1.5 p)`.
+  - `default_tol_power`: the power `p` in the default tolerances above; default
+    `0.5` if `T` is `Float32` or `Float64`, and `0.4` otherwise.
+  - `default_tol_relax`: if given, a factor multiplying the default tolerances
+    that depend on `p`.
+  - `tol_slow::Real = 1e-3`: an iteration is slow if the relative improvement in
+    the feasibility residuals is below this value; consecutive slow iterations
+    stop the solve.
+  - `near_factor::Real = 1000`: factor by which the tolerances are relaxed to
+    check for near convergence (statuses such as `NearOptimal`) when the solve
+    stops early because of slow progress, a limit, or a numerical failure.
+  - `preprocess::Bool = true`: remove dependent primal and dual equality
+    constraints and detect inconsistent ones before solving.
+  - `reduce::Bool = true`: eliminate the primal equality constraints from the
+    model during preprocessing; requires `preprocess`.
+  - `rescale::Bool = true`: rescale the rows and columns of the model data.
+  - `init_use_indirect::Bool = false`: use iterative methods instead of QR
+    factorizations to find the initial point; requires `preprocess = false`.
+  - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
+    the QR factorizations used in preprocessing and finding the initial point.
+  - `tol_inconsistent::Real = init_tol_qr`: residual tolerance for detecting
+    inconsistent equality constraints.
+  - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
+    `CombinedStepper` or `PredOrCentStepper`.
+  - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system
+    solver for the search directions; the `QRChol` system solvers require
+    `preprocess`.
+  - `use_dense_model::Bool`: convert the constraint matrices `A` and `G` to dense
+    matrices; default `true` if `syssolver` is a `QRCholDenseSystemSolver`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
