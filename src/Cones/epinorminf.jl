@@ -198,15 +198,16 @@ function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     @assert cone.is_feas
     u = cone.point[1]
     g = cone.grad
-    g1 = (cone.d - 1) / u
+    # compensated, since near many binding entries the terms are large and nearly equal
+    (g1, c) = ((cone.d - 1) / u, zero(T))
     @inbounds for i in 1:(cone.d)
         wi = cone.w[i]
         Bh = cone.Bh[i]
         q = inv(2 * cone.Ah[i])
-        g1 -= (u / Bh) * q
+        (g1, c) = _add2(g1, c, -(u / Bh) * q)
         _inf_write!(R, g, i, 1, (wi / Bh) * q)
     end
-    g[1] = g1
+    g[1] = g1 + c
     cone.grad_updated = true
     return g
 end
