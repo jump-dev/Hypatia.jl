@@ -324,26 +324,11 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     return dder3
 end
 
-# with r = A / B ≤ 1, s = 1 / (1 + r²) and Q² = A² + B²: c = (B² - A²) / Q², 1 - c =
-# 2 A² / Q² = 2 r² s, the inverse's radial scale (A B / Q)² = 4 Ah² s, and the scaled Schur
-# complement 1 + Σ 2 A B / Q² = 1 + Σ 2 r s ≤ 1 + d of u
+# per-entry inverse data from _norm_inv_entry
 function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     @assert cone.grad_updated
     @assert !cone.inv_hess_aux_updated
-    u = cone.point[1]
-    # compensated, since it sums over many entries
-    (schur, e) = (one(T), zero(T))
-    @inbounds for i in 1:(cone.d)
-        Ah = cone.Ah[i]
-        Bh = cone.Bh[i]
-        r = Ah / Bh
-        s = inv(1 + abs2(r))
-        cone.inv_c[i] = (cone.absw[i] / Bh) * (u / Bh) * s
-        cone.inv_a[i] = 2 * abs2(r) * s
-        cone.inv_rad[i] = 4 * Ah * (Ah * s)
-        (schur, e) = _add2(schur, e, 2 * r * s)
-    end
-    cone.schur = schur + e
+    cone.schur = _norm_inv_data!(cone, cone.absw, cone.point[1])
     return cone.inv_hess_aux_updated = true
 end
 
@@ -377,27 +362,14 @@ Base.@propagate_inbounds function _frame(
     return (ρ, c, τ + d)
 end
 
-# p + Σ c ρ, which cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
-# split as ρ - (1 - c) ρ, and those ρ are added to p with their rounding errors kept apart
-# (Ogita, Rump and Oishi's Sum2)
+# p + Σ c ρ in the entries' frames (see _norm_first)
 Base.@propagate_inbounds function _inf_first(
     cone::EpiNormInf{T, R},
     arr::AbstractVecOrMat,
     j::Int,
 ) where {T, R}
-    s = arr[1, j]
-    c = k = ck = zero(T)
-    for i in 1:(cone.d)
-        ri = _inf_read(R, arr, i, j)
-        (ρ, ρ_lo, _) = _frame(cone, i, ri)
-        if cone.inv_c[i] >= T(0.5)
-            (s, c) = _add2(s, c, ρ, ρ_lo)
-            (k, ck) = _add2(k, ck, -cone.inv_a[i] * ρ)
-        else
-            (k, ck) = _add2(k, ck, cone.inv_c[i] * ρ)
-        end
-    end
-    return first(_add2(s, c, k, ck))
+    frame(i) = _frame(cone, i, _inf_read(R, arr, i, j))[1:2]
+    return _norm_first(frame, arr[1, j], cone.inv_c, cone.inv_a)
 end
 
 # eliminating u last, H⁻¹ = (0, D⁻¹) + u² v v' / (1 + Σ 2 A B / Q²) with v = (1, cᵢ eᵢ) and D⁻¹
@@ -464,22 +436,16 @@ function inv_hess_prod!(
     return prod
 end
 
-# the factor's scales, with A / Q = r √s and B / Q = √s: 2 A / (B Q), 2 B / (A Q), A B / Q,
-# √(A B / 2) per tail entry and √(1 + Σ 2 A B / Q²)
+# per-entry root scales from _norm_root_entry, and √(1 + Σ 2 A B / Q²) for u
 function update_sqrt_hess_aux(cone::EpiNormInf{T, R}) where {T, R}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     @assert !cone.sqrt_hess_aux_updated
     @inbounds for i in 1:(cone.d)
         Ah = cone.Ah[i]
         Bh = cone.Bh[i]
-        r = Ah / Bh
-        BQ = inv(sqrt(1 + abs2(r)))
-        AQ = r * BQ
-        cone.rt_y[i] = AQ / Bh
-        cone.rt_x[i] = BQ / Ah
-        cone.rt_inv[i] = 2 * (AQ * Bh)
+        (cone.rt_y[i], cone.rt_x[i], cone.rt_inv[i], t) = _norm_root_entry(Ah, Bh)
         if R <: Complex
-            cone.rt_tan[i] = sqrt(2 * Ah) * sqrt(Bh)
+            cone.rt_tan[i] = t
         end
     end
     cone.rt_u = sqrt(cone.schur)
@@ -501,7 +467,7 @@ function sqrt_hess_prod!(
         for i in 1:(cone.d)
             ri = _inf_read(R, arr, i, j)
             (ρ, ρ_lo, τ) = _frame(cone, i, ri)
-            v = cone.rt_y[i] * (p / 2 + ρ / 2) - cone.rt_x[i] * ((p / 2 - ρ / 2) - ρ_lo / 2)
+            v = _norm_root_row(cone.rt_y[i], cone.rt_x[i], p, ρ, ρ_lo)
             if R <: Complex
                 v = R(v, τ / cone.rt_tan[i])
             end

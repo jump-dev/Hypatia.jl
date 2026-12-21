@@ -1133,11 +1133,112 @@ end
 
 show_time_alloc(C::Type{<:Cones.EpiPerSquare}) = show_time_alloc(C(9))
 
+# spectral norm cones at relative gap eps^(3/4), at a point whose eigen or singular value
+# decomposition is exact: logarithmic homogeneity, the gradient, and Hessian and inverse
+# products and roots against BigFloat on the gradient, the given directions and a random one,
+# with (S⁻ᵀ r)'(S r) = r'r for the roots' shared output basis
+function test_spectral_roots(cone::Cones.Cone{T}, cone_big, point, dirs) where {T}
+    test_sqrt_hess_homogeneity(cone, point)
+    dirs = vcat([copy(Cones.grad(cone))], dirs, [randn(T, length(point))])
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        g_big = copy(Cones.grad(cone_big))
+        H = Matrix(Cones.hess(cone_big))
+        function ref(r)
+            (Hr, Hir) = (H * big.(r), H \ big.(r))
+            return (Hr, Hir, dot(big.(r), Hr), dot(big.(r), Hir))
+        end
+        return (g_big, map(ref, dirs))
+    end
+    (g_big, refs) = refs
+    @test Cones.grad(cone) ≈ g_big rtol = 64 * eps(T)
+    for (r, (Hr, Hir, rHr, rHir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+        Sr = Cones.sqrt_hess_prod!(zero(r), r, cone)
+        Mr = Cones.inv_sqrt_hess_prod!(zero(r), r, cone)
+        @test sum(abs2, Sr) ≈ rHr rtol = 64 * eps(T)
+        @test sum(abs2, Mr) ≈ rHir rtol = 64 * eps(T)
+        @test dot(Mr, Sr) ≈ dot(r, r) atol = 64 * eps(T) * norm(Mr) * norm(Sr)
+    end
+    return
+end
+
+# W = I with d tied singular values at u = 1 + k eps: the gradient's first entry sums large,
+# nearly equal terms, and the squared proximity at the dual point -g is about 0, with g from
+# its closed form g = (-(d (u² + 1) / (u² - 1) + 1) / u, 2 I / (u² - 1)) in BigFloat
+function test_tied_spectral(cone::Cones.Cone{T}, tovec, d::Int, k::Int) where {T}
+    u = 1 + k * eps(T)
+    (g1, gw) = setprecision(BigFloat, 4 * precision(T)) do
+        ub = big(u)
+        return (T(-(d * (ub^2 + 1) / (ub^2 - 1) + 1) / ub), T(2 / (ub^2 - 1)))
+    end
+    Id = Matrix{T}(I, d, d)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, vcat(u, tovec(Id)))
+    Cones.load_dual_point(cone, -vcat(g1, tovec(gw * Id)))
+    @test Cones.is_feas(cone)
+    @test Cones.is_dual_feas(cone)
+    @test Cones.grad(cone)[1] ≈ g1 rtol = 64 * eps(T)
+    @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+    return
+end
+
+# at W = I and u = 1 + gap, the stored Hessian's quadratic form x'Hx = ν along the point,
+# evaluated exactly to isolate the rounding of its entries, which leaves a few percent
+function test_tied_spectral_hess(cone::Cones.Cone{T}, tovec, d::Int, gap::T) where {T}
+    point = vcat(1 + gap, tovec(Matrix{T}(I, d, d)))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    # only the point's nonzero coordinates enter
+    nz = findall(!iszero, point)
+    xHx = setprecision(BigFloat, 4 * precision(T)) do
+        x = big.(point[nz])
+        return dot(x, big.(Cones.hess(cone)[nz, nz]) * x)
+    end
+    @test xHx ≈ Cones.get_nu(cone) rtol = T(0.1)
+    return
+end
+
 # EpiNormSpectralTri
 function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     for d in [1, 2, 3, 5]
         test_oracles(C(1 + Cones.svec_length(R, d)))
     end
+
+    if R <: Real
+        svec_d(W) =
+            Cones.smat_to_svec!(zeros(T, Cones.svec_length(size(W, 1))), W, sqrt(T(2)))
+        k = (T == Float64 ? 449 : 242)
+        test_tied_spectral(C(1 + Cones.svec_length(128)), svec_d, 128, k)
+        gap = T(0.58) * sqrt(eps(T))
+        if T == Float64
+            test_tied_spectral_hess(C(1 + Cones.svec_length(32)), svec_d, 32, gap)
+        end
+    end
+
+    # eigenvalues 1, -1 and 1/3 at u = 1 + gap; directions along the steep u - λ₁, the cross
+    # pair of the two binding eigenvectors and u + λ₂
+    gap = eps(T)^(T(3) / 4)
+    tosvec(W) = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 3)), W, sqrt(T(2)))
+    point = vcat(1 + gap, tosvec(Matrix(Diagonal(R[1, -1, 1 // 3]))))
+    cone = C(length(point))
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    cone_big = Cones.EpiNormSpectralTri{BigFloat, RB}(length(point))
+    function E(i, j)
+        M = zeros(R, 3, 3)
+        M[i, j] = M[j, i] = 1
+        return M
+    end
+    steep = vcat(one(T), tosvec(-E(1, 1)))
+    cross = vcat(zero(T), tosvec(E(1, 2)))
+    other = vcat(one(T), tosvec(E(2, 2)))
+    test_spectral_roots(cone, cone_big, point, [steep, cross, other])
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
@@ -1155,10 +1256,32 @@ function show_time_alloc(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
 end
 
 # EpiNormSpectral
-function test_oracles(C::Type{<:Cones.EpiNormSpectral})
+function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+
+    if R <: Real
+        test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
+        if T == Float64
+            test_tied_spectral_hess(C(45, 45), vec, 45, T(1.83) * sqrt(eps(T)))
+        end
+    end
+
+    # singular values 1, 1 and 1/3 at u = 1 + gap; directions along the steep u - σ₁, the
+    # antisymmetric pair of the two binding singular vectors and the right null space
+    gap = eps(T)^(T(3) / 4)
+    tovec(W) = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 12)), W)
+    E(i, j) = (M = zeros(R, 3, 4); M[i, j] = 1; M)
+    point = vcat(1 + gap, tovec(E(1, 1) + E(2, 2) + E(3, 3) / 3))
+    cone = C(3, 4)
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    cone_big = Cones.EpiNormSpectral{BigFloat, RB}(3, 4)
+    steep = vcat(one(T), tovec(-E(1, 1)))
+    pair = vcat(zero(T), tovec(E(1, 2) - E(2, 1)))
+    null = vcat(zero(T), tovec(E(1, 4)))
+    test_spectral_roots(cone, cone_big, point, [steep, pair, null])
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
