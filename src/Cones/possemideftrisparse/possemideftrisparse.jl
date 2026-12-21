@@ -66,12 +66,11 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         # check validity of inputs
         num_nz = length(row_idxs)
         @assert length(col_idxs) == num_nz
-        # TODO maybe also check no off-diags appear twice?
+        @assert allunique(zip(row_idxs, col_idxs)) # don't count element twice
         diag_present = falses(side)
         for (row_idx, col_idx) in zip(row_idxs, col_idxs)
-            @assert col_idx <= row_idx <= side
+            @assert 1 <= col_idx <= row_idx <= side
             if row_idx == col_idx
-                @assert !diag_present[row_idx] # don't count element twice
                 diag_present[row_idx] = true
             end
         end
