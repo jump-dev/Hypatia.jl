@@ -51,7 +51,6 @@ const SAF = MOI.ScalarAffineFunction
 const VV = MOI.VectorOfVariables
 const VAF = MOI.VectorAffineFunction
 import LowRankOpt as LRO
-include("MathOptInterface/MOICones.jl")
 include("MathOptInterface/cones.jl")
 include("MathOptInterface/bridges.jl")
 include("MathOptInterface/wrapper.jl")

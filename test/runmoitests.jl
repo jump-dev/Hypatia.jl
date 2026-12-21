@@ -16,6 +16,22 @@ import LowRankOpt as LRO
 import Hypatia
 include(joinpath(@__DIR__, "moicones.jl"))
 
+# a set defined outside Hypatia, solved as a second-order cone
+module ExternalSets
+import Hypatia
+import MathOptInterface as MOI
+
+struct SOCSet{T <: Real} <: Hypatia.HypatiaCones{T}
+    dim::Int
+end
+
+MOI.dimension(set::SOCSet) = set.dim
+
+function Hypatia.cone_from_moi(::Type{T}, set::SOCSet{T}) where {T <: Real}
+    return Hypatia.Cones.EpiNormEucl{T}(set.dim)
+end
+end
+
 @testset "MathOptInterface wrapper tests" begin
     @testset "MOI cone tests" begin
         println("starting MOI wrapper cone tests")
@@ -35,6 +51,47 @@ include(joinpath(@__DIR__, "moicones.jl"))
             Hypatia._DualRankOnePSD{T, Vector{T}}
         ]
             @test MOI.supports_constraint(model, MOI.VectorAffineFunction{T}, S)
+        end
+    end
+
+    @testset "set number types $T" for T in [Float64, BigFloat]
+        U = (T == Float64 ? BigFloat : Float64)
+        model = Hypatia.Optimizer{T}()
+        F = MOI.VectorAffineFunction{T}
+        for S in (Hypatia.EpiNormEuclCone, ExternalSets.SOCSet)
+            @test MOI.supports_constraint(model, F, S{T})
+            @test !MOI.supports_constraint(model, F, S{U})
+        end
+    end
+
+    # min t subject to (t, 3, 4) in the set, then with the constant changed to (0, 5, 12)
+    @testset "external set $T" for T in [Float64, BigFloat]
+        src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}())
+        t = MOI.add_variable(src)
+        f = MOI.VectorAffineFunction(
+            [MOI.VectorAffineTerm(1, MOI.ScalarAffineTerm(one(T), t))],
+            T[0, 3, 4],
+        )
+        ci = MOI.add_constraint(src, f, ExternalSets.SOCSet{T}(3))
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), t)
+        tol = sqrt(sqrt(eps(T)))
+        for model in (
+            Hypatia.Optimizer{T}(),
+            MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T),
+        )
+            MOI.set(model, MOI.Silent(), true)
+            c = MOI.copy_to(model, src)[ci]
+            for (h, opt) in ((T[0, 3, 4], 5), (T[0, 5, 12], 13))
+                h[2] == 3 || MOI.modify(model, c, MOI.VectorConstantChange(h))
+                MOI.optimize!(model)
+                @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+                @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt atol = tol
+                @test MOI.get(model, MOI.ConstraintPrimal(), c) ≈ vcat(opt, h[2:3]) atol =
+                    tol
+                @test MOI.get(model, MOI.ConstraintDual(), c) ≈ vcat(1, -h[2:3] / opt) atol =
+                    tol
+            end
         end
     end
 

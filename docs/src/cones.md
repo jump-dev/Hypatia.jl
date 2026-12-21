@@ -19,6 +19,29 @@ Defining a new cone automatically defines its dual cone (through the `use_dual` 
 See Hypatia's predefined cones in the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for examples of how to implement a new cone type and efficient oracles.
 The implementations of the [`HypoPowerMean`](@ref) cone (which uses a primal LHSCB) and the [`WSOSInterpNonnegative`](@ref) cone (which uses a dual LHSCB) are fairly typical.
 
+## Custom cones in JuMP
+
+To use a new cone through MathOptInterface or JuMP, define a set for it as a subtype of [`Hypatia.HypatiaCones`](@ref), with methods for `MOI.dimension` and [`Hypatia.cone_from_moi`](@ref).
+`cone_from_moi` returns a new instance of the cone for each constraint, in the same coordinates as the set.
+`Hypatia.Optimizer{T}` then accepts affine constraints in the set and returns their primal and dual values.
+For example, for a cone type `MyCone{T}` constructed from its dimension:
+
+```julia
+import Hypatia
+import MathOptInterface as MOI
+
+struct MyConeSet{T <: Real} <: Hypatia.HypatiaCones{T}
+    dim::Int
+end
+
+MOI.dimension(set::MyConeSet) = set.dim
+
+Hypatia.cone_from_moi(::Type{T}, set::MyConeSet{T}) where {T <: Real} = MyCone{T}(set.dim)
+```
+
+A JuMP model can then use constraints such as `@constraint(model, x in MyConeSet{Float64}(length(x)))`.
+For a `HypatiaCones` set, `Base.copy` returns the set itself, so a set with mutable fields should define its own `Base.copy` and `==`.
+
 ## Predefined cones
 
 Hypatia predefines many proper cones that are practically useful; see [Predefined cone types](@ref).

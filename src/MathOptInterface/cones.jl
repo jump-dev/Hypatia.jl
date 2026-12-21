@@ -10,6 +10,12 @@ definitions of conic sets not already defined by MathOptInterface
 and functions for converting between Hypatia and MOI cone definitions
 =#
 
+"""
+    cone_from_moi(::Type{T}, cone::MOI.AbstractVectorSet) where {T <: Real}
+
+Return a new Hypatia cone of type `Cones.Cone{T}` for the MathOptInterface set
+`cone`, with dimension `MOI.dimension(cone)` and the same coordinates.
+"""
 function cone_from_moi(::Type{<:Real}, cone::MOI.AbstractVectorSet)
     return error("MOI set $cone is not recognized")
 end
@@ -93,6 +99,16 @@ function cone_from_moi(::Type{T}, cone::MOI.DualRelativeEntropyCone) where {T <:
     return Cones.EpiRelEntropy{T}(MOI.dimension(cone), use_dual = true)
 end
 
+"""
+$(TYPEDEF)
+
+Supertype of the MathOptInterface sets that `Optimizer{T}` supports through
+[`cone_from_moi`](@ref). Another package can add a set by subtyping
+`HypatiaCones{T}` and defining `MOI.dimension` and `cone_from_moi` for it; see
+[Custom cones in JuMP](@ref).
+"""
+abstract type HypatiaCones{T <: Real} <: MOI.AbstractVectorSet end
+
 # Hypatia predefined cones
 # some are equivalent to above MOI predefined cones, but we define again for the sake of consistency
 
@@ -103,7 +119,7 @@ See [`Cones.Nonnegative`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct NonnegativeCone{T <: Real} <: MOICones.MOICone
+struct NonnegativeCone{T <: Real} <: HypatiaCones{T}
     dim::Int
 end
 export NonnegativeCone
@@ -123,7 +139,7 @@ See [`Cones.PosSemidefTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct PosSemidefTriCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct PosSemidefTriCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
 end
 export PosSemidefTriCone
@@ -146,7 +162,7 @@ See [`Cones.DoublyNonnegativeTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct DoublyNonnegativeTriCone{T <: Real} <: MOICones.MOICone
+struct DoublyNonnegativeTriCone{T <: Real} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -179,7 +195,7 @@ struct PosSemidefTriSparseCone{
     I <: Cones.PSDSparseImpl,
     T <: Real,
     R <: RealOrComplex{T},
-} <: MOICones.MOICone
+} <: HypatiaCones{T}
     side::Int
     row_idxs::Vector{Int}
     col_idxs::Vector{Int}
@@ -238,7 +254,7 @@ See [`Cones.LinMatrixIneq`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct LinMatrixIneqCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct LinMatrixIneqCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     As::Vector
     use_dual::Bool
 end
@@ -270,7 +286,7 @@ See [`Cones.EpiNormInf`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiNormInfCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct EpiNormInfCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -300,7 +316,7 @@ See [`Cones.EpiNormEucl`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiNormEuclCone{T <: Real} <: MOICones.MOICone
+struct EpiNormEuclCone{T <: Real} <: HypatiaCones{T}
     dim::Int
 end
 export EpiNormEuclCone
@@ -320,7 +336,7 @@ See [`Cones.EpiPerSquare`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiPerSquareCone{T <: Real} <: MOICones.MOICone
+struct EpiPerSquareCone{T <: Real} <: HypatiaCones{T}
     dim::Int
 end
 export EpiPerSquareCone
@@ -340,7 +356,7 @@ See [`Cones.EpiNormSpectralTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiNormSpectralTriCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct EpiNormSpectralTriCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -372,7 +388,7 @@ See [`Cones.EpiNormSpectral`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiNormSpectralCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct EpiNormSpectralCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     d1::Int
     d2::Int
     use_dual::Bool
@@ -412,7 +428,7 @@ See [`Cones.MatrixEpiPerSquare`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct MatrixEpiPerSquareCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct MatrixEpiPerSquareCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     d1::Int
     d2::Int
     use_dual::Bool
@@ -452,7 +468,7 @@ See [`Cones.GeneralizedPower`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct GeneralizedPowerCone{T <: Real} <: MOICones.MOICone
+struct GeneralizedPowerCone{T <: Real} <: HypatiaCones{T}
     α::Vector{T}
     n::Int
     use_dual::Bool
@@ -480,7 +496,7 @@ See [`Cones.HypoPowerMean`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct HypoPowerMeanCone{T <: Real} <: MOICones.MOICone
+struct HypoPowerMeanCone{T <: Real} <: HypatiaCones{T}
     α::Vector{T}
     use_dual::Bool
 end
@@ -505,7 +521,7 @@ See [`Cones.HypoGeoMean`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct HypoGeoMeanCone{T <: Real} <: MOICones.MOICone
+struct HypoGeoMeanCone{T <: Real} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -530,7 +546,7 @@ See [`Cones.HypoRootdetTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct HypoRootdetTriCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct HypoRootdetTriCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -560,7 +576,7 @@ See [`Cones.HypoPerLog`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct HypoPerLogCone{T <: Real} <: MOICones.MOICone
+struct HypoPerLogCone{T <: Real} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -585,7 +601,7 @@ See [`Cones.HypoPerLogdetTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct HypoPerLogdetTriCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct HypoPerLogdetTriCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -617,7 +633,7 @@ See [`Cones.EpiPerSepSpectral`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiPerSepSpectralCone{T <: Real} <: MOICones.MOICone
+struct EpiPerSepSpectralCone{T <: Real} <: HypatiaCones{T}
     h::Cones.SepSpectralFun
     Q::Type{<:Cones.ConeOfSquares{T}}
     d::Int
@@ -650,7 +666,7 @@ See [`Cones.EpiRelEntropy`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiRelEntropyCone{T <: Real} <: MOICones.MOICone
+struct EpiRelEntropyCone{T <: Real} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -675,7 +691,7 @@ See [`Cones.EpiTrRelEntropyTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct EpiTrRelEntropyTriCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct EpiTrRelEntropyTriCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     dim::Int
     use_dual::Bool
 end
@@ -707,7 +723,7 @@ See [`Cones.WSOSInterpNonnegative`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct WSOSInterpNonnegativeCone{T <: Real, R <: RealOrComplex{T}} <: MOICones.MOICone
+struct WSOSInterpNonnegativeCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
     U::Int
     Ps::Vector{Matrix{R}}
     use_dual::Bool
@@ -769,7 +785,7 @@ See [`Cones.WSOSInterpPosSemidefTri`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct WSOSInterpPosSemidefTriCone{T <: Real} <: MOICones.MOICone
+struct WSOSInterpPosSemidefTriCone{T <: Real} <: HypatiaCones{T}
     R::Int
     U::Int
     Ps::Vector{Matrix{T}}
@@ -809,7 +825,7 @@ See [`Cones.WSOSInterpEpiNormOne`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct WSOSInterpEpiNormOneCone{T <: Real} <: MOICones.MOICone
+struct WSOSInterpEpiNormOneCone{T <: Real} <: HypatiaCones{T}
     R::Int
     U::Int
     Ps::Vector{Matrix{T}}
@@ -844,7 +860,7 @@ See [`Cones.WSOSInterpEpiNormEucl`](@ref).
 
 $(TYPEDFIELDS)
 """
-struct WSOSInterpEpiNormEuclCone{T <: Real} <: MOICones.MOICone
+struct WSOSInterpEpiNormEuclCone{T <: Real} <: HypatiaCones{T}
     R::Int
     U::Int
     Ps::Vector{Matrix{T}}
@@ -875,7 +891,7 @@ end
 # all cones
 
 const SupportedCone{T <: Real} = Union{
-    MOICones.MOICone,
+    HypatiaCones{T},
     MOI.Nonnegatives,
     MOI.Scaled{MOI.PositiveSemidefiniteConeTriangle},
     MOI.NormInfinityCone,
@@ -896,4 +912,4 @@ const SupportedCone{T <: Real} = Union{
     _DualRankOnePSD{T},
 }
 
-Base.copy(cone::MOICones.MOICone) = cone # maybe should deep copy the cone struct, but this is expensive
+Base.copy(cone::HypatiaCones) = cone # maybe should deep copy the cone struct, but this is expensive
