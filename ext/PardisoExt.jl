@@ -30,7 +30,6 @@ import Pardiso
 import Hypatia
 import SparseArrays.SparseMatrixCSC
 
-
 mutable struct PardisoNonSymCache <: Hypatia.SparseNonSymCache{Float64}
     analyzed::Bool
     pardiso::Pardiso.MKLPardisoSolver
