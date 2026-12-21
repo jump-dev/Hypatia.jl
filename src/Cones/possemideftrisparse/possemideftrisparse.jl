@@ -23,7 +23,7 @@ Real symmetric or complex Hermitian sparse positive semidefinite cone of side
 dimension `side` and sparse lower triangle row and column indices `rows`, `cols`
 in svec format. Note all diagonal elements must be present.
 
-    $(FUNCTIONNAME){T, R}(side::Int, rows::Vector{Int}, cols::Vector{Int}, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(side::Int, rows::Vector{Int}, cols::Vector{Int}; use_dual::Bool = false)
 """
 mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrComplex{T}} <:
                Cone{T}

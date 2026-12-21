@@ -91,8 +91,7 @@ using LinearAlgebra
 using JuMP
 using Hypatia
 
-opt = Hypatia.Optimizer(verbose = false)
-model = Model(() -> opt)
+model = Model(() -> Hypatia.Optimizer(verbose = false))
 @variable(model, x[1:3] >= 0)
 @constraint(model, sum(x) == 5)
 @variable(model, hypo)

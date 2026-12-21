@@ -11,7 +11,7 @@ $(TYPEDEF)
 Hypograph of real symmetric or complex Hermitian root-determinant cone of
 dimension `dim` in svec format.
 
-    $(FUNCTIONNAME){T, R}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(dim::Int; use_dual::Bool = false)
 """
 mutable struct HypoRootdetTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool

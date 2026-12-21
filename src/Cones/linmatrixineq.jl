@@ -15,7 +15,7 @@ $(TYPEDEF)
 Linear matrix inequality cone parametrized by list of real symmetric or complex
 Hermitian matrices `mats` of equal dimension.
 
-    $(FUNCTIONNAME){T, R}(mats::Vector{AbstractMatrix{R}}, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(mats::Vector{AbstractMatrix{R}}; use_dual::Bool = false)
 """
 mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool
