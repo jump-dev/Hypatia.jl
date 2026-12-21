@@ -150,8 +150,9 @@ function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
             (p, q) = (er * er, ei * ei)
             (s, err) = _two_sum(p, q)
             n = (s - 1) + (err + (fma(er, er, -p) + fma(ei, ei, -q)))
-            lo = a * (n / 2 + (er * real(δ) + ei * imag(δ)))
-            δ -= e * (lo / a)
+            m = n / 2 + (er * real(δ) + ei * imag(δ))
+            lo = a * m
+            δ -= e * m
         end
         cone.phase[i] = e
         cone.phase_lo[i] = δ
@@ -219,12 +220,13 @@ function update_hess(cone::EpiNormInf{T, R}) where {T, R}
     isdefined(cone, :hess) || alloc_hess!(cone)
     u = cone.point[1]
     Hnz = cone.hess.data.nzval # modify nonzeros of upper triangle
-    huu = -(cone.d - 1) / u / u
+    # compensated, as in update_grad
+    (huu, e) = (-(cone.d - 1) / u / u, zero(T))
     k = 2
     @inbounds for i in 1:(cone.d)
         t = inv(2 * cone.Ah[i]) / cone.Bh[i]
         at = cone.absw[i] * t
-        huu += t + abs2(at)
+        (huu, e) = _add2(huu, e, t + abs2(at))
         hur = -at * (u * t)
         if R <: Complex
             (er, ei) = reim(cone.phase[i])
@@ -240,7 +242,7 @@ function update_hess(cone::EpiNormInf{T, R}) where {T, R}
             k += 2
         end
     end
-    Hnz[1] = huu
+    Hnz[1] = huu + e
     cone.hess_updated = true
     return cone.hess
 end
@@ -257,7 +259,7 @@ function hess_prod!(
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
         p = arr[1, j]
-        c = -(cone.d - 1) * (p / u) / u
+        (c, e) = (-(cone.d - 1) * (p / u) / u, zero(T))
         for i in 1:(cone.d)
             Ah = cone.Ah[i]
             Bh = cone.Bh[i]
@@ -265,14 +267,15 @@ function hess_prod!(
             (ρ, ρ_lo, τ) = _frame(cone, i, ri)
             x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
             y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
-            c += x + y
+            (c, e) = _add2(c, e, x)
+            (c, e) = _add2(c, e, y)
             v = y - x
             if R <: Complex
                 v = R(v, τ / (2 * Ah) / Bh)
             end
             _inf_write!(R, prod, i, j, cone.phase[i] * v)
         end
-        prod[1, j] = c
+        prod[1, j] = c + e
     end
     return prod
 end
@@ -286,7 +289,7 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     u = cone.point[1]
     dder3 = cone.dder3
     p = dir[1]
-    c = -(cone.d - 1) * abs2(p / u) / u
+    (c, e) = (-(cone.d - 1) * abs2(p / u) / u, zero(T))
     @inbounds for i in 1:(cone.d)
         Ah = cone.Ah[i]
         Bh = cone.Bh[i]
@@ -296,17 +299,18 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
         β = (p / 2 + ρ / 2) / Bh
         x = abs2(α) / (2 * Ah)
         y = abs2(β) / (2 * Bh)
-        c += x + y
+        (c, e) = _add2(c, e, x)
+        (c, e) = _add2(c, e, y)
         v = y - x
         if R <: Complex
             t = inv(2 * Ah) / Bh
             τt = abs2(τ) * t / 2 # τ² / (A B)
-            c += u * t * τt
+            (c, e) = _add2(c, e, u * t * τt)
             v = R(v - cone.absw[i] * t * τt, (α + β) * τ * t)
         end
         _inf_write!(R, dder3, i, 1, cone.phase[i] * v)
     end
-    dder3[1] = c
+    dder3[1] = c + e
     return dder3
 end
 
@@ -454,6 +458,7 @@ function sqrt_hess_prod!(
     arr::AbstractVecOrMat,
     cone::EpiNormInf{T, R},
 ) where {T, R}
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
@@ -479,6 +484,7 @@ function inv_sqrt_hess_prod!(
     arr::AbstractVecOrMat,
     cone::EpiNormInf{T, R},
 ) where {T, R}
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     cone.sqrt_hess_aux_updated || update_sqrt_hess_aux(cone)
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
