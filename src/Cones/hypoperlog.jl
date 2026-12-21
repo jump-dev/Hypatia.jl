@@ -214,6 +214,11 @@ function update_inv_hess(cone::HypoPerLog)
     return cone.inv_hess
 end
 
+# the u entry ζ² p + (ϕ - d) c2 + v t of the inverse Hessian product, where t is the trace
+# of the computed (v, W) block; fused so that neither product ζ (ζ p) nor (ϕ - d) c2 is
+# rounded before it is added
+hypoperlog_u_entry(ζ, p, ϕd, c2, vt) = fma(ζ, ζ * p, fma(ϕd, c2, vt))
+
 function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
     @assert cone.grad_updated
     v = cone.point[2]
@@ -231,13 +236,76 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Hyp
         q = arr[2, j]
         @. @views rw = arr[3:end, j] * w
 
-        trrw = sum(rw)
-        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + trrw) / c1
+        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + sum(rw)) / c1
         c3 = (c2 + ζ * v * p) / ζv
-
-        prod[1, j] = ζ * ((v * (d * p * v + trrw) - d * c2) / ζv + ζ * p) + ϕ * c2
-        prod[2, j] = c2
         @. prod[3:end, j] = (c3 + ζζvi * rw) * w
+        prod[2, j] = c2
+        # c2 and the first entry share the products rᵢ wᵢ, and the first entry sums the
+        # block entries c3 + ζ / (ζ + v) rᵢ wᵢ, so the terms of size v / ζ cancel within
+        # each entry before the sum
+        trY = sum(i -> c3 + ζζvi * rw[i], eachindex(rw))
+        prod[1, j] = hypoperlog_u_entry(ζ, p, ϕ - d, c2, v * trY)
+    end
+
+    return prod
+end
+
+# the scalars sqrt(ζ / (ζ + v)) and sqrt(k) of the sum-log and log-determinant roots, where
+# k = (1 + d v / (ζ + v)) / v² is formed so that neither square root overflows
+function hypoperlog_root_scalars(ζ::T, v::T, d::Int) where {T <: Real}
+    ζv = ζ + v
+    return (sqrt(ζ / ζv), sqrt(1 + d * (v / ζv)) / v)
+end
+
+# H = S'S and H⁻¹ = L L' for S = L⁻¹ and, with t = r .+ p v ./ w and a = ζ / (ζ + v),
+# L' (p, q, r) = (-ζ p, (q + (ϕ - d) p + w't / (ζ + v)) / sqrt(k), sqrt(a) w .* t)
+# S (p, q, r) = ((v Σ r ./ w + (ϕ - d) q - p) / ζ, sqrt(k) q, (r ./ w .- q / (ζ + v)) / sqrt(a));
+# t is formed with one rounding, so it keeps what is left where r cancels p v ./ w
+use_sqrt_hess_oracles(::Int, cone::HypoPerLog) = true
+
+function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζvi = inv(ζ + v)
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    rwi = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        q = arr[2, j]
+        @. @views rwi = arr[3:end, j] / w
+        prod[1, j] = (v * sum(rwi) + σ * q - arr[1, j]) / ζ
+        prod[2, j] = rtk * q
+        @. prod[3:end, j] = fma(-q, ζvi, rwi) / rta
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::HypoPerLog,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζv = ζ + v
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    t = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @. @views t = fma(p, v / w, arr[3:end, j])
+        prod[1, j] = -ζ * p
+        prod[2, j] = (fma(σ, p, arr[2, j]) + sum(i -> w[i] / ζv * t[i], eachindex(t))) / rtk
+        @. prod[3:end, j] = (rta * w) * t
     end
 
     return prod

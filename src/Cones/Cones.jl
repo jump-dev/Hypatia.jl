@@ -242,6 +242,15 @@ function _add2(s::T, c::T, a::T, r::T = zero(T)) where {T <: Real}
     return _two_sum(s, c + (err + r))
 end
 
+# init + Σ f(x) over xs, compensated, for sums of many large, nearly equal terms
+function _add2_sum(f::F, init::T, xs) where {F, T <: Real}
+    (s, c) = (init, zero(T))
+    @inbounds for x in xs
+        (s, c) = _add2(s, c, f(x))
+    end
+    return s + c
+end
+
 # Σ α - 1 from the pair sum (s, c), where s - 1 is exact for s near 1
 function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
     s = c = zero(T)
@@ -343,7 +352,7 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Co
 end
 
 function update_hess_fact(cone::Cone{T}) where {T <: Real}
-    cone.hess_fact_updated && return true
+    cone.hess_fact_updated && return issuccess(cone.hess_fact)
     cone.hess_updated || update_hess(cone)
     if !isdefined(cone, :hess_fact_mat)
         cone.hess_fact_mat = zero(cone.hess)
