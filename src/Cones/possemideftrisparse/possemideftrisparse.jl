@@ -125,8 +125,6 @@ end
 
 include("denseimpl.jl")
 @static if USE_GPL_LIBS
-    # cholmod implementation only works after this commit
-    # see https://github.com/JuliaLang/julia/pull/40560
     include("cholmodimpl.jl")
     const PSDSparseImplList =
         [(PSDSparseDense, Real), (PSDSparseCholmod, LinearAlgebra.BlasReal)]

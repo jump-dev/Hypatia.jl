@@ -8,20 +8,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 #=
 utilities for Pardiso
 only works with Float64
-
-TODO add to docs following example:
-```julia
-import Hypatia
-
-ENV["OMP_NUM_THREADS"] = length(Sys.cpu_info())
-import Pardiso
-
-syssolver = Hypatia.Solvers.NaiveElimSparseSystemSolver{Float64}(fact_cache = Hypatia.PardisoNonSymCache())
-solver = Hypatia.Solvers.Solver{Float64}(syssolver)
-
-include("test/native.jl")
-nonnegative1(Float64, solver = solver)
-```
+see test/runpardisotests.jl for example usage
 =#
 
 module PardisoExt
