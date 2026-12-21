@@ -92,6 +92,117 @@ sep_spectral_funs = [
         test_check_numerics()
     end
 
+    # at x = (h(w) + s, 1, w) with w the ones vector or the identity, b = (0, 1, w) satisfies
+    # b'H⁻¹b = ν - 1 for any slack s; check it through the inverse and both roots
+    @testset "separable spectral metrics" begin
+        T = Float64
+        svec_I(R) = Cones.smat_to_svec!(
+            zeros(T, Cones.svec_length(R, 3)),
+            Matrix{R}(I, 3, 3),
+            sqrt(T(2)),
+        )
+        reps = (
+            (Cones.VectorCSqr{T}, ones(T, 3)),
+            (Cones.MatrixCSqr{T, T}, svec_I(T)),
+            (Cones.MatrixCSqr{T, Complex{T}}, svec_I(Complex{T})),
+        )
+        @testset "$Q $(Cones.pretty_name(h)) $dual" for (Q, w) in reps,
+            h in sep_spectral_funs,
+            dual in (false, true)
+
+            cone = Cones.EpiPerSepSpectral{Q, T}(h, 3, use_dual = dual)
+            Cones.setup_data!(cone)
+            b = vcat(0, 1, w)
+            Cones.load_point(cone, vcat(Cones.h_val(ones(T, 3), h) + sqrt(eps(T)), 1, w))
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            ν1 = Cones.get_nu(cone) - 1
+            y = Cones.inv_hess_prod!(similar(b), b, cone)
+            @test dot(b, y) ≈ ν1
+            @test Cones.use_sqrt_hess_oracles(1, cone)
+            z = Cones.inv_sqrt_hess_prod!(similar(b), b, cone)
+            @test dot(z, z) ≈ ν1
+            Cones.sqrt_hess_prod!(z, y, cone)
+            @test dot(z, z) ≈ ν1
+        end
+
+        # near the slack normal, H⁻¹b must keep what is left after its large terms cancel:
+        # for NegPower01(1 - a) at (-1 + s, 1, 1), b = (1.1875 / s) (1, a, 1 - a) is a
+        # multiple of H e₁, so b'H⁻¹b = 1.1875²; for NegLog at (s, 1, 1),
+        # H⁻¹ (p, 2 - p, 2 + p) = (s² p, 2, 2)
+        @testset "$Q slack normal" for (Q, _) in reps
+            (a, s) = (T(2)^-22, T(2)^-31)
+            cone = Cones.EpiPerSepSpectral{Q, T}(
+                Cones.NegPower01SSF(1 - a),
+                1,
+                use_dual = true,
+            )
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, T[-1 + s, 1, 1])
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            b = (T(1.1875) / s) * T[1, a, 1 - a]
+            y = Cones.inv_hess_prod!(similar(b), b, cone)
+            @test dot(b, y) ≈ T(1.1875)^2
+
+            (s, p) = (T(2)^-34, T(2)^16)
+            cone = Cones.EpiPerSepSpectral{Q, T}(Cones.NegLogSSF(), 1, use_dual = true)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, T[s, 1, 1])
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            Cones.inv_hess_prod!(y, T[p, 2 - p, 2 + p], cone)
+            @test y[1] ≈ s^2 * p
+            @test y[2:3] ≈ [2, 2]
+        end
+
+        # for NegLog at (a / 2, a, a), H⁻¹e₃ = a² (-1, 2, 3) / 5 is finite though a² is not
+        @testset "$Q large point" for (Q, _) in reps
+            a = T(2)^512
+            cone = Cones.EpiPerSepSpectral{Q, T}(Cones.NegLogSSF(), 1)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, T[a / 2, a, a])
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            y = Cones.inv_hess_prod!(zeros(T, 3), T[0, 0, 1], cone)
+            @test y ≈ T[-1, 2, 3] * (a / 5) * a
+        end
+
+        # H⁻¹ and L' map the slack's gradient (1, -σ, -∇h(W / v)) to ζ² e₁ and ζ e₁, and with the
+        # cone's own σ and ∇h the large terms cancel exactly, also in W's eigenbasis
+        mats = (
+            (Cones.VectorCSqr{T}, T[1, 2, 3]),
+            (Cones.MatrixCSqr{T, T}, T[2 1 0; 1 2 1; 0 1 2]),
+            (Cones.MatrixCSqr{T, Complex{T}}, Complex{T}[2 im 0; -im 2 1; 0 1 2]),
+        )
+        @testset "$Q $(Cones.pretty_name(h)) slack gradient" for (Q, W) in mats,
+            h in sep_spectral_funs
+
+            (λ, w) = if W isa Vector
+                (W, W)
+            else
+                (
+                    eigvals(Hermitian(W)),
+                    Cones.smat_to_svec!(
+                        zeros(T, Cones.svec_length(eltype(W), 3)),
+                        W,
+                        sqrt(T(2)),
+                    ),
+                )
+            end
+            cone = Cones.EpiPerSepSpectral{Q, T}(h, 3)
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, vcat(Cones.h_val(λ, h) + 1, 1, w))
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            y = Cones.inv_hess_prod!(zeros(T, 2 + length(w)), vcat(1, 0, w), cone)
+            cache = Cones.get_cache(cone)
+            b = vcat(1, -cache.σ, W isa Vector ? -cache.∇h : -cache.∇h_svec)
+            @test Cones.inv_hess_prod!(y, b, cone) == vcat(abs2(cache.ζ), 0, zero(w))
+            @test Cones.inv_sqrt_hess_prod!(y, b, cone) == vcat(cache.ζ, 0, zero(w))
+        end
+    end
+
     println("starting oracle tests")
     @testset "oracle tests" begin
         real_types = [
