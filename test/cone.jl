@@ -879,6 +879,51 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     Cones.update_inv_hess_aux(cone)
     @test cone.schur ≈ schur_big rtol = 8 * eps(T)
 
+    # nonreal tied entries 3 + 4i: rounding their moduli can flip the sign of the dual margin
+    # at -g, so it takes each modulus's low part
+    if R <: Complex
+        dw = 57
+        point =
+            vcat(5 * (1 + 45 * eps(T)), Cones.vec_copyto!(zeros(T, 2dw), fill(R(3, 4), dw)))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        dual = -copy(Cones.grad(cone))
+        dual_feas = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            Cones.load_dual_point(cone_big, big.(dual))
+            return Cones.is_dual_feas(cone_big)
+        end
+        Cones.load_dual_point(cone, dual)
+        @test Cones.is_dual_feas(cone) == dual_feas
+    end
+
+    # a direction whose first entry cancels the sum of many tail entries near the boundary:
+    # the inverse root's first entry sums their corrections
+    if R <: Real
+        dw = 65_536
+        point = vcat(1 + T(1e-5), ones(T, dw))
+        v = T(1.001)
+        r = vcat(-dw * v, fill(v, dw))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        rHir = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, BigFloat}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            Cones.grad(cone_big)
+            return dot(big.(r), Cones.inv_hess_prod!(zero(big.(r)), big.(r), cone_big))
+        end
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol = 1e-3
+    end
+
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
     dw = 4

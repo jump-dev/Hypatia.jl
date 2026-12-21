@@ -133,6 +133,21 @@ function _set_halves!(cone::EpiNormInf{T, T}, u::T) where {T <: Real}
     return
 end
 
+# |w| ≈ a + lo for the rounded modulus a, with the phase e = w / a and its remainder δ, so
+# that w ≈ a (e + δ) and |e + δ| ≈ 1; see _set_halves!
+function _modulus2(w::Complex{T}) where {T <: Real}
+    a = abs(w)
+    (floatmin(T) <= a < Inf) || return (a, zero(T), one(Complex{T}), zero(Complex{T}))
+    e = w / a
+    (er, ei) = reim(e)
+    δ = Complex(fma(-er, a, real(w)), fma(-ei, a, imag(w))) / a
+    (p, q) = (er * er, ei * ei)
+    (s, err) = _two_sum(p, q)
+    n = (s - 1) + (err + (fma(er, er, -p) + fma(ei, ei, -q)))
+    m = n / 2 + (er * real(δ) + ei * imag(δ))
+    return (a, a * m, e, δ - e * m)
+end
+
 # for complex w, the modulus a = |w| and phase e = w / a are rounded; their low parts follow
 # from the phase's remainder δ = (w - a e) / a, exact up to one rounding by fma, as
 # |w| = a |e + δ| with |e|² - 1 formed exactly (the pair sum of the squares is near 1); an
@@ -140,20 +155,8 @@ end
 # zero entry, as its Hessian block is isotropic up to a relative O(|w| / u)
 function _set_halves!(cone::EpiNormInf{T, Complex{T}}, u::T) where {T <: Real}
     @inbounds for i in 1:(cone.d)
-        wi = cone.w[i]
-        a = cone.absw[i] = abs(wi)
-        (e, δ, lo) = (one(Complex{T}), zero(Complex{T}), zero(T))
-        if floatmin(T) <= a < Inf
-            e = wi / a
-            (er, ei) = reim(e)
-            δ = Complex(fma(-er, a, real(wi)), fma(-ei, a, imag(wi))) / a
-            (p, q) = (er * er, ei * ei)
-            (s, err) = _two_sum(p, q)
-            n = (s - 1) + (err + (fma(er, er, -p) + fma(ei, ei, -q)))
-            m = n / 2 + (er * real(δ) + ei * imag(δ))
-            lo = a * m
-            δ -= e * m
-        end
+        (a, lo, e, δ) = _modulus2(cone.w[i])
+        cone.absw[i] = a
         cone.phase[i] = e
         cone.phase_lo[i] = δ
         cone.Ah[i] = (u / 2 - a / 2) - lo / 2
@@ -168,7 +171,13 @@ function is_dual_feas(cone::EpiNormInf{T}) where {T}
     if u > eps(T)
         # compensated, since near many binding entries the terms are large and nearly equal
         if cone.is_complex
-            margin = _add2_sum(i -> -hypot(dp[2i], dp[2i + 1]), u, 1:(cone.d))
+            # with each modulus's low part, which rounding the moduli would lose
+            (margin, c) = (u, zero(T))
+            @inbounds for i in 1:(cone.d)
+                (a, lo) = _modulus2(Complex(dp[2i], dp[2i + 1]))
+                (margin, c) = _add2(margin, c, -a, -lo)
+            end
+            margin += c
         else
             margin = _add2_sum(i -> -abs(dp[1 + i]), u, 1:(cone.d))
         end
@@ -322,7 +331,7 @@ function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     @assert cone.grad_updated
     @assert !cone.inv_hess_aux_updated
     u = cone.point[1]
-    # compensated, since near many binding entries the Schur terms are large
+    # compensated, since it sums over many entries
     (schur, e) = (one(T), zero(T))
     @inbounds for i in 1:(cone.d)
         Ah = cone.Ah[i]
@@ -382,15 +391,13 @@ Base.@propagate_inbounds function _inf_first(
         ri = _inf_read(R, arr, i, j)
         (ρ, ρ_lo, _) = _frame(cone, i, ri)
         if cone.inv_c[i] >= T(0.5)
-            (s, err) = _two_sum(s, ρ)
-            c += err + ρ_lo
+            (s, c) = _add2(s, c, ρ, ρ_lo)
             (k, ck) = _add2(k, ck, -cone.inv_a[i] * ρ)
         else
             (k, ck) = _add2(k, ck, cone.inv_c[i] * ρ)
         end
     end
-    (s, err) = _two_sum(s, k)
-    return s + (c + (err + ck))
+    return first(_add2(s, c, k, ck))
 end
 
 # eliminating u last, H⁻¹ = (0, D⁻¹) + u² v v' / (1 + Σ 2 A B / Q²) with v = (1, cᵢ eᵢ) and D⁻¹
