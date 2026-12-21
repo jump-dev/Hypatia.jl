@@ -867,6 +867,224 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     for dw in [1, 2, 5]
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
+
+    # many tied binding entries near the boundary: the first entries of the gradient, Hessian,
+    # its product and the third derivative sum large, nearly equal terms; the dual point is
+    # the rounded -g, checked to be dual feasible, so its proximity is about 0
+    dw = 600
+    w = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), ones(R, dw))
+    point = vcat(1 + (T == Float64 ? T(1e-12) : T(2e-3)), w)
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    (g_big, Hx_big, T3x_big, dual_feas) =
+        setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            g_big = copy(Cones.grad(cone_big))
+            Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+            Hx_big = Cones.hess_prod!(zero(g_big), big.(point), cone_big)
+            T3x_big = copy(Cones.dder3(cone_big, big.(point)))
+            return (g_big, Hx_big, T3x_big, Cones.is_dual_feas(cone_big))
+        end
+    @test dual_feas
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_feas(cone)
+    @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
+    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 8 * eps(T)
+    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 8 * eps(T)
+    @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+    # the stored Hessian's quadratic form x'Hx = ν, evaluated exactly to isolate the rounding
+    # of its entries, at a gap where that rounding leaves a few percent
+    point[1] = 1 + 27 * sqrt(eps(T)) / 4
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    xHx = setprecision(BigFloat, 4 * precision(T)) do
+        return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
+    end
+    @test xHx ≈ Cones.get_nu(cone) rtol = T(0.05)
+    # at gap eps^(3/4) the rounded -g can be dual infeasible by a margin that a plain sum of
+    # its entries rounds away
+    point[1] = 1 + eps(T)^(T(3) / 4)
+    (g_big, dual_feas) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        g_big = copy(Cones.grad(cone_big))
+        Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+        return (g_big, Cones.is_dual_feas(cone_big))
+    end
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_dual_feas(cone) == dual_feas
+
+    # the inverse Hessian's Schur denominator 1 + Σ hᵢ over many entries
+    dw = 10_000
+    point =
+        vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), fill(R(0.6), dw)))
+    schur_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        Cones.update_inv_hess_aux(cone_big)
+        return cone_big.schur
+    end
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    Cones.update_inv_hess_aux(cone)
+    @test cone.schur ≈ schur_big rtol = 8 * eps(T)
+
+    # nonreal tied entries 3 + 4i: rounding their moduli can flip the sign of the dual margin
+    # at -g, so it takes each modulus's low part
+    if R <: Complex
+        dw = 57
+        point =
+            vcat(5 * (1 + 45 * eps(T)), Cones.vec_copyto!(zeros(T, 2dw), fill(R(3, 4), dw)))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        dual = -copy(Cones.grad(cone))
+        dual_feas = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            Cones.load_dual_point(cone_big, big.(dual))
+            return Cones.is_dual_feas(cone_big)
+        end
+        Cones.load_dual_point(cone, dual)
+        @test Cones.is_dual_feas(cone) == dual_feas
+    end
+
+    # a direction whose first entry cancels the sum of many tail entries near the boundary:
+    # the inverse root's first entry sums their corrections
+    if R <: Real
+        dw = 65_536
+        point = vcat(1 + T(1e-5), ones(T, dw))
+        v = T(1.001)
+        r = vcat(-dw * v, fill(v, dw))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        rHir = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, BigFloat}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            Cones.grad(cone_big)
+            return dot(big.(r), Cones.inv_hess_prod!(zero(big.(r)), big.(r), cone_big))
+        end
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol = 1e-3
+    end
+
+    # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
+    # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
+    dw = 4
+    gap = eps(T)^(T(3) / 4)
+    w = R[1, -1, 0, 1 // 3]
+    point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+    cone = C(length(point))
+    cone_big = Cones.EpiNormInf{BigFloat, R <: Complex ? Complex{BigFloat} : BigFloat}(
+        length(point),
+    )
+    test_sqrt_hess_homogeneity(cone, point)
+    steep = zero(point)
+    steep[1] = 1
+    steep[2] = -1
+    # large opposite steep parts on both binding entries, whose sum with the first entry
+    # rounds unless compensated
+    pair = zero(point)
+    pair[1] = T(1) / 10
+    pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
+    # products against the BigFloat Hessian on the same directions, the gradient included
+    dirs = (copy(Cones.grad(cone)), steep, pair, randn(T, length(point)))
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return [(H * big.(r), H \ big.(r)) for r in dirs]
+    end
+    for (r, (Hr, Hir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+        ref = big_quad_form(cone, cone_big, identity, point, r)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
+        ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol =
+            sqrt(eps(T))
+    end
+    if R <: Complex
+        # binding entries of nonreal phase, whose phases round, at relative gap √eps, where the
+        # pair projections leave (eps / gap)² = eps: the gradient, and products, root quadratic
+        # forms and the third-order oracle against BigFloat, on the point, along and against a
+        # binding entry's ray, and where the binding entries' radial parts cancel
+        w = R[3 + 4im, 5 * cis(T(2)), 0, 5 // 3]
+        point = vcat(
+            5 + 5 * sqrt(eps(T)),
+            Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w),
+        )
+        g = copy(load_root_point(cone, point))
+        ray = zero(point)
+        ray[1] = 5
+        ray[2:3] .= reim(w[1])
+        steep = copy(ray)
+        steep[1] = -5
+        pair = zero(point)
+        pair[1] = T(1) / 10
+        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(w[1])
+        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(w[2])
+        dirs = (copy(g), copy(point), ray, steep, pair, randn(T, length(point)))
+        (g_big, refs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            g_big = copy(load_root_point(cone_big, big.(point)))
+            H = Matrix(Cones.hess(cone_big))
+            refs = map(big.(r) for r in dirs) do r
+                (Hr, Hir) = (H * r, H \ r)
+                return (Hr, Hir, dot(r, Hr), dot(r, Hir), copy(Cones.dder3(cone_big, r)))
+            end
+            return (g_big, refs)
+        end
+        @test g ≈ g_big rtol = 64 * eps(T)
+        for (r, (Hr, Hir, rHr, rHir, T3r)) in zip(dirs, refs)
+            @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+            @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+            @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ rHr rtol =
+                64 * eps(T)
+            @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol =
+                64 * eps(T)
+            @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
+        end
+        # an entry whose modulus is subnormal or whose reciprocal overflows
+        t = nextfloat(zero(T))
+        point = T[1, 1 // 2, 0, t, t]
+        r = randn(T, length(point))
+        (Hr, Hir) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, Complex{BigFloat}}(length(point))
+            load_root_point(cone_big, big.(point))
+            H = Matrix(Cones.hess(cone_big))
+            return (H * big.(r), H \ big.(r))
+        end
+        cone = C(length(point))
+        @test all(isfinite, load_root_point(cone, point))
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
