@@ -20,6 +20,7 @@ real_types = [Float64, Float32, BigFloat]
         println("$T ...")
         test_time = @elapsed begin
             test_interp_domain(T)
+            test_ball_sample(T)
             test_complex_interp(T)
             test_quadrature(T)
         end

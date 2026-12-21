@@ -52,6 +52,19 @@ function test_interp_domain(T::Type{<:Real})
     end
 end
 
+function test_ball_sample(T::Type{<:Real})
+    Random.seed!(1)
+    npts = 10_000
+    @testset "ball sample n = $n" for n in 1:3
+        ball_dom = PolyUtils.BallDomain{T}(zeros(T, n), one(T))
+        pts = PolyUtils.sample(ball_dom, npts)
+        radii = [norm(pts[i, :]) for i in 1:npts]
+        @test all(<=(1), radii)
+        # fraction of a uniform sample within half the radius is 2^-n
+        @test count(<=(T(0.5)), radii) / npts ≈ T(2)^-n atol = 0.02
+    end
+end
+
 function test_complex_interp(T::Type{<:Real})
     @testset "complex interp n = $n, halfdeg = $halfdeg, use_qr = $use_qr" for (
             n,

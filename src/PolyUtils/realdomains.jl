@@ -122,15 +122,12 @@ function ref_pts(dom::BoxDomain, pts::AbstractMatrix)
     return (pts .- (dom.u + dom.l)' / 2) ./ ((dom.u - dom.l)' / 2)
 end
 
-# for hyperball and hyperellipse
+# uniform samples from the unit hyperball, for hyperball and hyperellipse
 function ball_sample(dom::Domain{T}, npts::Int) where {T <: Real}
     dim = dimension(dom)
     pts = T.(randn(npts, dim)) # randn doesn't work with all real types
-    norms = sum(abs2, pts, dims = 2)
-    pts ./= sqrt.(norms) # scale
-    norms ./= 2
-    gammainv = [gamma_inc(ai, dim / 2)[2]^inv(dim) for ai in norms]
-    pts .*= gammainv
+    pts ./= sqrt.(sum(abs2, pts, dims = 2)) # uniform directions
+    pts .*= rand(T, npts) .^ inv(T(dim)) # radii for uniform density in the ball
     return pts::Matrix{T}
 end
 
