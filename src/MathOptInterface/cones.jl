@@ -14,7 +14,8 @@ and functions for converting between Hypatia and MOI cone definitions
     cone_from_moi(::Type{T}, cone::MOI.AbstractVectorSet) where {T <: Real}
 
 Return a new Hypatia cone of type `Cones.Cone{T}` for the MathOptInterface set
-`cone`, with dimension `MOI.dimension(cone)` and the same coordinates.
+`cone`, with dimension `MOI.dimension(cone)` and the same coordinates, using the
+standard inner product.
 """
 function cone_from_moi(::Type{<:Real}, cone::MOI.AbstractVectorSet)
     return error("MOI set $cone is not recognized")
@@ -102,8 +103,8 @@ end
 """
 $(TYPEDEF)
 
-Supertype of the MathOptInterface sets that `Optimizer{T}` supports through
-[`cone_from_moi`](@ref). Another package can add a set by subtyping
+Supertype of Hypatia's MathOptInterface sets, which `Optimizer{T}` supports
+through [`cone_from_moi`](@ref). Another package can add a set by subtyping
 `HypatiaCones{T}` and defining `MOI.dimension` and `cone_from_moi` for it; see
 [Custom cones in JuMP](@ref).
 """
@@ -912,4 +913,17 @@ const SupportedCone{T <: Real} = Union{
     _DualRankOnePSD{T},
 }
 
-Base.copy(cone::HypatiaCones) = cone # maybe should deep copy the cone struct, but this is expensive
+# these sets hold arrays, which are not copied because they can be large
+for S in (
+    PosSemidefTriSparseCone,
+    LinMatrixIneqCone,
+    GeneralizedPowerCone,
+    HypoPowerMeanCone,
+    EpiPerSepSpectralCone,
+    WSOSInterpNonnegativeCone,
+    WSOSInterpPosSemidefTriCone,
+    WSOSInterpEpiNormOneCone,
+    WSOSInterpEpiNormEuclCone,
+)
+    @eval Base.copy(cone::$S) = cone
+end

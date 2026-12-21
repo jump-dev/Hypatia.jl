@@ -46,25 +46,22 @@ end
 
     @testset "Supports $T" for T in [Float64, BigFloat]
         model = Hypatia.Optimizer{T}()
+        F = MOI.VectorAffineFunction{T}
         for S in [
             Hypatia._PrimalRankOnePSD{T, Vector{T}}
             Hypatia._DualRankOnePSD{T, Vector{T}}
         ]
-            @test MOI.supports_constraint(model, MOI.VectorAffineFunction{T}, S)
+            @test MOI.supports_constraint(model, F, S)
         end
-    end
-
-    @testset "set number types $T" for T in [Float64, BigFloat]
+        # sets are supported only with the optimizer's number type
         U = (T == Float64 ? BigFloat : Float64)
-        model = Hypatia.Optimizer{T}()
-        F = MOI.VectorAffineFunction{T}
         for S in (Hypatia.EpiNormEuclCone, ExternalSets.SOCSet)
             @test MOI.supports_constraint(model, F, S{T})
             @test !MOI.supports_constraint(model, F, S{U})
         end
     end
 
-    # min t subject to (t, 3, 4) in the set, then with the constant changed to (0, 5, 12)
+    # min t subject to (t, 3, 4) and then (t, 5, 12) in the set
     @testset "external set $T" for T in [Float64, BigFloat]
         src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}())
         t = MOI.add_variable(src)
@@ -72,7 +69,9 @@ end
             [MOI.VectorAffineTerm(1, MOI.ScalarAffineTerm(one(T), t))],
             T[0, 3, 4],
         )
-        ci = MOI.add_constraint(src, f, ExternalSets.SOCSet{T}(3))
+        set = ExternalSets.SOCSet{T}(3)
+        @test MOI.dimension(set) == Hypatia.Cones.dimension(Hypatia.cone_from_moi(T, set))
+        ci = MOI.add_constraint(src, f, set)
         MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
         MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), t)
         tol = sqrt(sqrt(eps(T)))
@@ -83,7 +82,7 @@ end
             MOI.set(model, MOI.Silent(), true)
             c = MOI.copy_to(model, src)[ci]
             for (h, opt) in ((T[0, 3, 4], 5), (T[0, 5, 12], 13))
-                h[2] == 3 || MOI.modify(model, c, MOI.VectorConstantChange(h))
+                MOI.modify(model, c, MOI.VectorConstantChange(h))
                 MOI.optimize!(model)
                 @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
                 @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt atol = tol
@@ -93,6 +92,23 @@ end
                     tol
             end
         end
+    end
+
+    # min x[1] subject to x in the set and x[2:3] = (3, 4), as a JuMP model adds it
+    @testset "external set of variables $T" for T in [Float64, BigFloat]
+        model =
+            MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T, with_cache_type = T)
+        MOI.set(model, MOI.Silent(), true)
+        x = MOI.add_variables(model, 3)
+        c = MOI.add_constraint(model, MOI.VectorOfVariables(x), ExternalSets.SOCSet{T}(3))
+        MOI.add_constraint.(model, x[2:3], MOI.EqualTo.(T[3, 4]))
+        MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(model, MOI.ObjectiveFunction{MOI.VariableIndex}(), x[1])
+        MOI.optimize!(model)
+        tol = sqrt(sqrt(eps(T)))
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.VariablePrimal(), x) ≈ T[5, 3, 4] atol = tol
+        @test MOI.get(model, MOI.ConstraintDual(), c) ≈ vcat(1, -T[3, 4] / 5) atol = tol
     end
 
     @testset "tall $S with multi-term entries" for (S, f) in [
