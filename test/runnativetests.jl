@@ -129,6 +129,16 @@ end
             "implicit G",
         )
 
+        # An integer G reaches the cones' Hessian products as an array of T.
+        c = T[-1, 0, 0, 0, 0]
+        A = T[0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1]
+        b = T[1, 1, 0, 1]
+        cones = Cone{T}[Cones.HypoPerLogdetTri{T, T}(5)]
+        solver = Solvers.Solver{T}(; options..., syssolver, rescale = false)
+        r = build_solve_check(c, A, b, -I, zeros(T, 5), cones, test_tol(T); solver)
+        @test r.status == Solvers.Optimal
+        @test r.primal_obj ≈ 0 atol = test_tol(T)
+
         # Both forms eliminate the same equations, so their first steps agree.
         function first_steps(use_inv_hess)
             c = T[0, -1, -1]

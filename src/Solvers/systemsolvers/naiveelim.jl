@@ -269,6 +269,7 @@ mutable struct NaiveElimDenseSystemSolver{T <: Real} <: NaiveElimSystemSolver{T}
     use_inv_hess::Bool
     lhs_sub::Matrix{T}
     lhs_sub_fact::Matrix{T}
+    G::Matrix{T}
     fact::LU{T, Matrix{T}}
     rhs_sub::Point{T}
     sol_sub::Point{T}
@@ -307,6 +308,18 @@ function load(syssolver::NaiveElimDenseSystemSolver{T}, solver::Solver{T}) where
     end
     syssolver.lhs_sub = lhs_sub
     syssolver.lhs_sub_fact = zero(lhs_sub)
+    if !syssolver.use_inv_hess
+        # the forward form applies the cones' Hessians to G, whose entries may have
+        # another type (e.g. an integer UniformScaling); the oracles take arrays of T
+        G = model.G
+        syssolver.G = if G isa Matrix{T}
+            G
+        elseif G isa UniformScaling
+            Matrix{T}(G, q, n)
+        else
+            Matrix{T}(G)
+        end
+    end
 
     setup_point_sub(syssolver, model)
 
@@ -334,7 +347,7 @@ function update_lhs(
             for j in z_rows_k
                 lhs_sub[j, j] = one(T)
             end
-            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], model.G[idxs_k, 1:n], cone_k)
+            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], syssolver.G[idxs_k, :], cone_k)
             @. lhs_sub[z_rows_k, 1:n] *= -1
             @views Cones.hess_prod!(lhs_sub[z_rows_k, end], model.h[idxs_k], cone_k)
         end
