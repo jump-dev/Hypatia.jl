@@ -13,19 +13,7 @@ module Hypatia
 using DocStringExtensions
 const RealOrComplex{T <: Real} = Union{T, Complex{T}}
 
-function _get_version()
-    project = joinpath(@__DIR__, "../Project.toml")
-    versionline = ""
-    for line in eachline(project)
-        if startswith(line, "version")
-            versionline *= line
-            break
-        end
-    end
-    return strip(split(versionline, "=")[2], (' ', '\"'))
-end
-
-const HYPATIA_VERSION = _get_version()
+const HYPATIA_VERSION = string(pkgversion(@__MODULE__))
 
 # UMFPACK, CHOLMOD, and SPQR are GPL and absent from Julia builds with USE_GPL_LIBS=0
 const USE_GPL_LIBS = Base.USE_GPL_LIBS
