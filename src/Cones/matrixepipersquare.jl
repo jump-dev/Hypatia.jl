@@ -87,7 +87,6 @@ function setup_extra_data!(
     cone.Zi = Hermitian(zeros(R, d1, d1), :U)
     cone.LiW = zeros(R, d1, d2)
     cone.ZiW = zeros(R, d1, d2)
-    cone.tempd2d2 = zeros(R, d2, d2)
     cone.tempd1d1 = zeros(R, d1, d1)
     cone.tempd1d1b = zeros(R, d1, d1)
     cone.tempd1d1c = zeros(R, d1, d1)
@@ -168,7 +167,7 @@ function update_grad(cone::MatrixEpiPerSquare)
     return cone.grad
 end
 
-function update_hess(cone::MatrixEpiPerSquare)
+function update_hess(cone::MatrixEpiPerSquare{T, R}) where {T, R}
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
     H = cone.hess.data
@@ -178,6 +177,7 @@ function update_hess(cone::MatrixEpiPerSquare)
     v_idx = cone.v_idx
     W_idxs = cone.W_idxs
     v = cone.point[v_idx]
+    isdefined(cone, :tempd2d2) || (cone.tempd2d2 = zeros(R, d2, d2))
     tempd2d2 = cone.tempd2d2
     tempd1d1 = cone.tempd1d1
     Zi = cone.Zi
