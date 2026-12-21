@@ -1070,6 +1070,7 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     @test Cones.is_feas(cone)
     Cones.grad(cone)
     @test !Cones.update_hess_fact(cone)
+    @test !Cones.update_hess_fact(cone) # a repeat call reports the same failure
     @test_throws SingularException Cones.inv_hess(cone)
     @test !cone.inv_hess_updated
     @test_throws DimensionMismatch ldiv!(cone.hess_fact, ones(T, 4))

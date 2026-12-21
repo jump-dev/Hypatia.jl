@@ -391,7 +391,7 @@ end
 # V_vecs' * W_vecs. With K = Λ Q D^(-1/2) / z, the Hessian is U' U with
 # U = [1/z dzdV' dzdW'; 0 R T_V 0; 0 -K' T_V D^(1/2) T_W],
 # where T_V and T_W rotate into the eigenbases and R' R = S = M_vv - K K'
-# is the Schur complement in the eigenbasis of V, of order svec_length(d).
+# is the Schur complement in the eigenbasis of V, of order vw_dim = svec_length(R, d).
 # The factorization keeps the point data it uses, so it stays valid after the cone
 # loads another point, until the next factorization.
 struct EpiTrRelEntropyTriHessFact{
@@ -429,7 +429,7 @@ end
 function update_hess_fact(
     cone::EpiTrRelEntropyTri{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
-    cone.hess_fact_updated && return true
+    cone.hess_fact_updated && return issuccess(cone.hess_fact)
     cone.hess_aux_updated || update_hess_aux(cone)
     isdefined(cone, :K) || alloc_hess_fact!(cone)
     d = cone.d

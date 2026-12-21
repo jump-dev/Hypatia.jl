@@ -236,7 +236,7 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Co
 end
 
 function update_hess_fact(cone::Cone{T}) where {T <: Real}
-    cone.hess_fact_updated && return true
+    cone.hess_fact_updated && return issuccess(cone.hess_fact)
     cone.hess_updated || update_hess(cone)
     if !isdefined(cone, :hess_fact_mat)
         cone.hess_fact_mat = zero(cone.hess)
