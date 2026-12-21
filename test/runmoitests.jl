@@ -57,7 +57,7 @@ include(joinpath(@__DIR__, "moicones.jl"))
         obj = MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.(one(T), x), zero(T))
         MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
         MOI.set(model, MOI.ObjectiveFunction{typeof(obj)}(), obj)
-        for h in (zeros(T, 3), ones(T, 3))
+        for h in (zeros(T, 3), T[1, 2, 3])
             if !iszero(h)
                 MOI.modify(model, ci, MOI.VectorConstantChange(-h))
                 # the optimizer applied the change itself rather than being reset
@@ -66,6 +66,10 @@ include(joinpath(@__DIR__, "moicones.jl"))
             MOI.optimize!(model)
             @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
             @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt_val(h) rtol = 1e-6
+            # the optimizer's slack reflects every entry of the changed constant
+            attr = MOI.Utilities.AttributeFromOptimizer(MOI.ConstraintPrimal())
+            @test MOI.get(model, attr, ci) ≈ MOI.get(model, MOI.VariablePrimal(), x) - h atol =
+                1e-6
         end
     end
 
