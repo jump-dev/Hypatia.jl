@@ -879,6 +879,51 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     Cones.update_inv_hess_aux(cone)
     @test cone.schur ≈ schur_big rtol = 8 * eps(T)
 
+    # nonreal tied entries 3 + 4i: rounding their moduli can flip the sign of the dual margin
+    # at -g, so it takes each modulus's low part
+    if R <: Complex
+        dw = 57
+        point =
+            vcat(5 * (1 + 45 * eps(T)), Cones.vec_copyto!(zeros(T, 2dw), fill(R(3, 4), dw)))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        dual = -copy(Cones.grad(cone))
+        dual_feas = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            Cones.load_dual_point(cone_big, big.(dual))
+            return Cones.is_dual_feas(cone_big)
+        end
+        Cones.load_dual_point(cone, dual)
+        @test Cones.is_dual_feas(cone) == dual_feas
+    end
+
+    # a direction whose first entry cancels the sum of many tail entries near the boundary:
+    # the inverse root's first entry sums their corrections
+    if R <: Real
+        dw = 65_536
+        point = vcat(1 + T(1e-5), ones(T, dw))
+        v = T(1.001)
+        r = vcat(-dw * v, fill(v, dw))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        rHir = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, BigFloat}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            Cones.grad(cone_big)
+            return dot(big.(r), Cones.inv_hess_prod!(zero(big.(r)), big.(r), cone_big))
+        end
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol = 1e-3
+    end
+
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
     dw = 4
@@ -1082,10 +1127,23 @@ function test_tied_spectral_hess(cone::Cones.Cone{T}, tovec, d::Int, gap::T) whe
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
     Cones.grad(cone)
+    # only the point's nonzero coordinates enter
+    nz = findall(!iszero, point)
     xHx = setprecision(BigFloat, 4 * precision(T)) do
-        return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
+        x = big.(point[nz])
+        return dot(x, big.(Cones.hess(cone)[nz, nz]) * x)
     end
     @test xHx ≈ Cones.get_nu(cone) rtol = T(0.1)
+    return
+end
+
+# a dual point W = diag of 127 entries a and a zero, with head u just below their exact sum
+# 127 a: the dual norm's sum rounds to u or below unless compensated
+function test_tied_spectral_dual(cone::Cones.Cone{T}, tovec, a::T, u::T) where {T}
+    W = Diagonal(vcat(fill(a, 127), zero(T)))
+    Cones.setup_data!(cone)
+    Cones.load_dual_point(cone, vcat(u, tovec(Matrix(W))))
+    @test Cones.is_dual_feas(cone) == (big(u) - 127 * big(a) > eps(T))
     return
 end
 
@@ -1101,8 +1159,11 @@ function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
         k = (T == Float64 ? 449 : 242)
         test_tied_spectral(C(1 + Cones.svec_length(128)), svec_d, 128, k)
         gap = T(0.58) * sqrt(eps(T))
-        T == Float64 &&
+        if T == Float64
             test_tied_spectral_hess(C(1 + Cones.svec_length(32)), svec_d, 32, gap)
+            dim = 1 + Cones.svec_length(128)
+            test_tied_spectral_dual(C(dim), svec_d, 0.6, 76.19999999999999)
+        end
     end
 
     # eigenvalues 1, -1 and 1/3 at u = 1 + gap; directions along the steep u - λ₁, the cross
@@ -1147,7 +1208,10 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
 
     if R <: Real
         test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
-        T == Float64 && test_tied_spectral_hess(C(45, 45), vec, 45, T(1.83) * sqrt(eps(T)))
+        if T == Float64
+            test_tied_spectral_hess(C(45, 45), vec, 45, T(1.83) * sqrt(eps(T)))
+            test_tied_spectral_dual(C(128, 128), vec, 0.3, 38.099999999999994)
+        end
     end
 
     # singular values 1, 1 and 1/3 at u = 1 + gap; directions along the steep u - σ₁, the

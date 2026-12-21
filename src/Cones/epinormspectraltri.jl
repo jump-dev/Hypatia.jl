@@ -186,7 +186,8 @@ function is_dual_feas(cone::EpiNormSpectralTri{T}) where {T <: Real}
     (u - frob > eps(T)) || return false
 
     # final feasibility check
-    return (u - sum(abs, eigvals!(Hermitian(W, :U))) > eps(T))
+    # compensated, since near many tied eigenvalues the terms are nearly equal
+    return (_add2_sum(λ_i -> -abs(λ_i), u, eigvals!(Hermitian(W, :U))) > eps(T))
 end
 
 function update_grad(cone::EpiNormSpectralTri{T}) where {T}
