@@ -222,7 +222,8 @@ function update_grad(cone::EpiNormSpectral{T}) where {T}
     @. zeta = 2 * cone.Ah * (cone.Bh / u)
     cone.cu = (cone.d1 - 1) / u
 
-    g[1] = cone.cu - sum(inv, zeta)
+    # compensated, since near many tied singular values the terms are large and nearly equal
+    g[1] = _add2_sum(z_i -> -inv(z_i), cone.cu, zeta)
     @. s1 = mu / zeta
     mul!(U1, U, Diagonal(s1))
     mul!(w1, U1, Vt)
@@ -512,6 +513,7 @@ function _rect_apply!(
     cone::EpiNormSpectral{T},
     mode::Int,
 ) where {T}
+    @assert size(prod, 1) == size(arr, 1) == cone.dim && size(prod, 2) == size(arr, 2)
     U = cone.W_svd.U
     Vt = cone.W_svd.Vt
     rt_pair = cone.rt_pair

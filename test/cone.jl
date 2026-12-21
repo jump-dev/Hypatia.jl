@@ -1017,10 +1017,37 @@ function test_spectral_roots(cone::Cones.Cone{T}, cone_big, point, dirs) where {
     return
 end
 
+# W = I with d tied singular values at u = 1 + k eps: the gradient's first entry sums large,
+# nearly equal terms, and the squared proximity at the dual point -g is about 0, with g from
+# its closed form g = (-(d (u² + 1) / (u² - 1) + 1) / u, 2 I / (u² - 1)) in BigFloat
+function test_tied_spectral(cone::Cones.Cone{T}, tovec, d::Int, k::Int) where {T}
+    u = 1 + k * eps(T)
+    (g1, gw) = setprecision(BigFloat, 4 * precision(T)) do
+        ub = big(u)
+        return (T(-(d * (ub^2 + 1) / (ub^2 - 1) + 1) / ub), T(2 / (ub^2 - 1)))
+    end
+    Id = Matrix{T}(I, d, d)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, vcat(u, tovec(Id)))
+    Cones.load_dual_point(cone, -vcat(g1, tovec(gw * Id)))
+    @test Cones.is_feas(cone)
+    @test Cones.is_dual_feas(cone)
+    @test Cones.grad(cone)[1] ≈ g1 rtol = 64 * eps(T)
+    @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+    return
+end
+
 # EpiNormSpectralTri
 function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     for d in [1, 2, 3, 5]
         test_oracles(C(1 + Cones.svec_length(R, d)))
+    end
+
+    if R <: Real
+        svec_d(W) =
+            Cones.smat_to_svec!(zeros(T, Cones.svec_length(size(W, 1))), W, sqrt(T(2)))
+        k = (T == Float64 ? 449 : 242)
+        test_tied_spectral(C(1 + Cones.svec_length(128)), svec_d, 128, k)
     end
 
     # eigenvalues 1, -1 and 1/3 at u = 1 + gap; directions along the steep u - λ₁, the cross
@@ -1062,6 +1089,8 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+
+    R <: Real && test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
 
     # singular values 1, 1 and 1/3 at u = 1 + gap; directions along the steep u - σ₁, the
     # antisymmetric pair of the two binding singular vectors and the right null space
