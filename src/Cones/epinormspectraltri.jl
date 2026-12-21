@@ -270,7 +270,7 @@ function update_hess(cone::EpiNormSpectralTri{T}) where {T}
     eig_dot_kron!(Hww, umzzzi, cone.V, w1, w2, cone.w3, cone.rt2)
 
     # u, u
-    H[1, 1] = tr(umzzzi) - cone.cu / u
+    H[1, 1] = _add2_sum(j -> umzzzi[j, j], -cone.cu / u, 1:(cone.d))
 
     cone.hess_updated = true
     return cone.hess
@@ -317,16 +317,7 @@ end
 function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
     @assert !cone.inv_hess_aux_updated
     @assert cone.grad_updated
-    u = cone.point[1]
-    s = cone.s
-
-    schur = one(T)
-    @inbounds for i in 1:(cone.d)
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
-            _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
-        schur += h
-    end
-    cone.schur = schur
+    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
 
     return cone.inv_hess_aux_updated = true
 end

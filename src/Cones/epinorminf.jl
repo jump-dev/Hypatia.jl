@@ -166,12 +166,13 @@ function is_dual_feas(cone::EpiNormInf{T}) where {T}
     dp = cone.dual_point
     u = dp[1]
     if u > eps(T)
+        # compensated, since near many binding entries the terms are large and nearly equal
         if cone.is_complex
-            @inbounds norm1 = sum(hypot(dp[2i], dp[2i + 1]) for i in 1:(cone.d))
+            margin = _add2_sum(i -> -hypot(dp[2i], dp[2i + 1]), u, 1:(cone.d))
         else
-            @views norm1 = sum(abs, dp[2:end])
+            margin = _add2_sum(i -> -abs(dp[1 + i]), u, 1:(cone.d))
         end
-        return (u - norm1 > eps(T))
+        return (margin > eps(T))
     end
     return false
 end
@@ -318,16 +319,7 @@ end
 function update_inv_hess_aux(cone::EpiNormInf{T}) where {T}
     @assert cone.grad_updated
     @assert !cone.inv_hess_aux_updated
-    u = cone.point[1]
-    schur = one(T)
-    @inbounds for i in 1:(cone.d)
-        Ah = cone.Ah[i]
-        Bh = cone.Bh[i]
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
-            _norm_inv_entry(Ah, Bh, cone.absw[i], u)
-        schur += h
-    end
-    cone.schur = schur
+    cone.schur = _norm_inv_data!(cone, cone.absw, cone.point[1])
     return cone.inv_hess_aux_updated = true
 end
 

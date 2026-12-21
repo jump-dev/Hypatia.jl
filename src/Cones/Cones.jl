@@ -330,6 +330,19 @@ function _norm_root_row(y::T, x::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
     return y * (p / 2 + ρ / 2) - x * ((p / 2 - ρ / 2) - ρ_lo / 2)
 end
 
+# fill the per-entry inverse data from _norm_inv_entry for entries of modulus |s[i]|, and
+# return the Schur denominator 1 + Σ hᵢ, compensated, since near many binding entries its
+# terms are large
+function _norm_inv_data!(cone::Cone{T}, s::AbstractVector, u::T) where {T <: Real}
+    (schur, e) = (one(T), zero(T))
+    @inbounds for i in eachindex(s)
+        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+            _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
+        (schur, e) = _add2(schur, e, h)
+    end
+    return schur + e
+end
+
 # p + Σ c ρ for the norm cones' inverse, with (ρ, ρ_lo) = frame(i) the radial part of entry i
 # as a pair; this cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
 # split as ρ - (1 - c) ρ, and those ρ are added to p with their rounding errors kept apart
@@ -341,19 +354,19 @@ function _norm_first(
     inv_a::AbstractVector{T},
 ) where {T <: Real}
     s = p
-    c = k = zero(T)
+    c = k = ck = zero(T)
     @inbounds for i in eachindex(inv_c)
         (ρ, ρ_lo) = frame(i)
         if inv_c[i] >= T(0.5)
             (s, err) = _two_sum(s, ρ)
             c += err + ρ_lo
-            k -= inv_a[i] * ρ
+            (k, ck) = _add2(k, ck, -inv_a[i] * ρ)
         else
-            k += inv_c[i] * ρ
+            (k, ck) = _add2(k, ck, inv_c[i] * ρ)
         end
     end
     (s, err) = _two_sum(s, k)
-    return s + (c + err)
+    return s + (c + (err + ck))
 end
 
 # √(1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)), the spectral norm cones' pair weight, from halves

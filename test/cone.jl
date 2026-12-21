@@ -827,8 +827,8 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     Cones.load_dual_point(cone, -T.(g_big))
     @test Cones.is_feas(cone)
     @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
-    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 64 * eps(T)
-    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 64 * eps(T)
+    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 8 * eps(T)
+    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 8 * eps(T)
     @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
     # the stored Hessian's quadratic form x'Hx = ν, evaluated exactly to isolate the rounding
     # of its entries, at a gap where that rounding leaves a few percent
@@ -841,6 +841,43 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
     end
     @test xHx ≈ Cones.get_nu(cone) rtol = T(0.05)
+    # at gap eps^(3/4) the rounded -g can be dual infeasible by a margin that a plain sum of
+    # its entries rounds away
+    point[1] = 1 + eps(T)^(T(3) / 4)
+    (g_big, dual_feas) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        g_big = copy(Cones.grad(cone_big))
+        Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+        return (g_big, Cones.is_dual_feas(cone_big))
+    end
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_dual_feas(cone) == dual_feas
+
+    # the inverse Hessian's Schur denominator 1 + Σ hᵢ over many entries
+    dw = 10_000
+    point =
+        vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), fill(R(0.6), dw)))
+    schur_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        Cones.update_inv_hess_aux(cone_big)
+        return cone_big.schur
+    end
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    Cones.update_inv_hess_aux(cone)
+    @test cone.schur ≈ schur_big rtol = 8 * eps(T)
 
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
@@ -1037,6 +1074,21 @@ function test_tied_spectral(cone::Cones.Cone{T}, tovec, d::Int, k::Int) where {T
     return
 end
 
+# at W = I and u = 1 + gap, the stored Hessian's quadratic form x'Hx = ν along the point,
+# evaluated exactly to isolate the rounding of its entries, which leaves a few percent
+function test_tied_spectral_hess(cone::Cones.Cone{T}, tovec, d::Int, gap::T) where {T}
+    point = vcat(1 + gap, tovec(Matrix{T}(I, d, d)))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    xHx = setprecision(BigFloat, 4 * precision(T)) do
+        return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
+    end
+    @test xHx ≈ Cones.get_nu(cone) rtol = T(0.1)
+    return
+end
+
 # EpiNormSpectralTri
 function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
     for d in [1, 2, 3, 5]
@@ -1048,6 +1100,9 @@ function test_oracles(C::Type{Cones.EpiNormSpectralTri{T, R}}) where {T, R}
             Cones.smat_to_svec!(zeros(T, Cones.svec_length(size(W, 1))), W, sqrt(T(2)))
         k = (T == Float64 ? 449 : 242)
         test_tied_spectral(C(1 + Cones.svec_length(128)), svec_d, 128, k)
+        gap = T(0.58) * sqrt(eps(T))
+        T == Float64 &&
+            test_tied_spectral_hess(C(1 + Cones.svec_length(32)), svec_d, 32, gap)
     end
 
     # eigenvalues 1, -1 and 1/3 at u = 1 + gap; directions along the steep u - λ₁, the cross
@@ -1090,7 +1145,10 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
         test_oracles(C(dr, ds))
     end
 
-    R <: Real && test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
+    if R <: Real
+        test_tied_spectral(C(128, 128), vec, 128, T == Float64 ? 449 : 242)
+        T == Float64 && test_tied_spectral_hess(C(45, 45), vec, 45, T(1.83) * sqrt(eps(T)))
+    end
 
     # singular values 1, 1 and 1/3 at u = 1 + gap; directions along the steep u - σ₁, the
     # antisymmetric pair of the two binding singular vectors and the right null space

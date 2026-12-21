@@ -265,7 +265,7 @@ function update_hess(cone::EpiNormSpectral{T, R}) where {T, R}
 
     # u, u
     ui = inv(u)
-    H[1, 1] = sum((inv(z_i) - ui) / z_i for z_i in zeta) - cone.cu / u
+    H[1, 1] = _add2_sum(z_i -> (inv(z_i) - ui) / z_i, -cone.cu / u, zeta)
 
     # u, w
     @. s1 = -inv(zeta)
@@ -343,16 +343,7 @@ end
 function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
     @assert !cone.inv_hess_aux_updated
     @assert cone.grad_updated
-    u = cone.point[1]
-    s = cone.s
-
-    schur = one(T)
-    @inbounds for i in 1:(cone.d1)
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
-            _norm_inv_entry(cone.Ah[i], cone.Bh[i], s[i], u)
-        schur += h
-    end
-    cone.schur = schur
+    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
 
     return cone.inv_hess_aux_updated = true
 end
