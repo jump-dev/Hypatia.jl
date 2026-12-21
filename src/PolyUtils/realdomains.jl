@@ -94,6 +94,7 @@ mutable struct BoxDomain{T <: Real} <: Domain{T}
         dom = new{T}()
         dom.l = l
         dom.u = u
+        @assert all(dom.l .< dom.u)
         return dom
     end
 end
