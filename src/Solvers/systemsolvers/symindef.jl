@@ -65,7 +65,6 @@ direct sparse
 mutable struct SymIndefSparseSystemSolver{T <: Real} <: SymIndefSystemSolver{T}
     lhs_sub::SparseMatrixCSC{T}
     fact_cache::SparseSymCache{T}
-    hess_idxs::Vector
     rhs_sub::Point{T}
     sol_sub::Point{T}
     sol_const::Point{T}
@@ -145,53 +144,17 @@ function load(syssolver::SymIndefSparseSystemSolver{T}, solver::Solver{T}) where
     dim = size(lhs_sub, 1)
     lhs_sub = syssolver.lhs_sub = sparse(Is, Js, Vs, dim, dim)
 
-    # cache indices of nonzeros of Hessians in sparse LHS nonzeros vector
-    syssolver.hess_idxs = [
-        Vector{Union{UnitRange, Vector{Int}}}(undef, Cones.dimension(cone_k)) for
-        cone_k in cones
-    ]
-    for (k, cone_k) in enumerate(cones)
-        cone_idxs_k = cone_idxs[k]
-        z_start_k = y_start + first(cone_idxs_k)
-        for j in 1:Cones.dimension(cone_k)
-            col = z_start_k + j
-            # get nonzero rows in the current column of the LHS
-            col_idx_start = lhs_sub.colptr[col]
-            nz_rows = lhs_sub.rowval[col_idx_start:(lhs_sub.colptr[col + 1] - 1)]
-            # get nonzero rows in column j of the Hessian or inverse Hessian
-            nz_hess_indices = (
-                if Cones.use_dual_barrier(cone_k)
-                    Cones.hess_nz_idxs_col_tril(cone_k, j)
-                else
-                    Cones.inv_hess_nz_idxs_col_tril(cone_k, j)
-                end
-            )
-            # get index corresponding to first nonzero element of the current col
-            first_H = findfirst(isequal(z_start_k + first(nz_hess_indices)), nz_rows)
-            # indices of nonzero values for cone k column j
-            syssolver.hess_idxs[k][j] =
-                (col_idx_start + first_H - 2) .+ (1:length(nz_hess_indices))
-        end
-    end
-
     setup_point_sub(syssolver, model)
 
     return syssolver
 end
 
 function update_lhs(syssolver::SymIndefSparseSystemSolver, solver::Solver)
-    for (k, cone_k) in enumerate(solver.model.cones)
+    model = solver.model
+    for (cone_k, idxs_k) in zip(model.cones, model.cone_idxs)
         H_k = (Cones.use_dual_barrier(cone_k) ? Cones.hess(cone_k) : Cones.inv_hess(cone_k))
-        for j in 1:Cones.dimension(cone_k)
-            nz_rows = (
-                if Cones.use_dual_barrier(cone_k)
-                    Cones.hess_nz_idxs_col_tril(cone_k, j)
-                else
-                    Cones.inv_hess_nz_idxs_col_tril(cone_k, j)
-                end
-            )
-            @. @views syssolver.lhs_sub.nzval[syssolver.hess_idxs[k][j]] = -H_k[nz_rows, j]
-        end
+        offset = model.n + model.p + first(idxs_k) - 1
+        set_hess_block!(-, syssolver.lhs_sub, offset, offset, H_k)
     end
 
     solver.time_upfact += @elapsed update_fact(syssolver.fact_cache, syssolver.lhs_sub)

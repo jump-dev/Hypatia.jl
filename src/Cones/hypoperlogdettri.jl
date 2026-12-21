@@ -275,7 +275,6 @@ function inv_hess_prod!(
 )
     @assert cone.grad_updated
     v = cone.point[2]
-    @views w = cone.point[3:end]
     FU = cone.fact_W.U
     d = cone.d
     ζ = cone.ζ
@@ -292,24 +291,104 @@ function inv_hess_prod!(
         svec_to_smat!(w_aux, r, cone.rt2)
         copytri!(w_aux, 'U', true)
 
-        trrw = dot(w, r)
-        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + trrw) / c1
-        c3 = (c2 + ζ * v * p) / ζv
-
-        prod[1, j] = ζ * ((v * (d * p * v + trrw) - d * c2) / ζv + ζ * p) + ϕ * c2
-        prod[2, j] = c2
-
-        # W R W as Uᴴ (U R Uᴴ) U, then the Hermitian part: near the boundary of W, two
-        # dense products with W, or reading one triangle, can lose all accuracy for a
-        # Hessian-scaled input (relative error ≥ 1 in the local norm ‖z‖_H = √(z'Hz))
+        # with W = Uᴴ U, the block is Uᴴ Y U for Y = c3 I + ζ / (ζ + v) U R Uᴴ, and the first
+        # entry needs tr(W⁻¹ Uᴴ Y U) = tr(Y); c2 takes tr(R W) from the same computed U R Uᴴ,
+        # so the terms of size v / ζ in the first entry share its rounding
         rmul!(w_aux, FU')
         lmul!(FU, w_aux)
+        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + real(tr(w_aux))) / c1
+        c3 = (c2 + ζ * v * p) / ζv
+        prod[2, j] = c2
+        lmul!(ζζvi, w_aux)
+        for i in 1:d
+            w_aux[i, i] += c3
+        end
+        trY = real(tr(w_aux))
+        # Uᴴ Y U, then its Hermitian part: near the boundary of W, two dense products with W,
+        # or reading one triangle, can lose all accuracy for a Hessian-scaled input
         rmul!(w_aux, FU)
         lmul!(FU', w_aux)
         hermitianpart!(w_aux)
         @views prod_w = prod[3:end, j]
         smat_to_svec!(prod_w, w_aux, cone.rt2)
-        axpby!(c3, w, ζζvi, prod_w)
+        prod[1, j] = hypoperlog_u_entry(ζ, p, ϕ - d, c2, v * trY)
+    end
+
+    return prod
+end
+
+# the HypoPerLog roots with W = Uᴴ U in place of Diagonal(w): S whitens R to U⁻ᴴ R U⁻¹ and
+# L' takes U R Uᴴ + v p I, as inv_hess_prod! does, so p reaches L' through the identity
+# U W⁻¹ Uᴴ = I rather than through the rounded W⁻¹; under one rotation these are
+# W^(-1/2) R W^(-1/2) and W^(1/2) R W^(1/2)
+use_sqrt_hess_oracles(::Int, cone::HypoPerLogdetTri) = true
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::HypoPerLogdetTri,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    FU = cone.fact_W.U
+    d = cone.d
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζvi = inv(ζ + v)
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    x_aux = cone.mat3
+    w_aux = cone.mat4
+
+    @inbounds for j in 1:size(arr, 2)
+        q = arr[2, j]
+        @views svec_to_smat!(x_aux, arr[3:end, j], cone.rt2)
+        copytri!(x_aux, 'U', true)
+        # U⁻ᴴ R U⁻¹ is Hermitian, so it equals Xᴴ U⁻¹ for X = R U⁻¹; right solves avoid
+        # LinearAlgebra's slower path for a left solve by U' when U is diagonal
+        rdiv!(x_aux, FU)
+        adjoint!(w_aux, x_aux)
+        rdiv!(w_aux, FU)
+        prod[1, j] = (v * real(tr(w_aux)) + σ * q - arr[1, j]) / ζ
+        prod[2, j] = rtk * q
+        for i in 1:d
+            w_aux[i, i] = fma(-q, ζvi, real(w_aux[i, i]))
+        end
+        @views smat_to_svec!(prod[3:end, j], w_aux, cone.rt2)
+        @views prod[3:end, j] ./= rta
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::HypoPerLogdetTri,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    FU = cone.fact_W.U
+    d = cone.d
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζv = ζ + v
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    w_aux = cone.mat2
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @views svec_to_smat!(w_aux, arr[3:end, j], cone.rt2)
+        copytri!(w_aux, 'U', true)
+        rmul!(w_aux, FU')
+        lmul!(FU, w_aux)
+        vp = v * p
+        for i in 1:d
+            w_aux[i, i] += vp
+        end
+        prod[1, j] = -ζ * p
+        prod[2, j] = (fma(σ, p, arr[2, j]) + real(tr(w_aux)) / ζv) / rtk
+        @views smat_to_svec!(prod[3:end, j], w_aux, cone.rt2)
+        @views prod[3:end, j] .*= rta
     end
 
     return prod

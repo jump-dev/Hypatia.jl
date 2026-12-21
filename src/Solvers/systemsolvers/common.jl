@@ -222,3 +222,25 @@ end
 function dot_obj(model::Models.Model, point::Point)
     return dot(model.c, point.x) + dot(model.b, point.y) + dot(model.h, point.z)
 end
+
+# Every stored entry in the block's rows belongs to the Hessian. CSC rows are sorted,
+# and Hessian blocks are at the bottom of their columns, except for a possible
+# scalar row in the reduced nonsymmetric system.
+function set_hess_block!(
+    op,
+    lhs::SparseMatrixCSC,
+    row_offset::Int,
+    col_offset::Int,
+    H::AbstractMatrix,
+)
+    vals, rows = nonzeros(lhs), rowvals(lhs)
+    for j in axes(H, 2)
+        for idx in Iterators.reverse(nzrange(lhs, col_offset + j))
+            i = rows[idx] - row_offset
+            i > size(H, 1) && continue
+            i < 1 && break
+            vals[idx] = op(H[i, j])
+        end
+    end
+    return
+end
