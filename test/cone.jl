@@ -801,26 +801,46 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
 
-    # many tied binding entries at relative gap eps^(3/4): the gradient's first entry
-    # sums large, nearly equal terms, and the proximity at the dual point -g is about 0
+    # many tied binding entries near the boundary: the first entries of the gradient, Hessian,
+    # its product and the third derivative sum large, nearly equal terms; the dual point is
+    # the rounded -g, checked to be dual feasible, so its proximity is about 0
     dw = 600
     w = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), ones(R, dw))
-    point = vcat(1 + eps(T)^(T(3) / 4), w)
+    point = vcat(1 + (T == Float64 ? T(1e-12) : T(2e-3)), w)
     RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
-    g_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
-        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
-        Cones.setup_data!(cone_big)
-        Cones.load_point(cone_big, big.(point))
-        @test Cones.is_feas(cone_big)
-        return copy(Cones.grad(cone_big))
-    end
+    (g_big, Hx_big, T3x_big, dual_feas) =
+        setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            g_big = copy(Cones.grad(cone_big))
+            Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+            Hx_big = Cones.hess_prod!(zero(g_big), big.(point), cone_big)
+            T3x_big = copy(Cones.dder3(cone_big, big.(point)))
+            return (g_big, Hx_big, T3x_big, Cones.is_dual_feas(cone_big))
+        end
+    @test dual_feas
     cone = C(length(point))
     Cones.setup_data!(cone)
     Cones.load_point(cone, point)
     Cones.load_dual_point(cone, -T.(g_big))
     @test Cones.is_feas(cone)
     @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
+    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 64 * eps(T)
+    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 64 * eps(T)
     @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+    # the stored Hessian's quadratic form x'Hx = ν, evaluated exactly to isolate the rounding
+    # of its entries, at a gap where that rounding leaves a few percent
+    point[1] = 1 + 27 * sqrt(eps(T)) / 4
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    xHx = setprecision(BigFloat, 4 * precision(T)) do
+        return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
+    end
+    @test xHx ≈ Cones.get_nu(cone) rtol = T(0.05)
 
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
