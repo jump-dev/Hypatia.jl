@@ -294,19 +294,7 @@ include(joinpath(@__DIR__, "moicones.jl"))
                 MOI.ObjectiveBound,
             ],
         )
-        MOI.Test.runtests(
-            model,
-            config,
-            include = includes,
-            exclude = vcat(
-                excludes,
-                String[
-                    # TODO(odow): unexpected failure, probably in the bridge layer
-                    "test_model_UpperBoundAlreadySet",
-                    "test_model_LowerBoundAlreadySet",
-                ],
-            ),
-        )
+        MOI.Test.runtests(model, config, include = includes, exclude = excludes)
         MOI.Test.runtests(model, config, test_module = LRO.Test)
     end
 end;
