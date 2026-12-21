@@ -16,8 +16,6 @@ import LinearAlgebra.BlasReal
 using SparseArrays
 import LinearMaps
 import GenericLinearAlgebra.svdvals
-import GenericLinearAlgebra.eigvals
-import GenericLinearAlgebra.eigen
 import DynamicPolynomials
 import Hypatia
 import Hypatia.PolyUtils
@@ -795,12 +793,12 @@ function linmatrixineq1(T; options...)
         G[1, 1] = -1
         h = T[0, 2]
         A_1_half = rand(R, side, side)
-        A_1 = Hermitian(A_1_half * A_1_half' + 2I)
+        A_1 = A_1_half * A_1_half' + 2I
         F = eigen(A_1)
         val_1 = F.values[end]
         vec_1 = F.vectors[:, end]
-        As = [A_1, Hermitian(-vec_1 * vec_1')]
-        cones = Cone{T}[Cones.LinMatrixIneq{T}(As)]
+        As = [A_1, -vec_1 * vec_1']
+        cones = Cone{T}[Cones.LinMatrixIneq{T, R}(As)]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
         @test r.status == Solvers.Optimal
@@ -812,22 +810,20 @@ end
 function linmatrixineq2(T; options...)
     tol = test_tol(T)
     Random.seed!(1)
-    CT = Complex{T}
-    for Rs in [[T, T], [CT, CT], [T, CT, T], [CT, T, T]]
-        dim = length(Rs)
+    for R in (T, Complex{T}), dim in (2, 3)
         c = ones(T, dim - 1)
         A = zeros(T, 0, dim - 1)
         b = T[]
         G = vcat(spzeros(T, 1, dim - 1), sparse(-one(T) * I, dim - 1, dim - 1))
         h = zeros(T, dim)
         h[1] = 1
-        As = Hermitian[]
-        for R in Rs
+        As = Matrix{R}[]
+        for _ in 1:dim
             A_half = rand(R, 3, 3)
-            push!(As, Hermitian(A_half * A_half'))
+            push!(As, A_half * A_half')
         end
         As[1] += I
-        cones = Cone{T}[Cones.LinMatrixIneq{T}(As)]
+        cones = Cone{T}[Cones.LinMatrixIneq{T, R}(As)]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
         @test r.status == Solvers.Optimal
@@ -836,30 +832,14 @@ function linmatrixineq2(T; options...)
 end
 
 function linmatrixineq3(T; options...)
-    dense1 = [1 0; 0 1]
-    dense2 = [1 0; 0 -1]
+    dense1 = T[1 0; 0 1]
+    dense2 = T[1 0; 0 -1]
     sparse1 = sparse(dense1)
     sparse2 = sparse(dense2)
-    diag1 = Diagonal([1, 1])
-    diag2 = Diagonal([1, -1])
 
-    # not all combinations work due to missing methods in LinearAlgebra
-    As_list = [
-        [dense1, dense2],
-        # [dense1, sparse2],
-        [dense1, diag2],
-        # [sparse1, dense2],
-        [sparse1, sparse2],
-        # [sparse1, diag2],
-        [diag1, dense2],
-        # [diag1, sparse2],
-        # [diag1, diag2],
-        [I, dense2],
-        # [I, sparse2],
-        # [I, diag2],
-    ]
+    As_list = [[dense1, dense2], [sparse1, sparse2]]
 
-    for As in As_list
+    for As in As_list, R in (T, Complex{T})
         if !(T <: BlasReal) && any(a -> a isa SparseMatrixCSC, As)
             continue # can only use sparse with BlasReal
         end
@@ -870,7 +850,7 @@ function linmatrixineq3(T; options...)
         G = zeros(T, 2, 1)
         G[1, 1] = -1
         h = T[0, -1]
-        cones = Cone{T}[Cones.LinMatrixIneq{T}(As)]
+        cones = Cone{T}[Cones.LinMatrixIneq{T, R}([R.(A_i) for A_i in As])]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
         @test r.status == Solvers.Optimal
@@ -2946,6 +2926,26 @@ function modify1(T; options...)
     @test r.x ≈ [-1, 3] atol = tol rtol = tol
     @test iszero(solver.time_rescale)
     @test iszero(solver.time_loadsys)
+
+    # modify a newly loaded model before solving it
+    A = Matrix{T}(I, 2, 2)
+    Solvers.load(solver, Hypatia.Models.Model{T}(c, A, T[1, 1], G, h, cones))
+    b = T[2, 3]
+    Solvers.modify_b(solver, b)
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ b atol = tol rtol = tol
 end
 
 function modify2(T; options...)
@@ -2982,4 +2982,155 @@ function modify2(T; options...)
     @test norm(r.z) ≈ 0 atol = tol rtol = tol
     @test iszero(solver.time_rescale)
     @test iszero(solver.time_loadsys)
+end
+
+function modify3(T; options...)
+    # sparse QR of A' permutes the rows of A', so the variables are permuted;
+    # the known optimal value is -dot(b, y_opt)
+    tol = test_tol(T)
+    A = T[
+        0 1 0 1 1 0
+        1 0 1 0 0 1
+        0 1 1 0 1 0
+    ]
+    x_opt = T[1, 1, 1, 0, 0, 0]
+    y_opt = T[1, -2, 1]
+    z_opt = T[0, 0, 0, 1, 2, 3]
+    b = A * x_opt
+    c = z_opt - A' * y_opt
+    G = Matrix{T}(-I, 6, 6)
+    h = zeros(T, 6)
+    if T <: BlasReal
+        A = sparse(A)
+        G = sparse(G)
+    end
+    cones = Cone{T}[Cones.Nonnegative{T}(6)]
+
+    r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ -dot(b, y_opt) atol = tol rtol = tol
+    solver = r.solver
+
+    # doubling c doubles the optimal value
+    c = 2 * c
+    Solvers.modify_c(solver, c)
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ -2 * dot(b, y_opt) atol = tol rtol = tol
+    @test iszero(solver.time_rescale)
+    @test iszero(solver.time_loadsys)
+end
+
+function modify4(T; options...)
+    # the second equality is dependent, and consistent only if b[1] == b[2]
+    tol = test_tol(T)
+    c = T[0, 1]
+    A = T[1 0; 1 0]
+    b = T[1, 1]
+    G = SparseMatrixCSC(-one(T) * I, 2, 2)
+    h = zeros(T, 2)
+    cones = Cone{T}[Cones.Nonnegative{T}(2)]
+
+    r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ [1, 0] atol = tol rtol = tol
+    solver = r.solver
+
+    b = T[1, 2]
+    Solvers.modify_b(solver, [2], [b[2]])
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.PrimalInconsistent
+
+    b = T[2, 2]
+    Solvers.modify_b(solver, b)
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ [2, 0] atol = tol rtol = tol
+end
+
+function modify5(T; options...)
+    # the third column duplicates the first, so the problem is bounded only if c[1] == c[3]
+    tol = test_tol(T)
+    c = T[1, 2, 1]
+    A = T[1 1 1]
+    b = T[1]
+    G = SparseMatrixCSC(T[-1 0 -1; 0 -1 0])
+    h = zeros(T, 2)
+    cones = Cone{T}[Cones.Nonnegative{T}(2)]
+
+    r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ 1 atol = tol rtol = tol
+    solver = r.solver
+
+    c = T[1, 2, 2]
+    Solvers.modify_c(solver, [3], [c[3]])
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.DualInconsistent
+
+    c = T[2, 1, 2]
+    Solvers.modify_c(solver, c)
+    @test Solvers.get_status(solver) == Solvers.Modified
+    r = build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        solver = solver,
+        already_loaded = true,
+        options...,
+    )
+    @test r.status == Solvers.Optimal
+    @test r.primal_obj ≈ 1 atol = tol rtol = tol
 end

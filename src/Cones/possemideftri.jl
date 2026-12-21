@@ -38,7 +38,7 @@ mutable struct PosSemidefTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     mat3::Matrix{R}
     mat4::Matrix{R}
     inv_mat::Matrix{R}
-    fact_mat::Cholesky{R}
+    fact_mat::Cholesky{R, Matrix{R}}
 
     function PosSemidefTri{T, R}(dim::Int) where {T <: Real, R <: RealOrComplex{T}}
         @assert dim >= 1
@@ -140,6 +140,9 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::PosSemi
         copytri!(cone.mat4, 'U', true)
         rdiv!(cone.mat4, cone.fact_mat)
         ldiv!(cone.fact_mat, cone.mat4)
+        # reading only one triangle turns the skew part of the rounding error into an
+        # error up to cond(X) times larger in the local norm
+        hermitianpart!(cone.mat4)
         smat_to_svec!(view(prod, :, i), cone.mat4, cone.rt2)
     end
 
@@ -151,8 +154,15 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Pos
 
     @inbounds for i in 1:size(arr, 2)
         svec_to_smat!(cone.mat4, view(arr, :, i), cone.rt2)
-        mul!(cone.mat3, Hermitian(cone.mat4, :U), cone.mat)
-        mul!(cone.mat4, Hermitian(cone.mat, :U), cone.mat3)
+        copytri!(cone.mat4, 'U', true)
+        # X R X as Uᴴ (U R Uᴴ) U, then the Hermitian part: near the boundary of X, two
+        # dense products with X, or reading one triangle, can lose all accuracy for a
+        # Hessian-scaled input (relative error ≥ 1 in the local norm ‖z‖_H = √(z'Hz))
+        rmul!(cone.mat4, cone.fact_mat.U')
+        lmul!(cone.fact_mat.U, cone.mat4)
+        rmul!(cone.mat4, cone.fact_mat.U)
+        lmul!(cone.fact_mat.U', cone.mat4)
+        hermitianpart!(cone.mat4)
         smat_to_svec!(view(prod, :, i), cone.mat4, cone.rt2)
     end
 
@@ -201,4 +211,8 @@ function dder3(cone::PosSemidefTri, dir::AbstractVector)
     smat_to_svec!(cone.dder3, cone.mat3, cone.rt2)
 
     return cone.dder3
+end
+
+function pretty_name(cone::PosSemidefTri)
+    return (cone.is_complex ? "complex " : "real ") * "positive semidefinite"
 end

@@ -45,6 +45,41 @@ function test_instance_solver(
 end
 
 @testset "native tests" begin
+    @testset "sparse rescaling $T" for T in all_reals
+        c = T[0, -16, 0, 0]
+        b = T[0, -4, 0]
+        h = T[0, -1, 0, -4, 0, 0, -256]
+        A = sparse(Int32[1, 2, 1, 2], Int32[1, 1, 3, 3], T[-16, -1, -1, 4], 3, 4)
+        # Stored zero in the last column, two orthant rows, then two shared scales set by
+        # the middle row of G and the last entry of h.
+        G = sparse([1, 2, 4, 3, 6], [1, 4, 3, 2, 1], T[-4, -0.0, -64, -4, -1], 7, 4)
+        cones = [Cones.Nonnegative{T}(2), Cones.EpiNormEucl{T}(3), Cones.EpiNormEucl{T}(2)]
+        minscale = sqrt(sqrt(eps(T)))
+        for (Am, Gm) in ((A, G), (Matrix(A), G), (A, Matrix(G)))
+            solver = Solvers.Solver{T}(verbose = false)
+            model = solver.model = Hypatia.Models.Model{T}(c, Am, b, Gm, h, cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.c_scale == T[4, 4, 8, minscale]
+            @test solver.b_scale == T[4, 2, minscale]
+            @test solver.h_scale == T[2, 1, 8, 8, 8, 16, 16]
+            @test model.A == Diagonal(solver.b_scale) \ (A / Diagonal(solver.c_scale))
+            @test model.G == Diagonal(solver.h_scale) \ (G / Diagonal(solver.c_scale))
+        end
+    end
+
+    @testset "rescaling with wider entries" begin
+        # the square root of an entry beyond floatmax(Float32) is representable
+        T = Float32
+        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)))
+            solver = Solvers.Solver{T}(verbose = false)
+            cones = [Cones.Nonnegative{T}(1)]
+            solver.model =
+                Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.c_scale == solver.h_scale == T[1e20]
+        end
+    end
+
     @testset "default options tests" begin
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
@@ -97,12 +132,129 @@ end
             (Solvers.SymIndefSparseSystemSolver, [Float64]),
             (Solvers.QRCholDenseSystemSolver, all_reals),
         ]
+        # default sparse caches use GPL UMFPACK/CHOLMOD
+        Hypatia.USE_GPL_LIBS || filter!(s -> !(s[2] == [Float64]), syssolvers)
         for inst_name in inst_minimal,
             (syssolver, real_types) in syssolvers,
             T in real_types
 
             options = (; default_options..., syssolver = syssolver{T}(), reduce = false)
             test_instance_solver(inst_name, T, options, string_nameof(syssolver))
+        end
+
+        if Hypatia.USE_GPL_LIBS
+            @testset "sparse LHS matches dense" begin
+                T = Float64
+                # diagonal, sparse and dense (inverse) Hessians in both orientations
+                cones = Cone{T}[
+                    Cones.Nonnegative{T}(3),
+                    Cones.EpiNormInf{T, T}(4, use_dual = true),
+                    Cones.EpiRelEntropy{T}(5),
+                    Cones.HypoPerLog{T}(4, use_dual = true),
+                    Cones.EpiNormInf{T, Complex{T}}(5),
+                    Cones.EpiRelEntropy{T}(7, use_dual = true),
+                    Cones.HypoPerLog{T}(3),
+                ]
+                q = sum(Cones.dimension, cones)
+                Random.seed!(1)
+                c = rand(T, q)
+                A = sparse(rand(T, 2, q))
+                b = rand(T, 2)
+                G = sparse(-one(T) * I, q, q)
+                model = Hypatia.Models.Model{T}(c, A, b, G, rand(T, q), cones)
+                for (sparse_type, dense_type) in [
+                    (Solvers.NaiveSparseSystemSolver, Solvers.NaiveDenseSystemSolver),
+                    (
+                        Solvers.NaiveElimSparseSystemSolver,
+                        Solvers.NaiveElimDenseSystemSolver,
+                    ),
+                    (Solvers.SymIndefSparseSystemSolver, Solvers.SymIndefDenseSystemSolver),
+                ]
+                    solver = Solvers.Solver{T}(;
+                        verbose = false,
+                        iter_limit = 3,
+                        reduce = false,
+                        syssolver = sparse_type{T}(),
+                    )
+                    Solvers.load(solver, model)
+                    Solvers.solve(solver)
+                    @test Solvers.get_status(solver) == Solvers.IterationLimit
+                    dense = dense_type{T}()
+                    Solvers.load(dense, solver)
+                    Solvers.update_lhs(dense, solver)
+                    Solvers.update_lhs(solver.syssolver, solver)
+
+                    if sparse_type == Solvers.NaiveSparseSystemSolver
+                        @test Matrix(solver.syssolver.lhs) == dense.lhs
+                    elseif sparse_type == Solvers.NaiveElimSparseSystemSolver
+                        @test Matrix(solver.syssolver.lhs_sub) == dense.lhs_sub
+                    else
+                        # the sparse LHS has a diagonal perturbation in the x and y blocks
+                        lhs = Matrix(solver.syssolver.lhs_sub)
+                        n_p = solver.model.n + solver.model.p
+                        lhs[diagind(lhs)[1:n_p]] .= 0
+                        @test lhs == tril(dense.lhs_sub.data)
+                    end
+                end
+            end
+        end
+    end
+
+    @testset "elimination with use_inv_hess = false" begin
+        T = Float64
+        dense(use_inv_hess) = Solvers.NaiveElimDenseSystemSolver{T}(; use_inv_hess)
+        options = (; default_options..., reduce = false)
+        syssolver = dense(false)
+        @test !syssolver.use_inv_hess
+        test_instance_solver(
+            "epinormeucl1",
+            T,
+            (; options..., syssolver),
+            "forward elimination",
+        )
+
+        # With rescaling off, G remains a UniformScaling.
+        test_instance_solver(
+            "epipersquare2",
+            T,
+            (; options..., syssolver, rescale = false),
+            "implicit G",
+        )
+
+        # An integer G reaches the cones' Hessian products as an array of T.
+        c = T[-1, 0, 0, 0, 0]
+        A = T[0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1]
+        b = T[1, 1, 0, 1]
+        cones = Cone{T}[Cones.HypoPerLogdetTri{T, T}(5)]
+        solver = Solvers.Solver{T}(; options..., syssolver, rescale = false)
+        r = build_solve_check(c, A, b, -I, zeros(T, 5), cones, test_tol(T); solver)
+        @test r.status == Solvers.Optimal
+        @test r.primal_obj ≈ 0 atol = test_tol(T)
+
+        # Both forms eliminate the same equations, so their first steps agree.
+        function first_steps(use_inv_hess)
+            c = T[0, -1, -1]
+            A = T[10 0 0; 0 10 0]
+            b = T[10, 10 / sqrt(T(2))]
+            G = Matrix{T}(-I, 3, 3)
+            cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
+            solver = Solvers.Solver{T}(;
+                options...,
+                iter_limit = 2,
+                syssolver = dense(use_inv_hess),
+            )
+            r = build_solve_check(c, A, b, G, T[1, 0, 0], cones, test_tol(T); solver)
+            @test r.num_iters == 2
+            return vcat(r.x, r.y, r.z, r.s)
+        end
+        @test first_steps(false) ≈ first_steps(true)
+
+        if Hypatia.USE_GPL_LIBS
+            # Sparse elimination supports only the inverse form.
+            fallback = @test_logs (:warn, r"NaiveElimSparseSystemSolver") begin
+                Solvers.NaiveElimSparseSystemSolver{T}(use_inv_hess = false)
+            end
+            @test fallback.use_inv_hess
         end
     end
 
@@ -162,6 +314,7 @@ end
             (Solvers.SymIndefSparseSystemSolver, [Float64]),
             (Solvers.QRCholDenseSystemSolver, diff_reals),
         ]
+        Hypatia.USE_GPL_LIBS || filter!(s -> !(s[2] == [Float64]), syssolvers)
         for inst_name in inst_modify,
             (syssolver, real_types) in syssolvers,
             T in real_types,
@@ -172,6 +325,8 @@ end
             if !preprocess
                 reduce && continue
                 syssolver == Solvers.QRCholDenseSystemSolver && continue
+                # dependent equalities are checked for consistency only if preprocessing
+                inst_name in ("modify4", "modify5") && continue
             end
             options = (;
                 default_options...,

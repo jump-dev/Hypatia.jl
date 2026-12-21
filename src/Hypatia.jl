@@ -13,22 +13,28 @@ module Hypatia
 using DocStringExtensions
 const RealOrComplex{T <: Real} = Union{T, Complex{T}}
 
+function _get_version()
+    project = joinpath(@__DIR__, "../Project.toml")
+    versionline = ""
+    for line in eachline(project)
+        if startswith(line, "version")
+            versionline *= line
+            break
+        end
+    end
+    return strip(split(versionline, "=")[2], (' ', '\"'))
+end
+
+const HYPATIA_VERSION = _get_version()
+
+# UMFPACK, CHOLMOD, and SPQR are GPL and absent from Julia builds with USE_GPL_LIBS=0
+const USE_GPL_LIBS = Base.USE_GPL_LIBS
+
 # linear algebra helpers
 using LinearAlgebra
 using GenericLinearAlgebra
 include("linearalgebra/dense.jl")
 include("linearalgebra/sparse.jl")
-
-# optional dependencies using Requires.jl
-import Requires
-function __init__()
-    Requires.@require Pardiso = "46dd5b70-b6fb-5a00-ae2d-e8fea33afaf2" include(
-        "linearalgebra/Pardiso.jl",
-    )
-    Requires.@require HSL = "34c5aeac-e683-54a6-a0e9-6e0fdc586c50" include(
-        "linearalgebra/HSL.jl",
-    )
-end
 
 # submodules
 include("PolyUtils/PolyUtils.jl")
@@ -44,9 +50,10 @@ const VI = MOI.VariableIndex
 const SAF = MOI.ScalarAffineFunction
 const VV = MOI.VectorOfVariables
 const VAF = MOI.VectorAffineFunction
+import LowRankOpt as LRO
 include("MathOptInterface/MOICones.jl")
 include("MathOptInterface/cones.jl")
-include("MathOptInterface/transform.jl")
+include("MathOptInterface/bridges.jl")
 include("MathOptInterface/wrapper.jl")
 
 end

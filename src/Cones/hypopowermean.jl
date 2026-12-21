@@ -8,8 +8,8 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 """
 $(TYPEDEF)
 
-Hypograph of weighted power mean cone parametrized by powers `α` in the unit
-simplex.
+Hypograph of weighted power mean cone parametrized by positive powers `α`
+(divided by their sum).
 
     $(FUNCTIONNAME){T}(α::Vector{T}, use_dual::Bool = false)
 """
@@ -44,11 +44,11 @@ mutable struct HypoPowerMean{T <: Real} <: Cone{T}
         dim = length(α) + 1
         @assert dim >= 2
         @assert all(ai > 0 for ai in α)
-        @assert sum(α) ≈ 1
+        @assert 0 < sum(α) < Inf
         cone = new{T}()
         cone.use_dual_barrier = use_dual
         cone.dim = dim
-        cone.α = α
+        cone.α = α ./ sum(α)
         return cone
     end
 end
@@ -67,7 +67,7 @@ function set_initial_point!(
 ) where {T <: Real}
     # get closed form central ray if all powers are equal, else use fitting
     d = cone.dim - 1
-    if all(isequal(inv(T(d))), cone.α)
+    if allequal(cone.α)
         (u, w) = get_central_ray_hypogeomean(T, d)
     else
         (u, w) = get_central_ray_hypopowermean(cone.α)
@@ -195,7 +195,8 @@ function update_inv_hess(cone::HypoPowerMean)
 
     @. tempw1 = 1 + α * ζiϕ
     s1 = sum(abs2(α_i) / t_i for (α_i, t_i) in zip(α, tempw1))
-    s2 = 1 - ζiϕ * s1
+    # equals 1 - ζiϕ * s1, without its cancellation near the boundary
+    s2 = sum(α_i / t_i for (α_i, t_i) in zip(α, tempw1))
     ϕs2i = ϕ / s2
     Hi11 = (ϕ - u)^2 + s1 * ϕ * ϕs2i
     @. tempw2 = w / tempw1
@@ -220,6 +221,8 @@ function inv_hess_prod!(
     @assert cone.grad_updated
     u = cone.point[1]
     @views w = cone.point[2:end]
+    g1 = cone.grad[1]
+    @views gw = cone.grad[2:end]
     ϕ = cone.ϕ
     ζiϕ = ϕ / cone.ζ
     tempw1 = cone.tempw1
@@ -227,23 +230,73 @@ function inv_hess_prod!(
     α = cone.α
 
     @. tempw1 = 1 + α * ζiϕ
-    s1 = sum(abs2(α_i) / t_i for (α_i, t_i) in zip(α, tempw1))
-    s2 = 1 - ζiϕ * s1
+    # equals 1 - ζiϕ * sum(abs2.(α) ./ tempw1), without its cancellation near the boundary
+    s2 = sum(α_i / t_i for (α_i, t_i) in zip(α, tempw1))
     ϕs2i = ϕ / s2
-    Hi11 = (ϕ - u)^2 + s1 * ϕ * ϕs2i
-    @. tempw2 = w / tempw1
-    @. tempw1 = α * tempw2
-    @. tempw2 *= w
+    @. tempw1 = α * w / tempw1
 
+    # cancel against the gradient (q = λ = 1 for arr = g) before dividing by s2
     @inbounds for j in 1:size(arr, 2)
-        p = arr[1, j]
         @views r = arr[2:end, j]
-        s3 = dot(r, tempw1)
-        prod[1, j] = Hi11 * p + ϕs2i * s3
-        cj = ϕs2i * (p + s3 / cone.ζ)
-        @. prod[2:end, j] = cj * tempw1 + r * tempw2
+        λ = arr[1, j] / g1
+        @. tempw2 = r / gw
+        e = sum(α_i * (q_i - λ) for (α_i, q_i) in zip(α, tempw2))
+        prod[1, j] = -λ * u - ϕs2i * e
+        @. prod[2:end, j] = -w * tempw2 - (ζiϕ * e / s2) * tempw1
     end
 
+    return prod
+end
+
+use_sqrt_hess_oracles(::Int, cone::HypoPowerMean) = true
+
+# F = -log(ϕ - u) - Σ log w with ϕ = Π w^α and ζ = ϕ - u:
+# S (p, q) = ((ϕ α'(q ./ w) - p) / ζ, R (q ./ w)) and
+# S⁻ᵀ (b, c) = (-ζ b, R⁻ᵀ (w .* c + b ϕ α)), with R the variance root for d = 1,
+# β = ϕ / ζ and D = 1 .+ β α
+_hypopowermean_D(cone::HypoPowerMean) = (@. cone.tempw2 = 1 + cone.ϕ / cone.ζ * cone.α)
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoPowerMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    @views w = cone.point[2:end]
+    (ϕ, u, α) = (cone.ϕ, cone.point[1], cone.α)
+    D = _hypopowermean_D(cone)
+    (σ2, e) = variance_root_data(α, true, D)
+    σ = sqrt(σ2)
+    @inbounds for j in 1:size(arr, 2)
+        a1 = arr[1, j]
+        @views prod_w = prod[2:end, j]
+        @views (ā, ā_lo, r) = _quotient_dot2!(prod_w, α, arr[2:end, j], w)
+        ā_lo -= ā * e
+        prod[1, j] = _slack_quotient(ϕ, ā, a1, u, ā_lo + r)
+        variance_root_prod!(prod_w, prod_w, (ā, ā_lo), true, D, σ)
+    end
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::HypoPowerMean{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    @views w = cone.point[2:end]
+    (ϕ, ζ, α) = (cone.ϕ, cone.ζ, cone.α)
+    D = _hypopowermean_D(cone)
+    σ = sqrt(first(variance_root_data(α, true, D)))
+    @inbounds for j in 1:size(arr, 2)
+        b = arr[1, j]
+        # Σ (w .* c + b ϕ α) = ϕ b + w'c, read before prod overwrites arr
+        @views sumb = first(_dot2(w, arr[2:end, j], ϕ, b))
+        @views prod_w = prod[2:end, j]
+        @views @. prod_w = w * arr[2:end, j] + b * ϕ * α
+        variance_root_inv_adj!(prod_w, prod_w, sumb, α, true, D, σ)
+        prod[1, j] = -ζ * b
+    end
     return prod
 end
 
@@ -273,27 +326,29 @@ function dder3(cone::HypoPowerMean{T}, dir::AbstractVector{T}) where {T <: Real}
     return dder3
 end
 
-# see analysis in
-# https://github.com/lkapelevich/HypatiaSupplements.jl/tree/master/centralpoints
-function get_central_ray_hypopowermean(α::Vector{T}) where {T <: Real}
-    d = length(α)
-    # predict w given α and d
-    w = zeros(T, d)
-    if d == 1
-        w .= 1.306563
-    elseif d == 2
-        @. w = 1.0049885 + 0.2986276 * α
-    elseif d <= 5
-        @. w = 1.0040142949 - 0.0004885108 * d + 0.3016645951 * α
-    elseif d <= 20
-        @. w = 1.001168 - 4.547017e-05 * d + 3.032880e-01 * α
-    elseif d <= 100
-        @. w = 1.000069 - 5.469926e-07 * d + 3.074084e-01 * α
-    else
-        @. w = 1 + 3.086535e-01 * α
+function get_central_ray_hypopowermean(α::Vector{T}) where {T <: AbstractFloat}
+    s = (√T(5) - 1) / 2
+    tol = sqrt(eps(T))
+    maxiter = 2ceil(log2(-log2(tol)))
+    counter = 0
+    while counter < maxiter
+        counter += 1
+        step = _newton_ratio_powermean(s, α)
+        s -= step
+        if abs(step) < tol
+            break
+        end
     end
-    # get u in closed form from w
-    p = exp(sum(α_i * log(w_i) for (α_i, w_i) in zip(α, w)))
-    u = p - p / d * sum(α_i / (abs2(w_i) - 1) for (α_i, w_i) in zip(α, w))
+    counter == maxiter && error("Failed to compute initial point.")
+    u = -√(1 - s)
+    w = sqrt.(s .* α .+ 1)
     return (u, w)
 end
+
+function _newton_ratio_powermean(s, α)
+    logf = 2log(s) - log(1 - s) - sum(αi * log(αi * s + 1) for αi in α)
+    dlogf = 2 / s + 1 / (1 - s) - sum(αi^2 / (αi * s + 1) for αi in α)
+    return logf / dlogf
+end
+
+pretty_name(cone::HypoPowerMean) = (use_dual_barrier(cone) ? "dual " : "") * "power mean"

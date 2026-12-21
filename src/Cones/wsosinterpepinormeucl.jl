@@ -40,7 +40,7 @@ mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
     hess_fact::Factorization{T}
 
     mat::Vector{Matrix{T}}
-    matfact::Vector
+    matfact::Vector{Cholesky{T, Matrix{T}}}
     ΛLi_Λ::Vector{Vector{Matrix{T}}}
     Λ11::Vector{Matrix{T}}
     tempLL::Vector{Matrix{T}}
@@ -54,13 +54,13 @@ mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
     tempLRUR::Vector{Matrix{T}}
     tempUU::Matrix{T}
     ΛLiPs_edge::Vector{Vector{Matrix{T}}}
-    PΛiPs::Vector{Matrix{T}}
-    PΛiP_blocks_U::Vector
+    PΛiP_head::Matrix{T}
+    PΛiP_edge::Vector{Matrix{T}}
     Λ11LiP::Vector{Matrix{T}} # also equal to the block on the diagonal of ΛLiP
     matLiP::Vector{Matrix{T}} # also equal to block (1, 1) of ΛLiP
-    PΛ11iP::Vector{Matrix{T}}
-    Λfact::Vector
-    point_views::Vector
+    PΛ11iP::Matrix{T}
+    Λfact::Vector{Cholesky{T, Matrix{T}}}
+    point_views::Vector{SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}}
     Ps_times::Vector{Float64}
     Ps_order::Vector{Int}
 
@@ -91,7 +91,7 @@ function setup_extra_data!(cone::WSOSInterpEpiNormEucl{T}) where {T <: Real}
     K = length(Ps)
     Ls = [size(Pk, 2) for Pk in cone.Ps]
     cone.mat = [zeros(T, L, L) for L in Ls]
-    cone.matfact = Vector{Any}(undef, K)
+    cone.matfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
     cone.ΛLi_Λ = [[zeros(T, L, L) for _ in 1:(R - 1)] for L in Ls]
     cone.Λ11 = [zeros(T, L, L) for L in Ls]
     cone.tempLL = [zeros(T, L, L) for L in Ls]
@@ -106,14 +106,11 @@ function setup_extra_data!(cone::WSOSInterpEpiNormEucl{T}) where {T <: Real}
     cone.tempUU = zeros(T, U, U)
     cone.ΛLiPs_edge = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
     cone.matLiP = [zeros(T, L, U) for L in Ls]
-    cone.PΛiPs = [zeros(T, R * U, R * U) for _ in eachindex(Ls)]
+    cone.PΛiP_head = zeros(T, U, U)
+    cone.PΛiP_edge = [zeros(T, U, U) for _ in 1:(R - 1)]
     cone.Λ11LiP = [zeros(T, L, U) for L in Ls]
-    cone.PΛ11iP = [zeros(T, U, U) for _ in eachindex(Ps)]
-    cone.PΛiP_blocks_U = [
-        [view(PΛiPk, block_idxs(U, r), block_idxs(U, s)) for r in 1:R, s in 1:R] for
-        PΛiPk in cone.PΛiPs
-    ]
-    cone.Λfact = Vector{Any}(undef, K)
+    cone.PΛ11iP = zeros(T, U, U)
+    cone.Λfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
     cone.point_views = [view(cone.point, block_idxs(U, i)) for i in 1:R]
     cone.Ps_times = zeros(K)
     cone.Ps_order = collect(1:K)
@@ -232,69 +229,65 @@ function update_hess(cone::WSOSInterpEpiNormEucl)
     U = cone.U
     R = cone.R
     R2 = R - 2
-    UU = cone.tempUU
-    matfact = cone.matfact
+    G = cone.PΛ11iP
+    A = cone.PΛiP_head
+    B = cone.PΛiP_edge
+    C = cone.tempUU
 
     H .= 0
-    @inbounds for k in eachindex(cone.Ps)
-        PΛiPs = cone.PΛiP_blocks_U[k]
-        PΛ11iP = cone.PΛ11iP[k]
-        ΛLiP_edge = cone.ΛLiPs_edge[k]
-        matLiP = cone.matLiP[k]
-        Λ11LiP = cone.Λ11LiP[k]
+    @inbounds @views for k in eachindex(cone.Ps)
+        X = cone.matLiP[k]
+        Y = cone.ΛLiPs_edge[k]
+        Z = cone.Λ11LiP[k]
+        H00 = H[1:U, 1:U]
 
-        # prep PΛiPs
-        # P * inv(Λ_11) * P' for (1, 1) hessian block and adding to PΛiPs[r][r]
-        mul!(PΛ11iP, Λ11LiP', Λ11LiP)
-        # block-(1,1) is P * inv(mat) * P'
-        mul!(PΛiPs[1, 1], matLiP', matLiP)
-        # get all the PΛiPs that are in row one or on the diagonal
-        for r in 2:R
-            mul!(PΛiPs[r, 1], ΛLiP_edge[r - 1]', matLiP)
-            mul!(PΛiPs[r, r], ΛLiP_edge[r - 1]', ΛLiP_edge[r - 1])
-            @. PΛiPs[r, r] += PΛ11iP
-            for r2 in 2:(r - 1)
-                mul!(PΛiPs[r, r2], ΛLiP_edge[r - 1]', ΛLiP_edge[r2 - 1])
-            end
+        # P * inv(Λ) * P' has head block A = X' * X, edge-head blocks
+        # B[r - 1] = Y[r - 1]' * X and edge-edge blocks Y[r - 1]' * Y[s - 1],
+        # plus G = Z' * Z = P * inv(Λ_11) * P' on the edge diagonal
+        mul!(G, Z', Z)
+        mul!(A, X', X)
+        copytri!(A, 'L')
+        for j in 1:U, i in 1:j
+            H00[i, j] -= abs2(G[i, j]) * R2
         end
-        copytri!(cone.PΛiPs[k], 'L')
+        @. H00 += abs2(A)
 
-        for i in 1:U, k in 1:i
-            H[k, i] -= abs2(PΛ11iP[k, i]) * R2
-        end
-
-        @. @views H[1:U, 1:U] += abs2(PΛiPs[1, 1])
+        # form each edge-edge block C once and add its terms to every Hessian
+        # block that uses it; each block receives its terms in index order
         for r in 2:R
-            idxs = block_idxs(U, r)
-            for s in 1:(r - 1)
-                # block (1,1)
-                @. UU = abs2(PΛiPs[r, s])
-                @. @views H[1:U, 1:U] += UU
-                @. @views H[1:U, 1:U] += UU'
-                # blocks (1,r)
-                @. @views H[1:U, idxs] += PΛiPs[s, 1] * PΛiPs[s, r]
-            end
-            # block (1,1)
-            @. @views H[1:U, 1:U] += abs2(PΛiPs[r, r])
-            # blocks (1,r)
-            @. @views H[1:U, idxs] += PΛiPs[r, 1] * PΛiPs[r, r]
-            # blocks (1,r)
-            for s in (r + 1):R
-                @. @views H[1:U, idxs] += PΛiPs[s, 1] * PΛiPs[s, r]
+            Br = B[r - 1]
+            H0r = H[1:U, block_idxs(U, r)]
+            mul!(Br, Y[r - 1]', X)
+            for j in 1:U, i in 1:U
+                H00[i, j] += abs2(Br[i, j])
+                H00[i, j] += abs2(Br[j, i])
+                H0r[i, j] += A[i, j] * Br[j, i]
             end
 
-            # blocks (r, r2)
-            # for H[idxs, idxs], UU are symmetric
-            @. UU = PΛiPs[r, 1] * PΛiPs[r, 1]'
-            @. @views H[idxs, idxs] += UU
-            @. UU = PΛiPs[1, 1] * PΛiPs[r, r]
-            @. @views H[idxs, idxs] += UU
-            for r2 in (r + 1):R
-                idxs2 = block_idxs(U, r2)
-                @. UU = PΛiPs[r, 1] * PΛiPs[r2, 1]'
-                @. @views H[idxs, idxs2] += UU
-                @. UU = PΛiPs[1, 1] * PΛiPs[r2, r]'
-                @. @views H[idxs, idxs2] += UU
+            for s in 2:(r - 1)
+                Bs = B[s - 1]
+                H0s = H[1:U, block_idxs(U, s)]
+                Hsr = H[block_idxs(U, s), block_idxs(U, r)]
+                mul!(C, Y[r - 1]', Y[s - 1])
+                for j in 1:U, i in 1:U
+                    H00[i, j] += abs2(C[i, j])
+                    H00[i, j] += abs2(C[j, i])
+                    H0r[i, j] += Bs[i, j] * C[j, i]
+                    H0s[i, j] += Br[i, j] * C[i, j]
+                    Hsr[i, j] += Bs[i, j] * Br[j, i]
+                    Hsr[i, j] += A[i, j] * C[j, i]
+                end
+            end
+
+            Hrr = H[block_idxs(U, r), block_idxs(U, r)]
+            mul!(C, Y[r - 1]', Y[r - 1])
+            C .+= G
+            copytri!(C, 'L')
+            for j in 1:U, i in 1:U
+                H00[i, j] += abs2(C[i, j])
+                H0r[i, j] += Br[i, j] * C[i, j]
+                Hrr[i, j] += Br[i, j] * Br[j, i]
+                Hrr[i, j] += A[i, j] * C[i, j]
             end
         end
     end
@@ -305,7 +298,7 @@ function update_hess(cone::WSOSInterpEpiNormEucl)
 end
 
 function dder3(cone::WSOSInterpEpiNormEucl, dir::AbstractVector)
-    @assert cone.hess_updated
+    @assert cone.grad_updated
     dder3 = cone.dder3
     dder3 .= 0
     R = cone.R
@@ -405,4 +398,10 @@ function dder3(cone::WSOSInterpEpiNormEucl, dir::AbstractVector)
     end
 
     return dder3
+end
+
+function pretty_name(cone::WSOSInterpEpiNormEucl)
+    primalordual = !use_dual_barrier(cone) ? "dual " : ""
+    conename = "interpolant-basis weighted sum-of-squares polynomial Euclidean norm"
+    return primalordual * conename
 end

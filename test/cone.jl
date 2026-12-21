@@ -15,7 +15,6 @@ import Random.randn
 using LinearAlgebra
 using SparseArrays
 import ForwardDiff
-import GenericLinearAlgebra.eigen # needed by ForwardDiff currently for test_barrier
 import Hypatia
 import Hypatia.PolyUtils
 import Hypatia.Cones
@@ -27,6 +26,41 @@ function Random.randn(::Type{Complex{BigFloat}}, dims::Integer...)
     return Complex{BigFloat}.(randn(ComplexF64, dims...))
 end
 
+# a cone with fixed gradient and inverse Hessian action, to test check_numerics directly
+struct HomogeneityProbe <: Cones.Cone{Float64}
+    point::Vector{Float64}
+    vec1::Vector{Float64}
+    nu::Int
+    grad::Vector{Float64}
+    inv_hess_grad::Vector{Float64}
+end
+
+function HomogeneityProbe(g::Float64, Hg::Float64, x::Float64 = 1.0)
+    return HomogeneityProbe([x], [0.0], 1, [g], [Hg])
+end
+
+Cones.grad(cone::HomogeneityProbe) = cone.grad
+
+function Cones.inv_hess_prod!(
+    prod::AbstractVecOrMat,
+    ::AbstractVecOrMat,
+    cone::HomogeneityProbe,
+)
+    return copyto!(prod, cone.inv_hess_grad)
+end
+
+# a NaN homogeneity error must fail the check, not pass it
+function test_check_numerics()
+    @test Cones.check_numerics(HomogeneityProbe(-1.0, -1.0), 0.0, 0.0)
+    @test Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 0.5, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -2.0), 1.0, 0.5)
+    @test !Cones.check_numerics(HomogeneityProbe(NaN, -1.0), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, NaN), 1.0, 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -1.0, NaN), 1.0, 1.0)
+    return
+end
+
 # sanity check oracles
 function test_oracles(
     cone::Cones.Cone{T};
@@ -36,6 +70,8 @@ function test_oracles(
     init_only::Bool = false,
     init_tol::Real = tol,
 ) where {T <: Real}
+    @test Cones.pretty_name(cone) != @invoke Cones.pretty_name(cone::Cones.Cone)
+
     Random.seed!(1)
     dim = Cones.dimension(cone)
     Cones.setup_data!(cone)
@@ -85,6 +121,9 @@ function test_oracles(
     grad = Cones.grad(cone)
     @test dot(point, grad) ≈ -nu atol = tol rtol = tol
 
+    # bound from the initial point's Hessian factorization, before this point's Hessian
+    proxsqr_lb = Cones.proxsqr_lower_bound(cone, one(T))
+
     hess = Matrix(Cones.hess(cone))
     inv_hess = Matrix(Cones.inv_hess(cone))
     @test hess * inv_hess ≈ I atol = tol rtol = tol
@@ -100,6 +139,17 @@ function test_oracles(
     psi = dual_point + grad
     proxsqr = dot(psi, Cones.inv_hess_prod!(prod_vec, psi, cone))
     @test Cones.get_proxsqr(cone, one(T), false) ≈ proxsqr atol = tol rtol = tol
+
+    if isdefined(cone, :hess_fact)
+        @test 0 < proxsqr_lb <= proxsqr
+        # the Hessian factorization is now from this point, so the bound is tight, and the
+        # default margin keeps it below the proximity
+        @test Cones.proxsqr_lower_bound(cone, one(T)) <= proxsqr
+        proxsqr_lb = Cones.proxsqr_lower_bound(cone, one(T), zero(T))
+        @test proxsqr_lb ≈ proxsqr atol = tol rtol = tol
+    else
+        @test iszero(proxsqr_lb)
+    end
 
     if hasproperty(cone, :use_hess_prod_slow)
         Cones.update_use_hess_prod_slow(cone)
@@ -259,6 +309,73 @@ function show_time_alloc(
     return
 end
 
+# With slack ζ, the Hessian is ∇ζ ∇ζ' / ζ² plus a matrix with a zero row for u, so for
+# b = c ∇ζ / ζ the inverse Hessian satisfies b' H⁻¹ b = c², which the product must keep
+# although it sums terms of size 1 / ζ; for random b, H⁻¹ b must match a BigFloat solve in
+# the local norm √(e' H e), which covers the (v, w) block that the first check cannot see
+function test_slack_normal(
+    cone::Cones.Cone{T},
+    cone_big::Cones.Cone{BigFloat},
+    point::Vector{T},
+    normal::Vector{T},
+) where {T <: Real}
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    ζ = inv(abs(Cones.grad(cone)[1]))
+    @test ζ < 2 * sqrt(eps(T))
+
+    c = T(9) / 8
+    b = (c / ζ) * normal
+    @test dot(b, Cones.inv_hess_prod!(zero(b), b, cone)) ≈ c^2 rtol = eps(T)^(3 / 4)
+
+    bs = [randn(T, length(point)) for _ in 1:2]
+    prods = [Cones.inv_hess_prod!(zero(b), b, cone) for b in bs]
+    tol = 10 * sqrt(eps(T))
+    setprecision(BigFloat, 2 * precision(BigFloat)) do
+        H = big_hess(cone_big, point)
+        for (b, prod) in zip(bs, prods)
+            ref = H \ BigFloat.(b)
+            e = prod - ref
+            @test sqrt(dot(e, H * e) / dot(b, ref)) < tol
+        end
+    end
+    return
+end
+
+function big_hess(cone_big::Cones.Cone{BigFloat}, point::Vector{<:Real})
+    Cones.setup_data!(cone_big)
+    Cones.reset_data(cone_big)
+    Cones.load_point(cone_big, BigFloat.(point))
+    @test Cones.is_feas(cone_big)
+    Cones.grad(cone_big)
+    return Matrix(Symmetric(Cones.hess(cone_big), :U))
+end
+
+# at extreme but representable scales, the products must match the same oracles in
+# BigFloat, whose exponent range is far wider
+function test_oracle_range(
+    cone::Cones.Cone{T},
+    cone_big::Cones.Cone{BigFloat},
+    point::Vector{T},
+    dir::Vector{T},
+    oracles::Tuple,
+) where {T <: Real}
+    for (c, x) in ((cone, point), (cone_big, BigFloat.(point)))
+        Cones.setup_data!(c)
+        Cones.reset_data(c)
+        Cones.load_point(c, x)
+        @test Cones.is_feas(c)
+        Cones.grad(c)
+    end
+    for f in oracles
+        ref = T.(f(zeros(BigFloat, length(dir)), BigFloat.(dir), cone_big))
+        @test all(isapprox.(f(zero(dir), dir, cone), ref, rtol = sqrt(eps(T))))
+    end
+    return
+end
+
 function perturb_scale!(point::Vector{T}, noise::T, scale::T) where {T <: Real}
     if !iszero(noise)
         @. point += 2 * noise * rand(T) - noise
@@ -282,7 +399,7 @@ function new_vec(w::Vector, dw::Int, R::Type{Complex{T}}) where {T <: Real}
 end
 
 function new_herm(w::Vector, dW::Int, T::Type{<:Real})
-    W = similar(w, dW, dW)
+    W = zeros(eltype(w), dW, dW)
     Cones.svec_to_smat!(W, w, sqrt(T(2)))
     return Hermitian(W, :U)
 end
@@ -299,15 +416,21 @@ function rand_sppsd_pattern(dW::Int)
     return (row_idxs, col_idxs)
 end
 
-function rand_herms(ds::Int, Rd::Vector, T::Type{<:Real})
-    Ps = Vector{LinearAlgebra.HermOrSym{R, Matrix{R}} where {R <: RealOrComplex{T}}}(
-        undef,
-        length(Rd),
-    )
-    A_1_half = randn(Rd[1], ds, ds)
-    Ps[1] = Hermitian(A_1_half * A_1_half' + I, :U)
-    for i in 2:length(Rd)
-        Ps[i] = Hermitian(randn(Rd[i], ds, ds), :U)
+# svec of a random Hermitian matrix with smallest eigenvalue 1e-8
+function rand_herm_near_boundary(dW::Int, R::Type{<:RealOrComplex})
+    T = real(R)
+    W = new_herm(randn(T, Cones.svec_length(R, dW)), dW, R)
+    W += (T(1e-8) - eigmin(W)) * I
+    return Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, dW)), W, sqrt(T(2)))
+end
+
+function rand_herms(ds::Int, n::Int, R)
+    Ps = Vector{Matrix{R}}(undef, n)
+    A_1_half = randn(R, ds, ds)
+    Ps[1] = A_1_half * A_1_half' + I
+    for i in 2:n
+        temp = randn(R, ds, ds)
+        Ps[i] = temp + temp'
     end
     return Ps
 end
@@ -317,6 +440,223 @@ function rand_powers(T, d)
     α = rand(T, d) .+ 1
     α ./= sum(α)
     return α
+end
+
+# relative errors of the inverse Hessian oracles at point, against the BigFloat Hessian
+function inv_hess_errors(cone::Cones.Cone{T}, barrier::Function, point::Vector{T}) where {T}
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    r = randn(T, length(point))
+    x = big.(point)
+    chunk = ForwardDiff.Chunk{1}()
+    H = ForwardDiff.hessian(barrier, x, ForwardDiff.HessianConfig(barrier, x, chunk))
+    Hir = H \ big.(r)
+    relerr(x) = Float64(norm(x - Hir) / norm(Hir))
+    return (
+        relerr(Cones.inv_hess(cone) * r),
+        relerr(Cones.inv_hess_prod!(zero(r), r, cone)),
+    )
+end
+
+# relative errors in the local norms of hess_prod_slow!, inv_hess_prod! and dder3 at point,
+# along Hessian-scaled directions, against the BigFloat derivatives of the barrier
+function local_norm_errors(
+    cone::Cones.Cone{T},
+    barrier::Function,
+    point::Vector{T},
+) where {T}
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    if hasproperty(cone, :use_hess_prod_slow)
+        Cones.update_use_hess_prod_slow(cone)
+        cone.use_hess_prod_slow = true
+    end
+    x = big.(point)
+    # chunk size 1 compiles much faster than the default in BigFloat
+    chunk = ForwardDiff.Chunk{1}()
+    H = ForwardDiff.hessian(barrier, x, ForwardDiff.HessianConfig(barrier, x, chunk))
+    H_fact = cholesky(Symmetric(H))
+    z = T.(H_fact \ big.(randn(T, length(point))))
+    Hz = H * big.(z)
+    r = T.(H * big.(randn(T, length(point))))
+    Hir = H_fact \ big.(r)
+    grad(y) =
+        ForwardDiff.gradient(barrier, y, ForwardDiff.GradientConfig(barrier, y, chunk))
+    dir3(t) = ForwardDiff.derivative(s -> grad(x + s * z), t)
+    d3 = -ForwardDiff.derivative(dir3, zero(BigFloat)) / 2
+    dual_norm(v) = sqrt(dot(v, H_fact \ v))
+    local_norm(v) = sqrt(dot(v, H * v))
+    hess_err = dual_norm(Cones.hess_prod_slow!(zero(z), z, cone) - Hz) / dual_norm(Hz)
+    Hi_r = Cones.inv_hess_prod!(zero(r), r, cone)
+    inv_hess_err = local_norm(Hi_r - Hir) / local_norm(Hir)
+    dder3_err = dual_norm(Cones.dder3(cone, z) - d3) / dot(z, Hz)
+    return (
+        hess = Float64(hess_err),
+        inv_hess = Float64(inv_hess_err),
+        dder3 = Float64(dder3_err),
+    )
+end
+
+# load x into cone, checking that it is feasible and that the root oracles are used, even
+# for a single column; returns the gradient
+function load_root_point(cone::Cones.Cone, x)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    g = Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(1, cone)
+    return g
+end
+
+# near the boundary, the square root oracles keep logarithmic homogeneity:
+# |S x|² = x'Hx = ν and |S⁻ᵀ g|² = g'H⁻¹g = ν
+function test_sqrt_hess_homogeneity(cone::Cones.Cone{T}, point::Vector{T}) where {T}
+    g = load_root_point(cone, point)
+    nu = Cones.get_nu(cone)
+    tol = sqrt(eps(T))
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(point), point, cone)) ≈ nu rtol = tol
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(point), g, cone)) ≈ nu rtol = tol
+    return
+end
+
+# |S x/3|² = ν/9 where h ./ x does not divide exactly: at relative gap eps^(3/4) the forward
+# root keeps it to √eps only if its weighted mean carries the quotients' remainders
+function test_sqrt_hess_third(
+    cone::Cones.Cone{T},
+    point::Vector{T};
+    rtol = sqrt(eps(T)),
+) where {T}
+    load_root_point(cone, point)
+    h = point / 3
+    nu = Cones.get_nu(cone)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ nu / T(9) rtol = rtol
+    return
+end
+
+# |S⁻ᵀ g|² along the computed gradient at gap eps^(3/4), against g'H⁻¹g for the cone's
+# powers normalized to sum to 1
+function test_inv_sqrt_grad(cone::Cones.Cone{T}, cone_big, point::Vector{T}) where {T}
+    g = load_root_point(cone, point)
+    ref = big_quad_form(cone, cone_big, unit_powers(cone), point, g; inv = true)
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(g), g, cone)) ≈ ref rtol = sqrt(eps(T))
+    return
+end
+
+# 16000 equal Float32 powers, whose running sum's rounding errors are correlated over long
+# runs: the excess e of their sum over 1, alone and in α'(3, ..., 3) - 3 = 3 e
+function test_unit_mass_sums()
+    α = fill(inv(16000.0f0), 16000)
+    e = sum(big, α) - 1
+    @test Cones._sum_minus_one(α) ≈ e rtol = 1e-3
+    @test sum(big, Cones._dot2(α, fill(3.0f0, 16000))) - 3 ≈ 3e rtol = 1e-3
+    return
+end
+
+# a point with w = (s, 10⁵ s) for s = sqrt(floatmax), and h along w₁ where ϕ m is about
+# 10 floatmax although (ϕ m - p) / ζ = m is not
+function slack_overflow_witness(T::Type{<:Real})
+    s = sqrt(floatmax(T))
+    return (T[0, s, 100000 * s], T[0, floatmax(T) / 16, 0])
+end
+
+# at x = (-floatmax, c, c), where ζ = ϕ - u overflows although the roots do not, the energy
+# along h = (0, c, c) is 2 + (ϕ / ζ)² with ϕ / ζ < eps; embed maps (u, w) to the cone's point
+function test_slack_gap_overflow(cone::Cones.Cone{T}, embed = identity) where {T}
+    c = floatmax(T) * eps(T)
+    x = embed(T[-floatmax(T), c, c])
+    h = embed(T[0, c, c])
+    load_root_point(cone, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ 2
+    return
+end
+
+# the slack row along h = (9/16 floatmax, 0) at x = (-1/4, w) with ϕ = 3/8 and ζ = 5/8 is
+# -9/10 floatmax, although doubling p would overflow
+function test_slack_row_range(cone::Cones.Cone{T}, x) where {T}
+    load_root_point(cone, x)
+    h = zero(x)
+    h[1] = floatmax(T) / 16 * 9
+    @test Cones.sqrt_hess_prod!(zero(h), h, cone)[1] ≈ -floatmax(T) / 10 * 9
+    return
+end
+
+# |S h|² against a high-precision twin
+function test_sqrt_energy(
+    cone::Cones.Cone{T},
+    cone_big,
+    x,
+    h;
+    setpow! = identity,
+    rtol = cbrt(eps(T)),
+) where {T}
+    load_root_point(cone, x)
+    ref = big_quad_form(cone, cone_big, setpow!, x, h)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = rtol
+    return
+end
+
+# r'H r2, or r'H⁻¹r2 by a solve with H, at x for a BigFloat twin given the cone's powers
+# by setpow!, at a precision that covers the cancellation near the boundary
+function big_quad_form(
+    cone::Cones.Cone{T},
+    cone_big,
+    setpow!,
+    x,
+    r,
+    r2 = r;
+    inv = false,
+) where {T}
+    return setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        setpow!(cone_big)
+        Cones.load_point(cone_big, big.(x))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return dot(big.(r), inv ? H \ big.(r2) : H * big.(r2))
+    end
+end
+
+# the cone's rounded powers, which sum to 1 + e, normalized to sum to 1 in BigFloat
+unit_powers(cone) = (c -> (c.α .= big.(cone.α) ./ sum(big.(cone.α))))
+
+# the Gram entry (S a)'(S b) that QRChol forms, against a'Hb for the cone's unit-sum powers
+function test_sqrt_gram(cone::Cones.Cone{T}, cone_big, setpow!, x, a, b) where {T}
+    load_root_point(cone, x)
+    H(r, r2) = big_quad_form(cone, cone_big, setpow!, x, r, r2)
+    Sa = big.(Cones.sqrt_hess_prod!(zero(a), a, cone))
+    Sb = big.(Cones.sqrt_hess_prod!(zero(b), b, cone))
+    @test abs(dot(Sa, Sb) - H(a, b)) <= sqrt(eps(T) * H(a, a) * H(b, b))
+    return
+end
+
+# for HypoGeoMean and HypoRootdetTri near the boundary: |S h|² along h = x / 3 and |S⁻ᵀ r|²
+# along the gradient and a nearby b, against high-precision references for the exponent 1/d.
+# Each cancels in floating point without the forward root's radial removal and the inverse
+# root's compensated mean and centering
+function test_uniform_root_energies(cone::Cones.Cone{T}, cone_big, x) where {T}
+    g = load_root_point(cone, x)
+    h = x / 3
+    ref = big_quad_form(cone, cone_big, identity, x, h)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = 16 * eps(T)
+    # b: the gradient plus a small change orthogonal to x, so the mean part is unchanged
+    @views xw = x[2:end]
+    e = T.(sin.(1:length(xw)))
+    e -= dot(xw, e) / sum(abs2, xw) * xw
+    b = copy(g)
+    @views b[2:end] += sqrt(eps(T)) * norm(g[2:end]) / norm(e) * e
+    for r in (g, b)
+        ref = big_quad_form(cone, cone_big, identity, x, r; inv = true)
+        Sr = Cones.inv_sqrt_hess_prod!(zero(r), r, cone)
+        @test sum(abs2, Sr) ≈ ref rtol = 16 * eps(T)
+    end
+    return
 end
 
 # real Ps for WSOS cones, use unit box domain
@@ -363,7 +703,12 @@ end
 function test_barrier(C::Type{Cones.PosSemidefTri{T, R}}) where {T, R}
     dW = 3
     barrier(s) = -logdet_pd(Hermitian(new_herm(s, dW, R), :U))
-    return test_barrier(C(Cones.svec_length(R, dW)), barrier)
+    test_barrier(C(Cones.svec_length(R, dW)), barrier)
+    # near the boundary
+    Random.seed!(1)
+    point = rand_herm_near_boundary(dW, R)
+    @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    return
 end
 
 function show_time_alloc(C::Type{Cones.PosSemidefTri{T, R}}) where {T, R}
@@ -378,6 +723,14 @@ function test_oracles(C::Type{Cones.DoublyNonnegativeTri{T}}) where {T}
     for dW in [10, 20]
         test_oracles(C(Cones.svec_length(dW)), init_tol = sqrt(eps(T)), init_only = true)
     end
+    # the initial point of a larger single precision cone is also a center
+    cone = Cones.DoublyNonnegativeTri{Float32}(Cones.svec_length(97))
+    Cones.setup_data!(cone)
+    point = Cones.set_initial_point!(zeros(Float32, cone.dim), cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    @test norm(point + Cones.grad(cone), Inf) <= 64 * eps(Float32)
+    return
 end
 
 function test_barrier(C::Type{Cones.DoublyNonnegativeTri{T}}) where {T}
@@ -417,10 +770,8 @@ end
 function test_barrier(
     C::Type{<:Cones.PosSemidefTriSparse{<:Cones.PSDSparseImpl, T, Complex{T}}},
 ) where {T}
-    dW = 20
-    (row_idxs, col_idxs) = rand_sppsd_pattern(dW)
     invrt2 = inv(sqrt(T(2)))
-    function barrier(s)
+    function smat(s, dW, row_idxs, col_idxs)
         scal_s = zeros(Complex{eltype(s)}, length(row_idxs))
         idx = 1
         for i in eachindex(scal_s)
@@ -432,10 +783,27 @@ function test_barrier(
                 idx += 2
             end
         end
-        W = Matrix(sparse(row_idxs, col_idxs, scal_s, dW, dW))
-        return -logdet_pd(Hermitian(W, :L))
+        return Hermitian(Matrix(sparse(row_idxs, col_idxs, scal_s, dW, dW)), :L)
     end
-    return test_barrier(C(dW, row_idxs, col_idxs), barrier)
+    dW = 20
+    (row_idxs, col_idxs) = rand_sppsd_pattern(dW)
+    barrier(s) = -logdet_pd(smat(s, dW, row_idxs, col_idxs))
+    test_barrier(C(dW, row_idxs, col_idxs), barrier)
+    # near the boundary (smallest eigenvalue 1e-8), on a smaller pattern
+    Random.seed!(1)
+    (rows_b, cols_b) = rand_sppsd_pattern(10)
+    barrier_b(s) = -logdet_pd(smat(s, 10, rows_b, cols_b))
+    cone = C(10, rows_b, cols_b)
+    id = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+    point = randn(T, Cones.dimension(cone))
+    point .+= (T(1e-8) - eigmin(smat(point, 10, rows_b, cols_b))) * id
+    errs = local_norm_errors(cone, barrier_b, point)
+    # inv_hess_prod! is not checked: it factorizes the explicit Hessian, which is less
+    # accurate here
+    @test errs.hess < 1e-6
+    # with c the condition number of the point's matrix, dder3 should err by about eps √c
+    @test errs.dder3 < 1e6 * eps(T)
+    return
 end
 
 function show_time_alloc(C::Type{<:Cones.PosSemidefTriSparse})
@@ -443,23 +811,55 @@ function show_time_alloc(C::Type{<:Cones.PosSemidefTriSparse})
 end
 
 # LinMatrixIneq
-function test_oracles(C::Type{Cones.LinMatrixIneq{T}}) where {T}
+function test_oracles(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     Random.seed!(1)
-    Rd_list = [[T, T], [T, Complex{T}], [Complex{T}, T, T]]
-    for ds in [2, 3, 4], Rd in Rd_list
-        test_oracles(C(rand_herms(ds, Rd, T)), noise = T(1e-2), init_tol = Inf)
+    for ds in (2, 3, 4), n in (2, 2, 3)
+        test_oracles(C(rand_herms(ds, n, R)), noise = T(1e-2), init_tol = Inf)
     end
+    if Hypatia.USE_GPL_LIBS && T <: LinearAlgebra.BlasFloat
+        # sparse Aᵢ, where CHOLMOD's fill-reducing ordering can permute the sum
+        for ds in (5, 8), n in (2, 3)
+            Ps = [sparse(one(R) * I, ds, ds)]
+            for _ in 2:n
+                temp = sprandn(R, ds, ds, 0.3)
+                push!(Ps, temp + temp')
+            end
+            test_oracles(C(Ps), noise = T(1e-2), init_tol = Inf)
+        end
+    end
+
+    # weighted sums of the n dense Aᵢ allocate one matrix, not one per term
+    if R <: LinearAlgebra.BlasFloat
+        (ds, n) = (20, 10)
+        max_bytes = 4 * sizeof(R) * ds^2
+        cone = C(rand_herms(ds, n, R))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, Cones.set_initial_point!(zeros(T, n), cone))
+        Cones.update_feas(cone)
+        Cones.reset_data(cone)
+        @test @allocated(Cones.update_feas(cone)) < max_bytes
+        Cones.update_grad(cone)
+        Cones.update_hess(cone)
+        cone.use_hess_prod_slow_updated = cone.use_hess_prod_slow = true
+        (arr, prod) = (randn(T, n, 1), zeros(T, n, 1))
+        Cones.hess_prod_slow!(prod, arr, cone)
+        @test @allocated(Cones.hess_prod_slow!(prod, arr, cone)) < max_bytes
+        dir = arr[:, 1]
+        Cones.dder3(cone, dir)
+        @test @allocated(Cones.dder3(cone, dir)) < max_bytes
+    end
+    return
 end
 
-function test_barrier(C::Type{Cones.LinMatrixIneq{T}}) where {T}
+function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     Random.seed!(1)
-    Ps = rand_herms(2, [T, Complex{T}], T)
+    Ps = rand_herms(2, 2, R)
     barrier(s) = -logdet_pd(Hermitian(sum(s[i] * Ps[i] for i in eachindex(s)), :U))
     return test_barrier(C(Ps), barrier)
 end
 
-function show_time_alloc(C::Type{Cones.LinMatrixIneq{T}}) where {T}
-    return show_time_alloc(C(rand_herms(3, [T, Complex{T}, T, Complex{T}], T)))
+function show_time_alloc(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
+    return show_time_alloc(C(rand_herms(3, 4, R)))
 end
 
 # EpiNormInf
@@ -467,6 +867,224 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
     for dw in [1, 2, 5]
         test_oracles(C(1 + Cones.vec_length(R, dw)))
     end
+
+    # many tied binding entries near the boundary: the first entries of the gradient, Hessian,
+    # its product and the third derivative sum large, nearly equal terms; the dual point is
+    # the rounded -g, checked to be dual feasible, so its proximity is about 0
+    dw = 600
+    w = Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), ones(R, dw))
+    point = vcat(1 + (T == Float64 ? T(1e-12) : T(2e-3)), w)
+    RB = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    (g_big, Hx_big, T3x_big, dual_feas) =
+        setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            g_big = copy(Cones.grad(cone_big))
+            Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+            Hx_big = Cones.hess_prod!(zero(g_big), big.(point), cone_big)
+            T3x_big = copy(Cones.dder3(cone_big, big.(point)))
+            return (g_big, Hx_big, T3x_big, Cones.is_dual_feas(cone_big))
+        end
+    @test dual_feas
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_feas(cone)
+    @test Cones.grad(cone)[1] ≈ g_big[1] rtol = 64 * eps(T)
+    @test Cones.hess_prod!(zero(point), point, cone)[1] ≈ Hx_big[1] rtol = 8 * eps(T)
+    @test Cones.dder3(cone, point)[1] ≈ T3x_big[1] rtol = 8 * eps(T)
+    @test Cones.get_proxsqr(cone, one(T), true) < T(0.01)
+    # the stored Hessian's quadratic form x'Hx = ν, evaluated exactly to isolate the rounding
+    # of its entries, at a gap where that rounding leaves a few percent
+    point[1] = 1 + 27 * sqrt(eps(T)) / 4
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    xHx = setprecision(BigFloat, 4 * precision(T)) do
+        return dot(big.(point), big.(Cones.hess(cone)) * big.(point))
+    end
+    @test xHx ≈ Cones.get_nu(cone) rtol = T(0.05)
+    # at gap eps^(3/4) the rounded -g can be dual infeasible by a margin that a plain sum of
+    # its entries rounds away
+    point[1] = 1 + eps(T)^(T(3) / 4)
+    (g_big, dual_feas) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        g_big = copy(Cones.grad(cone_big))
+        Cones.load_dual_point(cone_big, big.(-T.(g_big)))
+        return (g_big, Cones.is_dual_feas(cone_big))
+    end
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    Cones.load_dual_point(cone, -T.(g_big))
+    @test Cones.is_dual_feas(cone) == dual_feas
+
+    # the inverse Hessian's Schur denominator 1 + Σ hᵢ over many entries
+    dw = 10_000
+    point =
+        vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), fill(R(0.6), dw)))
+    schur_big = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        Cones.update_inv_hess_aux(cone_big)
+        return cone_big.schur
+    end
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    Cones.update_inv_hess_aux(cone)
+    @test cone.schur ≈ schur_big rtol = 8 * eps(T)
+
+    # nonreal tied entries 3 + 4i: rounding their moduli can flip the sign of the dual margin
+    # at -g, so it takes each modulus's low part
+    if R <: Complex
+        dw = 57
+        point =
+            vcat(5 * (1 + 45 * eps(T)), Cones.vec_copyto!(zeros(T, 2dw), fill(R(3, 4), dw)))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        dual = -copy(Cones.grad(cone))
+        dual_feas = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            Cones.load_dual_point(cone_big, big.(dual))
+            return Cones.is_dual_feas(cone_big)
+        end
+        Cones.load_dual_point(cone, dual)
+        @test Cones.is_dual_feas(cone) == dual_feas
+    end
+
+    # a direction whose first entry cancels the sum of many tail entries near the boundary:
+    # the inverse root's first entry sums their corrections
+    if R <: Real
+        dw = 65_536
+        point = vcat(1 + T(1e-5), ones(T, dw))
+        v = T(1.001)
+        r = vcat(-dw * v, fill(v, dw))
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        rHir = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, BigFloat}(length(point))
+            Cones.setup_data!(cone_big)
+            Cones.load_point(cone_big, big.(point))
+            @test Cones.is_feas(cone_big)
+            Cones.grad(cone_big)
+            return dot(big.(r), Cones.inv_hess_prod!(zero(big.(r)), big.(r), cone_big))
+        end
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol = 1e-3
+    end
+
+    # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
+    # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
+    dw = 4
+    gap = eps(T)^(T(3) / 4)
+    w = R[1, -1, 0, 1 // 3]
+    point = vcat(1 + gap, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+    cone = C(length(point))
+    cone_big = Cones.EpiNormInf{BigFloat, R <: Complex ? Complex{BigFloat} : BigFloat}(
+        length(point),
+    )
+    test_sqrt_hess_homogeneity(cone, point)
+    steep = zero(point)
+    steep[1] = 1
+    steep[2] = -1
+    # large opposite steep parts on both binding entries, whose sum with the first entry
+    # rounds unless compensated
+    pair = zero(point)
+    pair[1] = T(1) / 10
+    pair[2] = pair[2 + Cones.vec_length(R, 1)] = inv(eps(T))^(T(2) / 3)
+    # products against the BigFloat Hessian on the same directions, the gradient included
+    dirs = (copy(Cones.grad(cone)), steep, pair, randn(T, length(point)))
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        Cones.setup_data!(cone_big)
+        Cones.load_point(cone_big, big.(point))
+        @test Cones.is_feas(cone_big)
+        Cones.grad(cone_big)
+        H = Matrix(Cones.hess(cone_big))
+        return [(H * big.(r), H \ big.(r)) for r in dirs]
+    end
+    for (r, (Hr, Hir)) in zip(dirs, refs)
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+        ref = big_quad_form(cone, cone_big, identity, point, r)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
+        ref = big_quad_form(cone, cone_big, identity, point, r; inv = true)
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol =
+            sqrt(eps(T))
+    end
+    if R <: Complex
+        # binding entries of nonreal phase, whose phases round, at relative gap √eps, where the
+        # pair projections leave (eps / gap)² = eps: the gradient, and products, root quadratic
+        # forms and the third-order oracle against BigFloat, on the point, along and against a
+        # binding entry's ray, and where the binding entries' radial parts cancel
+        w = R[3 + 4im, 5 * cis(T(2)), 0, 5 // 3]
+        point = vcat(
+            5 + 5 * sqrt(eps(T)),
+            Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w),
+        )
+        g = copy(load_root_point(cone, point))
+        ray = zero(point)
+        ray[1] = 5
+        ray[2:3] .= reim(w[1])
+        steep = copy(ray)
+        steep[1] = -5
+        pair = zero(point)
+        pair[1] = T(1) / 10
+        pair[2:3] .= inv(eps(T))^(T(2) / 3) .* reim(w[1])
+        pair[4:5] .= -inv(eps(T))^(T(2) / 3) .* reim(w[2])
+        dirs = (copy(g), copy(point), ray, steep, pair, randn(T, length(point)))
+        (g_big, refs) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            g_big = copy(load_root_point(cone_big, big.(point)))
+            H = Matrix(Cones.hess(cone_big))
+            refs = map(big.(r) for r in dirs) do r
+                (Hr, Hir) = (H * r, H \ r)
+                return (Hr, Hir, dot(r, Hr), dot(r, Hir), copy(Cones.dder3(cone_big, r)))
+            end
+            return (g_big, refs)
+        end
+        @test g ≈ g_big rtol = 64 * eps(T)
+        for (r, (Hr, Hir, rHr, rHir, T3r)) in zip(dirs, refs)
+            @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+            @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+            @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈ rHr rtol =
+                64 * eps(T)
+            @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol =
+                64 * eps(T)
+            @test Cones.dder3(cone, r) ≈ T3r rtol = 64 * eps(T)
+        end
+        # an entry whose modulus is subnormal or whose reciprocal overflows
+        t = nextfloat(zero(T))
+        point = T[1, 1 // 2, 0, t, t]
+        r = randn(T, length(point))
+        (Hr, Hir) = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            cone_big = Cones.EpiNormInf{BigFloat, Complex{BigFloat}}(length(point))
+            load_root_point(cone_big, big.(point))
+            H = Matrix(Cones.hess(cone_big))
+            return (H * big.(r), H \ big.(r))
+        end
+        cone = C(length(point))
+        @test all(isfinite, load_root_point(cone, point))
+        @test Cones.hess_prod!(zero(r), r, cone) ≈ Hr rtol = 64 * eps(T)
+        @test Cones.inv_hess_prod!(zero(r), r, cone) ≈ Hir rtol = 64 * eps(T)
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
@@ -560,18 +1178,48 @@ function test_oracles(C::Type{<:Cones.MatrixEpiPerSquare})
     for (dr, ds) in [(1, 1), (1, 2), (2, 2), (2, 4), (3, 4)]
         test_oracles(C(dr, ds))
     end
+    # setup and the matrix-free oracles store no ds x ds matrix, which only the explicit
+    # Hessian needs
+    ds = 500
+    Cones.setup_data!(C(1, ds))
+    cone = C(1, ds)
+    @test 2 * @allocated(Cones.setup_data!(cone)) < Base.elsize(cone.W) * ds^2
+    point = Cones.set_initial_point!(zeros(eltype(cone.point), Cones.dimension(cone)), cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    prod = similar(point)
+    Cones.hess_prod!(prod, point, cone)
+    Cones.inv_hess_prod!(prod, point, cone)
+    Cones.dder3(cone, point)
+    @test !isdefined(cone, :tempd2d2)
+    return
 end
 
 function test_barrier(C::Type{Cones.MatrixEpiPerSquare{T, R}}) where {T, R}
-    (dr, ds) = (2, 2)
-    du = Cones.svec_length(R, dr)
-    function barrier(s)
+    function barrier(s, dr, ds)
+        du = Cones.svec_length(R, dr)
         U = new_herm(s[1:du], dr, R)
         v = s[du + 1]
         W = reshape(new_vec(s[(du + 2):end], dr * ds, R), dr, ds)
         return -logdet_pd(Hermitian(2 * v * U - W * W', :U)) + (dr - 1) * log(v)
     end
-    return test_barrier(C(dr, ds), barrier)
+    test_barrier(C(2, 2), s -> barrier(s, 2, 2))
+    # near the boundary, where 2vU - WWᴴ has eigenvalues 1e-12, 1 and 2
+    (dr, ds) = (3, 4)
+    du = Cones.svec_length(R, dr)
+    W = randn(R, dr, ds)
+    Q = Matrix(qr(randn(R, dr, dr)).Q)
+    U = (W * W' + Q * Diagonal(T[1e-12, 1, 2]) * Q') / 2
+    cone = C(dr, ds)
+    point = zeros(T, Cones.dimension(cone))
+    @views Cones.smat_to_svec!(point[1:du], U, sqrt(T(2)))
+    point[du + 1] = 1
+    @views Cones.vec_copyto!(point[(du + 2):end], W)
+    barrier_b(s) = barrier(s, dr, ds)
+    @test maximum(inv_hess_errors(cone, barrier_b, point)) < 1e-6
+    @test maximum(local_norm_errors(cone, barrier_b, point)) < 1e-2
+    return
 end
 
 show_time_alloc(C::Type{<:Cones.MatrixEpiPerSquare}) = show_time_alloc(C(2, 2))
@@ -581,17 +1229,71 @@ function test_oracles(C::Type{Cones.GeneralizedPower{T}}) where {T}
     for (du, dw) in [(2, 1), (3, 2), (4, 1), (2, 4)]
         test_oracles(C(rand_powers(T, du), dw))
     end
+    # gap cbrt(eps): the slack's relative rounding error ~eps^(2/3) is below sqrt(eps)
+    δ = cbrt(eps(T))
+    test_sqrt_hess_homogeneity(C(T[1, 1], 1), T[1, 1, 1 - δ])
+    test_sqrt_hess_homogeneity(C(T[1, 2], 2), vcat(ones(T, 2), fill(sqrt((1 - δ) / 2), 2)))
+    test_sqrt_hess_third(C(T[1, 3], 1), T[6, 6, 6 * (1 - eps(T) ^ (T(3) / 4))])
+    # x / 3 exact at gap 2^-(p/2): w's part carries the remainders of u's quotients
+    δ = ldexp(one(T), -(precision(T) ÷ 2))
+    test_sqrt_hess_third(C(T[1, 3], 1), T[6, 6, 6 * (1 - δ)], rtol = 16 * eps(T))
+    cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 3), 2)
+    w = fill(sqrt((1 - eps(T)^(T(3) / 4)) / 2), 2)
+    test_inv_sqrt_grad(C(T[1, 6, 15], 2), cone_big, vcat(ones(T, 3), w))
+    # at w = 0, as at the initial point
+    cone = C(T[1, 1], 1)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[1, 1, 0])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(3, cone)
+    r = T[1, 2, 3]
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(r), r, cone)) ≈
+          dot(r, Cones.hess_prod!(zero(r), r, cone))
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈
+          dot(r, Cones.inv_hess_prod!(zero(r), r, cone))
+    # the rounded powers sum to 1 + e, and the roots are those of their normalization
+    cone = C(T[1, 6, 15], 1)
+    x = T[1, 1, 1, 1 - eps(T)]
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(4, cone)
+    cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 3), 1)
+    ref = big_quad_form(cone, cone_big, unit_powers(cone), x, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ ref rtol = sqrt(eps(T))
+    # at x = s (1, 1, 1/2) for s near sqrt(floatmax), along h = t e₃ for a tiny t: the norm
+    # term is divided by √z twice, as dividing by z underflows; the reference scales out t
+    e = exponent(floatmax(T))
+    x = exp2(T(e ÷ 2 - 4)) * T[1, 1, 0.5]
+    t = exp2(T(-(e ÷ 5)))
+    cone = C(ones(T, 2), 1)
+    load_root_point(cone, x)
+    cone_big = Cones.GeneralizedPower{BigFloat}(ones(BigFloat, 2), 1)
+    ref = t * sqrt(big_quad_form(cone, cone_big, identity, x, T[0, 0, 1]))
+    @test norm(Cones.sqrt_hess_prod!(zeros(T, 3), T[0, 0, t], cone)) ≈ ref rtol =
+        sqrt(eps(T))
 end
 
 function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
-    (du, dw) = (2, 2)
+    (du, dw) = (4, 2)
     α = rand_powers(T, du)
-    function barrier(s)
+    function barrier(s, β = α)
         (u, w) = (s[1:du], s[(du + 1):end])
-        return -log(exp(2 * sum(α[i] * log(u[i]) for i in eachindex(u))) - sum(abs2, w)) -
-               sum((1 - α[i]) * log(u[i]) for i in eachindex(u))
+        return -log(exp(2 * sum(β[i] * log(u[i]) for i in eachindex(u))) - sum(abs2, w)) -
+               sum((1 - β[i]) * log(u[i]) for i in eachindex(u))
     end
-    return test_barrier(C(α, dw), barrier)
+    test_barrier(C(α, dw), barrier)
+    # near the boundary, against the barrier with the normalized powers in BigFloat
+    β = big.(α) ./ sum(big.(α))
+    u0 = T[1, 2, 3, 4]
+    z = exp(2 * sum(β .* log.(big.(u0))))
+    point = vcat(u0, T.(fill(sqrt(z * (1 - big(1e-12)) / dw), dw)))
+    cone = C(α, dw)
+    @test maximum(inv_hess_errors(cone, s -> barrier(s, β), point)) < 1e-6
+    @test Cones.check_numerics(cone)
+    return
 end
 
 function show_time_alloc(C::Type{Cones.GeneralizedPower{T}}) where {T}
@@ -606,15 +1308,56 @@ function test_oracles(C::Type{Cones.HypoPowerMean{T}}) where {T}
     for dw in [15, 40, 100]
         test_oracles(C(rand_powers(T, dw)), init_tol = 1e-1, init_only = true)
     end
+    test_sqrt_hess_homogeneity(C(T[1, 2]), T[1 - cbrt(eps(T)), 1, 1])
+    test_sqrt_hess_third(C(T[1, 3]), T[6 * (1 - eps(T) ^ (T(3) / 4)), 6, 6])
+    cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 3))
+    test_inv_sqrt_grad(C(T[1, 6, 15]), cone_big, T[1 - eps(T) ^ (T(3) / 4), 1, 1, 1])
+    # along x / 3 at gap √eps: the variance root centers the rounded quotients on their own
+    # mean, as their remainders would shift them all alike, by an amount that ϕ / ζ scales
+    cone = C(collect(T, 1:9))
+    w = T.(exp.(sin.(1:9)))
+    ϕ = exp(sum(big.(cone.α) .* log.(big.(w))))
+    x = vcat(T(ϕ * (1 - sqrt(eps(T)))), w)
+    cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 9))
+    setpow! = (unit_powers(cone))
+    test_sqrt_energy(cone, cone_big, x, x / 3, setpow! = setpow!, rtol = 8 * eps(T))
+    # ϕ m overflows unless scaled before the division by ζ
+    cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 2))
+    test_sqrt_energy(C(T[1, 1]), cone_big, slack_overflow_witness(T)...)
+    test_slack_gap_overflow(C(T[1, 1]))
+    test_slack_row_range(C(T[1, 1]), T[-0.25, 0.375, 0.375])
+    test_unit_mass_sums()
+    # the slack row's cancellation carries the low part of α'(q ./ w)
+    h = eps(T)^(T(3) / 4)
+    cone = C(T[1, 6, 15])
+    cone_big = Cones.HypoPowerMean{BigFloat}(ones(BigFloat, 3))
+    a = ones(T, 4)
+    b = T[-h, 0, 0, 0]
+    test_sqrt_gram(cone, cone_big, unit_powers(cone), T[1 - h, 1, 1, 1], a, b)
+    # powers whose rounded sum exceeds 1, where their own Hessian is indefinite: the roots
+    # are those of the unit-sum powers, so |S x|² = ν
+    t = eps(T) / 2
+    cone = C(vcat(one(T), fill(t, 13)))
+    x = vcat(1 - 3t, ones(T, 14))
+    load_root_point(cone, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ 15 rtol = sqrt(eps(T))
 end
 
 function test_barrier(C::Type{Cones.HypoPowerMean{T}}) where {T}
-    α = rand_powers(T, 3)
-    function barrier(s)
+    α = rand_powers(T, 4)
+    function barrier(s, β = α)
         (u, w) = (s[1], s[2:end])
-        return -log(exp(sum(α[i] * log(w[i]) for i in eachindex(w))) - u) - sum(log, w)
+        return -log(exp(sum(β[i] * log(w[i]) for i in eachindex(w))) - u) - sum(log, w)
     end
-    return test_barrier(C(α), barrier)
+    test_barrier(C(α), barrier)
+    # near the boundary, against the barrier with the normalized powers in BigFloat
+    β = big.(α) ./ sum(big.(α))
+    w0 = T[1, 2, 3, 4]
+    u0 = T(exp(sum(β .* log.(big.(w0)))) * (1 - big(1e-12)))
+    cone = C(α)
+    @test maximum(inv_hess_errors(cone, s -> barrier(s, β), vcat(u0, w0))) < 1e-6
+    @test Cones.check_numerics(cone)
+    return
 end
 
 function show_time_alloc(C::Type{Cones.HypoPowerMean{T}}) where {T}
@@ -622,19 +1365,86 @@ function show_time_alloc(C::Type{Cones.HypoPowerMean{T}}) where {T}
 end
 
 # HypoGeoMean
-function test_oracles(C::Type{<:Cones.HypoGeoMean})
+function test_oracles(C::Type{Cones.HypoGeoMean{T}}) where {T}
     for dw in [1, 2, 5]
         test_oracles(C(1 + dw))
     end
+    test_sqrt_hess_homogeneity(C(3), T[1 - cbrt(eps(T)), 1, 1])
+    # the inverse root's conservation sum, along a direction whose terms nearly cancel
+    h = eps(T)^(T(3) / 4)
+    x = T[1 - h, 1, 1]
+    b = T(1.1) / h
+    r = T[b, 1 - b / 2, 1 - b / 2]
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(3, cone)
+    cone_big = Cones.HypoGeoMean{BigFloat}(3)
+    ref = big_quad_form(cone, cone_big, identity, x, r; inv = true)
+    @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ ref rtol = sqrt(eps(T))
+    # 1/3 is not exactly representable; the point's relative gap is √eps
+    w = T[1, 2, 5]
+    x = vcat(T(exp(sum(log, big.(w)) / 3) * (1 - sqrt(eps(T)))), w)
+    prec = max(256, 4 * precision(T))
+    cone_big = setprecision(() -> Cones.HypoGeoMean{BigFloat}(4), prec)
+    test_uniform_root_energies(C(4), cone_big, x)
+    # the inverse root along a perturbed gradient against the same formula in high precision
+    # from the cone's ϕ and ζ: w .* r is centered with one rounding
+    cone = C(4)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, x)
+    @test Cones.is_feas(cone)
+    @test Cones.use_sqrt_hess_oracles(4, cone)
+    r = Cones.grad(cone) .* (1 .+ sqrt(eps(T)) * T[0, 1, -1, 2])
+    y = Cones.inv_sqrt_hess_prod!(zero(r), r, cone)
+    y_big = setprecision(prec) do
+        (ϕ, ζ) = (big(cone.ϕ), big(cone.ζ))
+        v = big.(w) .* big.(r[2:end])
+        t = (ϕ * r[1] + sum(v)) / 3
+        return vcat(-ζ * r[1], t .+ (v .- sum(v) / 3) / sqrt(1 + ϕ / (3 * ζ)))
+    end
+    @test y ≈ y_big rtol = 16 * eps(T)
+    # u far below -ϕ, along w: removing a multiple of x must not scale u
+    x = T[-floatmax(T) / 4, 1, 1]
+    test_sqrt_energy(C(3), Cones.HypoGeoMean{BigFloat}(3), x, T[0, 10, 10])
+    # ϕ m overflows unless scaled before the division by ζ
+    (x, h) = slack_overflow_witness(T)
+    test_sqrt_energy(C(3), Cones.HypoGeoMean{BigFloat}(3), x, h)
+    test_slack_gap_overflow(C(3))
+    return test_slack_row_range(C(3), T[-0.25, 0.375, 0.375])
 end
 
-function test_barrier(C::Type{<:Cones.HypoGeoMean})
+function test_barrier(C::Type{Cones.HypoGeoMean{T}}) where {T}
     function barrier(s)
         (u, w) = (s[1], s[2:end])
         sumlogw = sum(log, w)
         return -log(exp(sumlogw / length(w)) - u) - sumlogw
     end
-    return test_barrier(C(3), barrier)
+    test_barrier(C(3), barrier)
+
+    function load_feas(x)
+        cone = C(length(x))
+        Cones.setup_data!(cone)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, x)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        return cone
+    end
+    # near the boundary, at w = 1: H (d ζ², 0, ..., 0) = (d, -1, ..., -1)
+    cone = load_feas(vcat(1 - 10 * eps(T)^T(0.75), ones(T, 5)))
+    prod = Cones.inv_hess_prod!(zeros(T, 6), vcat(T(5), fill(-one(T), 5)), cone)
+    @test prod ≈ vcat(5 * abs2(cone.ζ), zeros(T, 5))
+    # far inside, where 1 + η rounds to 1, compared in the local norm
+    x = T[-exp2(T(precision(T) + 10)), exp2(24), exp2(-20), exp2(-20), exp2(-20)]
+    cone = load_feas(x)
+    r = T[0, 0, 1, 0, 0]
+    prod = Cones.inv_hess_prod!(zeros(T, 5), r, cone)
+    err = prod - Cones.inv_hess(cone) * r
+    @test dot(err, Cones.hess(cone) * err) <= eps(T) * dot(r, prod)
+    return
 end
 
 show_time_alloc(C::Type{<:Cones.HypoGeoMean}) = show_time_alloc(C(9))
@@ -644,6 +1454,72 @@ function test_oracles(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
     for dW in [1, 2, 4]
         test_oracles(C(1 + Cones.svec_length(R, dW)))
     end
+    W = Matrix{R}(I, 2, 2)
+    point = vcat(
+        1 - cbrt(eps(T)),
+        Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 2)), W, sqrt(T(2))),
+    )
+    test_sqrt_hess_homogeneity(C(length(point)), point)
+    # a nearly radial direction near the boundary, where the slack row cancels; the
+    # reference uses the exact exponent 1/d
+    h = eps(T)^(T(3) / 4)
+    sv(M) = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, size(M, 1))), M, sqrt(T(2)))
+    x = vcat(1 - h, sv(Matrix{R}(I, 3, 3)))
+    cone = C(length(x))
+    cone_big =
+        Cones.HypoRootdetTri{BigFloat, R == T ? BigFloat : Complex{BigFloat}}(length(x))
+    a = vcat(T(0.1), sv(Matrix{R}(T(0.1) * I, 3, 3)))
+    b = vcat(-h, zeros(T, length(x) - 1))
+    test_sqrt_gram(cone, cone_big, identity, x, a, b)
+    # side 3 with a nondiagonal W; the point's relative gap is √eps
+    W = R[3 1 0; 1 2 1; 0 1 4]
+    if R <: Complex
+        W[1, 2] = 1 + im
+        W[2, 1] = 1 - im
+    end
+    x = vcat(T(real(det(big.(W)))^(1 / big(3)) * (1 - sqrt(eps(T)))), sv(W))
+    R_big = (R == T ? BigFloat : Complex{BigFloat})
+    prec = max(256, 4 * precision(T))
+    cone_big = setprecision(() -> Cones.HypoRootdetTri{BigFloat, R_big}(length(x)), prec)
+    test_uniform_root_energies(C(length(x)), cone_big, x)
+    # W with a nearly singular block, along u alone and along the other block alone
+    v = sqrt(T(2)) * (1 - eps(T))
+    x = vcat(T(-3), (R <: Complex ? T[1, v, 0, 1] : T[1, v, 1]))
+    cone_big = setprecision(() -> Cones.HypoRootdetTri{BigFloat, R_big}(length(x)), prec)
+    test_sqrt_energy(C(length(x)), cone_big, x, vcat(one(T), zeros(T, length(x) - 1)))
+    # and along h holding that block exactly, with u independent: W's block whitens to I
+    # only if no multiple of x is rounded into h first
+    x = vcat(T(-3), sv(R[1 1; 1 1+eps(T)]))
+    test_sqrt_energy(C(length(x)), cone_big, x, vcat(T(-1), x[2:end]))
+    x = vcat(T(-3), sv(R[1 1 0; 1 1+9*eps(T) 0; 0 0 9]))
+    cone_big = setprecision(() -> Cones.HypoRootdetTri{BigFloat, R_big}(length(x)), prec)
+    test_sqrt_energy(C(length(x)), cone_big, x, vcat(zeros(T, length(x) - 1), one(T)))
+    h = copy(x)
+    h[end] = 3
+    test_sqrt_energy(C(length(x)), cone_big, x, h)
+    # numerically singular W, along x and along x with W's last entry zeroed, where
+    # A = diag(1, 1, 0) exactly
+    w = 1 + 2 * eps(T)
+    x = (R <: Complex ? T[-1, 4.5, 0, 3, w, 0, 0, 0, 0, 9] : T[-1, 4.5, 3, w, 0, 0, 9])
+    cone = C(length(x))
+    load_root_point(cone, x)
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(x), x, cone)) ≈ 4 rtol = sqrt(eps(T))
+    h = copy(x)
+    h[end] = 0
+    ref = abs2((2 * cone.ϕ / 3 + 1) / cone.ζ) + (6 + 2 * cone.η) / 3
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(h), h, cone)) ≈ ref rtol = sqrt(eps(T))
+    # u far below -ϕ, along W: removing a multiple of x must not scale u
+    x = vcat(-floatmax(T) / 4, sv(Matrix{R}(I, 3, 3)))
+    cone_big = Cones.HypoRootdetTri{BigFloat, R_big}(length(x))
+    test_sqrt_energy(C(length(x)), cone_big, x, vcat(zero(T), 10 * x[2:end]))
+    # ϕ m overflows unless scaled before the division by ζ
+    (x, h) = slack_overflow_witness(T)
+    (x, h) = (vcat(x[1], sv(diagm(R.(x[2:3])))), vcat(h[1], sv(diagm(R.(h[2:3])))))
+    cone_big = Cones.HypoRootdetTri{BigFloat, R_big}(length(x))
+    test_sqrt_energy(C(length(x)), cone_big, x, h)
+    test_slack_gap_overflow(C(length(x)), v -> vcat(v[1], sv(diagm(R.(v[2:3])))))
+    x = vcat(T(-0.25), sv(diagm(R[0.375, 0.375])))
+    return test_slack_row_range(C(length(x)), x)
 end
 
 function test_barrier(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
@@ -653,7 +1529,17 @@ function test_barrier(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
         logdet_W = logdet_pd(new_herm(w, dW, R))
         return -log(exp(logdet_W / dW) - u) - logdet_W
     end
-    return test_barrier(C(1 + Cones.svec_length(R, dW)), barrier)
+    test_barrier(C(1 + Cones.svec_length(R, dW)), barrier)
+    # near the boundary of W
+    Random.seed!(1)
+    w = rand_herm_near_boundary(dW, R)
+    point = vcat(exp(logdet_pd(new_herm(w, dW, R)) / dW) / 2, w)
+    @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    # near the boundary of the hypograph
+    w = Cones.smat_to_svec!(zeros(T, length(point) - 1), Matrix{R}(I, dW, dW), sqrt(T(2)))
+    point = vcat(1 - T(1e-8), w)
+    @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    return
 end
 
 function show_time_alloc(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
@@ -661,13 +1547,57 @@ function show_time_alloc(C::Type{Cones.HypoRootdetTri{T, R}}) where {T, R}
 end
 
 # HypoPerLog
-function test_oracles(C::Type{<:Cones.HypoPerLog})
+# check the central ray satisfies x = -grad F(x) in BigFloat, and that the rays computed
+# in Float32 and in Float64 are within a few ulps of it
+function test_central_ray(ray::Function, neg_grad::Function)
+    for d in [1, 10^3, 10^6, 10^8]
+        x = collect(ray(BigFloat(d)))
+        @test x ≈ neg_grad(x..., d) rtol = 10 * sqrt(d) * eps(BigFloat)
+        for T in (Float32, Float64)
+            @test all(isapprox.(ray(T(d)), x, rtol = 10 * eps(T)))
+        end
+    end
+end
+
+function test_oracles(C::Type{Cones.HypoPerLog{T}}) where {T}
+    function neg_grad(u, v, w, d)
+        z = v * d * log(w / v) - u
+        return [-1 / z, (d * log(w / v) - d) / z + 1 / v, (1 + v / z) / w]
+    end
+    test_central_ray(Cones.get_central_ray_hypoperlog, neg_grad)
     for dw in [1, 2, 5]
         test_oracles(C(2 + dw), init_tol = 1e-5)
     end
     for dw in [15, 40, 100]
         test_oracles(C(2 + dw), init_tol = 1e-1, init_only = true)
     end
+
+    v = T(3) / 2
+    w = T[7, 13, 21] / 10
+    ϕ = sum(log(wi / v) for wi in w)
+    u = v * ϕ - sqrt(eps(T))
+    test_slack_normal(
+        C(2 + length(w)),
+        Cones.HypoPerLog{BigFloat}(2 + length(w)),
+        vcat(u, v, w),
+        vcat(-1, ϕ - length(w), v ./ w),
+    )
+
+    T <: Union{Float32, Float64} || return
+    M = floatmax(T)
+    for (point, dir) in (
+        (T[-5, 1, exp(T(-4))], T[0, 5 * (M / 16), 0]),
+        (T[-4, 1, 1], T[9 * (M / 128), 0, -5 * (M / 8)]),
+    )
+        test_oracle_range(
+            C(3),
+            Cones.HypoPerLog{BigFloat}(3),
+            point,
+            dir,
+            (Cones.inv_hess_prod!,),
+        )
+    end
+    return
 end
 
 function test_barrier(C::Type{<:Cones.HypoPerLog})
@@ -688,6 +1618,63 @@ function test_oracles(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
     for dW in [8, 12]
         test_oracles(C(2 + Cones.svec_length(R, dW)), init_tol = 1e-1, init_only = true)
     end
+
+    dW = 3
+    v = T(3) / 2
+    W = Matrix{R}(T[2 1//2 1//10; 1//2 3//2 3//10; 1//10 3//10 6//5])
+    if R <: Complex
+        W += im * T[0 1//5 1//10; -1//5 0 -1//20; -1//10 1//20 0]
+    end
+    ϕ = logdet_pd(Hermitian(W)) - dW * log(v)
+    u = v * ϕ - sqrt(eps(T))
+    rt2 = sqrt(T(2))
+    w = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, dW)), W, rt2)
+    Wi = Matrix(inv(Hermitian(W)))
+    normal = vcat(-1, ϕ - dW, Cones.smat_to_svec!(zero(w), v * Wi, rt2))
+    Rbig = (R <: Complex ? Complex{BigFloat} : BigFloat)
+    dim = 2 + length(w)
+    test_slack_normal(
+        C(dim),
+        Cones.HypoPerLogdetTri{BigFloat, Rbig}(dim),
+        vcat(u, v, w),
+        normal,
+    )
+    if T <: Union{Float32, Float64}
+        M = floatmax(T)
+        for (point, dir) in (
+            (T[-5, 1, exp(T(-4))], T[0, 5 * (M / 16), 0]),
+            (T[-4, 1, 1], T[9 * (M / 128), 0, -5 * (M / 8)]),
+        )
+            cone_big = Cones.HypoPerLogdetTri{BigFloat, Rbig}(3)
+            test_oracle_range(C(3), cone_big, point, dir, (Cones.inv_hess_prod!,))
+        end
+    end
+
+    # W within a few ulps of singular in Float64 (these points round to infeasible ones in
+    # Float32, and are far from singular at BigFloat precision): the first entry must not
+    # divide the rounding of the (v, W) block by W, and the inverse root must not take p
+    # through the rounded W⁻¹
+    T == Float64 || return
+    for (x, b2) in (
+        ([-36.10615338911715, 1, 1, 1.9375, 1.8769531250000002], 37.04365338911715),
+        ([-33.77106466687737, 1, 1, 4.5, 10.125000000000004], 35.27106466687737),
+    )
+        W = Matrix{R}([x[3] x[4]/rt2; x[4]/rt2 x[5]])
+        w = Cones.smat_to_svec!(zeros(T, Cones.svec_length(R, 2)), W, rt2)
+        point = vcat(x[1:2], w)
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        b = vcat(1, b2, zero(w))
+        ref =
+            big_hess(Cones.HypoPerLogdetTri{BigFloat, Rbig}(length(point)), point) \ big.(b)
+        @test dot(b, Cones.inv_hess_prod!(zero(b), b, cone)) ≈ dot(b, ref) rtol = 1e-6
+        @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(b), b, cone)) ≈ dot(b, ref) rtol =
+            1e-6
+    end
+    return
 end
 
 function test_barrier(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
@@ -697,7 +1684,13 @@ function test_barrier(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
         W = new_herm(w, dW, R)
         return -log(v * logdet_pd(W / v) - u) - log(v) - logdet_pd(W)
     end
-    return test_barrier(C(2 + Cones.svec_length(R, dW)), barrier)
+    test_barrier(C(2 + Cones.svec_length(R, dW)), barrier)
+    # near the boundary of W
+    Random.seed!(1)
+    w = rand_herm_near_boundary(dW, R)
+    point = vcat(logdet_pd(new_herm(w, dW, R)) - 1, 1, w)
+    @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    return
 end
 
 function show_time_alloc(C::Type{Cones.HypoPerLogdetTri{T, R}}) where {T, R}
@@ -706,8 +1699,12 @@ end
 
 # EpiPerSepSpectral
 function test_oracles(C::Type{<:Cones.EpiPerSepSpectral})
-    for d in [1, 2, 3, 6], h_fun in sep_spectral_funs
-        test_oracles(C(h_fun, d), init_tol = Inf)
+    for h_fun in sep_spectral_funs
+        @test Cones.pretty_name(h_fun) !=
+              @invoke Cones.pretty_name(h_fun::Cones.SepSpectralFun)
+        for d in [1, 2, 3, 6]
+            test_oracles(C(h_fun, d), init_tol = Inf)
+        end
     end
 end
 
@@ -732,6 +1729,12 @@ function test_barrier(
             return -log(u - v * Cones.h_val(Wλ ./ v, h_fun)) - log(v) - sum(log, Wλ)
         end
         test_barrier(C(h_fun, dW), barrier)
+        # the cutoffs do not depend on h_fun, and BigFloat derivatives are slow to compile
+        h_fun == first(sep_spectral_funs) || continue
+        # clustered eigenvalues
+        test_barrier(C(h_fun, dW), barrier, noise = T(1e-6), TFD = BigFloat)
+        # partly clustered eigenvalues, where the near-equal formulas limit the accuracy
+        test_barrier(C(h_fun, dW), barrier, noise = T(1e-5), tol = 2e-10, TFD = BigFloat)
     end
 end
 
@@ -744,16 +1747,118 @@ function show_time_alloc(C::Type{<:Cones.EpiPerSepSpectral{<:Cones.MatrixCSqr}})
 end
 
 # EpiRelEntropy
-function test_oracles(C::Type{<:Cones.EpiRelEntropy})
+function test_oracles(C::Type{Cones.EpiRelEntropy{T}}) where {T}
+    function neg_grad(u, v, w, d)
+        z = u - d * w * log(w / v)
+        return [1 / z, w / v / z + 1 / v, 1 / w - (log(w / v) + 1) / z]
+    end
+    test_central_ray(Cones.get_central_ray_epirelentropy, neg_grad)
     for dw in [1, 2, 4]
         test_oracles(C(1 + 2 * dw), init_tol = 1e-5)
     end
     for dw in [15, 40, 100]
         test_oracles(C(1 + 2 * dw), init_tol = 1e-1, init_only = true)
     end
+
+    v = T[3 // 2, 3 // 4, 5 // 2]
+    w = T[7, 13, 21] / 10
+    lwv = log.(w ./ v)
+    u = dot(w, lwv) + sqrt(eps(T))
+    normal = vcat(1, w ./ v, -(lwv .+ 1))
+    dim = 1 + 2 * length(w)
+    test_slack_normal(C(dim), Cones.EpiRelEntropy{BigFloat}(dim), vcat(u, v, w), normal)
+
+    T <: Union{Float32, Float64} || return
+    # one column across many pairs at slack 4 ε, whose terms in the first entry cancel the
+    # u term (first point) or each other (second point, along directions with ∇z' d = 0,
+    # where H d = b)
+    function load_relent(point)
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        return cone
+    end
+    z = 4 * eps(T)
+    dw = 2^14
+    s = 1 + 2^11 * eps(T)
+    cone = load_relent(vcat(z, ones(T, 2 * dw)))
+    b = vcat(s, fill(-s / dw, dw), zeros(T, dw))
+    bHb = s^2 * (1 + 1 / z) / dw
+    @test sum(abs2, Cones.sqrt_hess_prod!(zero(b), b, cone)) ≈ bHb rtol = sqrt(eps(T))
+    dw = 12288
+    vs = repeat(T[1 / 2, 2], dw ÷ 2)
+    cone = load_relent(vcat(z, vs, ones(T, dw)))
+    K = T(2)^(precision(T) ÷ 2)
+    for q in (
+        T[isodd(i) ? (i <= dw ÷ 3 ? 1 : -1 / 2) : 0 for i in 1:dw],
+        repeat(T[1, 0, -1 / 2, 0, -1 / 2, 0, 0, 0], dw ÷ 8),
+        repeat(T[1, 0, K, 0, -K, 0, -1, 0], dw ÷ 8),
+    )
+        d = vcat(0, vs .* q, q)
+        b = vcat(0, q ./ vs, q)
+        @test sum(abs2, Cones.sqrt_hess_prod!(zero(d), d, cone)) ≈ dot(b, d) rtol =
+            sqrt(eps(T))
+        err = Cones.inv_hess_prod!(zero(b), b, cone) - d
+        @test sqrt(dot(err, Cones.hess_prod!(zero(err), err, cone)) / dot(b, d)) <
+              10 * sqrt(eps(T))
+    end
+
+    M = floatmax(T)
+    e = exponent(M) ÷ 2 - 4
+    m = 3 * (M / 5)
+    n = 4 * (M / 5)
+    ihp = (Cones.inv_hess_prod!,)
+    roots = (Cones.sqrt_hess_prod!, Cones.inv_sqrt_hess_prod!)
+    all_three = (ihp..., roots...)
+    for (point, dir, oracles) in (
+        (T[2.0 ^ -20, 2.0 ^ e, 2.0 ^ e], T[0, 1, 0], all_three),
+        (T[1, m, m], T[0, 1, -1], all_three),
+        (T[1, 1, 1], T[0, m, m], all_three),
+        (T[2 ^ 20, 1, 1], T[0, m, -m], roots),
+        (T[2 ^ 20, 0.6, 0.6], T[0, 9 * (M / 10), -9 * (M / 10)], ihp),
+        (T[n, n, n], T[0, 1 / n, 1 / n], ihp),
+        (T[n, n, n], T[0, 1 / n, -1 / n], ihp),
+        (ones(T, 9), M * T[1 / 4; fill(7 / 10, 4); fill(-7 / 10, 4)], ihp),
+    )
+        cone_big = Cones.EpiRelEntropy{BigFloat}(length(point))
+        test_oracle_range(C(length(point)), cone_big, point, dir, oracles)
+    end
+    return
 end
 
-function test_barrier(C::Type{<:Cones.EpiRelEntropy})
+function test_barrier(C::Type{Cones.EpiRelEntropy{T}}) where {T}
+    # near the boundary, inv_hess_prod! keeps the O(δ) response to a pure pair difference
+    δ = T(2)^(-div(3 * precision(T), 4)) / 3
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[δ, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    dir = T[0, 1, -1]
+    ref = T[-2, 1, -1] .* (δ / (δ + 2))
+    @test Cones.inv_hess_prod!(zero(dir), dir, cone) ≈ ref
+    dirs = hcat(dir, -dir)
+    @test Cones.inv_hess_prod!(zero(dirs), dirs, cone) ≈ hcat(ref, -ref)
+
+    # the same at v = w = 3, with a pure difference that is not a power of two
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[δ, 3, 3])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    dir ./= 3
+    ref = T[-2, 1, -1] .* (9 * dir[2] * δ / (δ + 6))
+    @test Cones.inv_hess_prod!(zero(dir), dir, cone) ≈ ref
+
+    # and with a small w, where the w entry is O(δ²) and must not cancel against the v entry
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[1 + δ * log(δ), 1, δ])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    out = Cones.inv_hess_prod!(zero(dir), T[0, 1, 1], cone)
+    @test out[3] ≈ abs2(δ) * (2 + δ) / (1 + 2δ)
+
     dw = 2
     function barrier(s)
         (u, v, w) = (s[1], s[2:(1 + dw)], s[(2 + dw):end])
@@ -784,7 +1889,156 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
         W = new_herm(w, dW, R)
         return real(-log(u - dot(W, log(W) - log(V)))) - logdet_pd(V) - logdet_pd(W)
     end
-    return test_barrier(C(1 + 2 * dw), barrier, TFD = BigFloat)
+    test_barrier(C(1 + 2 * dw), barrier, TFD = BigFloat)
+    # small eigenvalues
+    test_barrier(C(1 + 2 * dw), barrier, scale = T(1e-6), TFD = BigFloat)
+    # partly clustered eigenvalues; the reference's rounding error grows like 1 / noise^3
+    for noise in T[5e-6, 3e-4]
+        tol = 100 * (eps(T) + eps(BigFloat) / noise^3)
+        test_barrier(C(1 + 2 * dw), barrier, noise = noise, tol = tol, TFD = BigFloat)
+    end
+    # divided differences of log at close and distant eigenvalues of various scales,
+    # including a pair whose ratio overflows
+    s = 4 * sqrt(floatmax(T))
+    λ = sort(T[1e8, 1e-12, 1 + 1e-9, 1.00001e-12, s, 1, inv(s)])
+    dd(a, b) = (a == b ? inv(big(a)) : (log(big(a)) - log(big(b))) / (big(a) - big(b)))
+    # references with 512 bits, which T = BigFloat needs
+    ref(f, x...) = setprecision(() -> f(x...), BigFloat, 512)
+    Δ2 = Cones.Δ2!(zeros(T, 7, 7), λ)
+    @test all(isapprox.(Δ2, ref.(dd, λ, λ'), rtol = 10 * eps(T)))
+    # Δ3 and Δ4 at partly clustered eigenvalues
+    dd3(a, b, c) = (dd(a, b) - dd(b, c)) / (big(a) - big(c))
+    dd4(a, b, c, d) = (dd3(a, b, c) - dd3(b, c, d)) / (big(a) - big(d))
+    λ = T[1, 1 + 3e-3, 1 + 3.1e-3, 1 + 3.1001e-3, 1 + 3.1002e-3]
+    Δ3 = Cones.Δ3!(zeros(T, 5, 5, 5), Cones.Δ2!(zeros(T, 5, 5), λ), λ)
+    tol = 32 * eps(T)
+    @test Δ3[1, 1, 2] ≈ ref(dd3, λ[1], λ[1], λ[2]) rtol = tol
+    @test Δ3[2, 3, 4] ≈ ref(dd3, λ[2:4]...) rtol = tol
+    @test Δ3[3, 4, 5] ≈ ref(dd3, λ[3:5]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 1, 2, Δ3, λ)[3, 4] ≈ ref(dd4, λ[1:4]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 2, 3, Δ3, λ)[1, 4] ≈ ref(dd4, λ[1:4]...) rtol = tol
+    @test Cones.Δ4_ij!(zeros(T, 5, 5), 3, 4, Δ3, λ)[2, 5] ≈ ref(dd4, λ[2:5]...) rtol = tol
+    # Δ3 and Δ4 on both sides of their series cutoff, a spread of a quarter of the mean
+    for μ in (T[1, 1.1, 1.2, 1.24], T[1, 1.1, 1.2, 1.3])
+        Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+        @test Δ3_μ[1, 3, 4] ≈ ref(dd3, μ[[1, 3, 4]]...) rtol = tol
+        @test Cones.Δ4_ij!(zeros(T, 4, 4), 1, 2, Δ3_μ, μ)[3, 4] ≈ ref(dd4, μ...) rtol = 4tol
+    end
+    # Δ4 over the widest gap, with k and l below i and j
+    μ = T[1, 1 + 1e-6, 1 + 2e-6, 2]
+    Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+    @test Cones.Δ4_ij!(zeros(T, 4, 4), 3, 4, Δ3_μ, μ)[1, 2] ≈ ref(dd4, μ...) rtol = 4tol
+    # near the boundary, where the slack is 1e-10 relative to the relative entropy
+    T == Float64 || return
+    V = Hermitian(R[2 1 0; 1 2 1; 0 1 2])
+    W = Hermitian(R[4 1 0; 1 2 1; 0 1 1])
+    point = zeros(T, 1 + 2 * dw)
+    Cones.smat_to_svec!(view(point, 1 .+ (1:dw)), V, sqrt(T(2)))
+    Cones.smat_to_svec!(view(point, (2 + dw):length(point)), W, sqrt(T(2)))
+    x = big.(point)
+    Vb = new_herm(x[1 .+ (1:dw)], dW, R)
+    Wb = new_herm(x[(2 + dw):end], dW, R)
+    point[1] = (1 + 1e-10) * real(dot(Wb, log(Wb) - log(Vb)))
+    x[1] = point[1]
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    # local norm of inv_hess_prod!(grad) + point, which is zero in exact arithmetic
+    function inv_hess_err()
+        e = big.(Cones.inv_hess_prod!(zero(point), Cones.grad(cone), cone)) + x
+        f(t) = barrier(x + t * e)
+        eHe = ForwardDiff.derivative(s -> ForwardDiff.derivative(f, s), zero(BigFloat))
+        return sqrt(eHe / Cones.get_nu(cone))
+    end
+    Cones.grad(cone)
+    @test Cones.update_hess_fact(cone)
+    @test inv_hess_err() < 1e-3
+    # the cached factorization stays valid after the Hessian is recomputed
+    Cones.update_hess(cone)
+    @test inv_hess_err() < 1e-3
+    # V = W with eigenvalues 1 + 2^-30 and 2^-30, where the inverse Hessian needs both scales
+    v = zeros(T, Cones.svec_length(R, 2))
+    Cones.smat_to_svec!(v, Hermitian(R[0.5+2^-30 0.5; 0.5 0.5+2^-30]), sqrt(T(2)))
+    point = vcat(one(T), v, v)
+    cone = C(length(point))
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    @test Cones.inv_hess_prod!(zero(point), Cones.grad(cone), cone) ≈ -point rtol = 1e-6
+    # the factorization still inverts this Hessian after another point is loaded
+    g = -Cones.grad(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, vcat(one(T), v, 1.1 * v))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test ldiv!(cone.hess_fact, g) ≈ point rtol = 1e-6
+    # at z = 2^-54 the Schur complement rounds to zero, so the factorization fails and the
+    # inverse is not formed
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[2 ^ -54, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.update_hess_fact(cone)
+    @test !Cones.update_hess_fact(cone) # a repeat call reports the same failure
+    @test_throws SingularException Cones.inv_hess(cone)
+    @test !cone.inv_hess_updated
+    @test_throws DimensionMismatch ldiv!(cone.hess_fact, ones(T, 4))
+    @test size(cone.hess_fact, 1) == 3
+    # the root oracles need a Cholesky factor, which a small array does not trigger
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[1, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.use_sqrt_hess_oracles(1, cone)
+    @test !cone.hess_fact_updated
+    @test Cones.use_sqrt_hess_oracles(3, cone)
+    @test_throws DimensionMismatch Cones.sqrt_hess_prod!(zeros(T, 4), ones(T, 4), cone)
+    @test_throws DimensionMismatch Cones.inv_sqrt_hess_prod!(zeros(T, 4), ones(T, 4), cone)
+    # at z near eps(T), rounding can leave the Schur complement indefinite
+    Cones.reset_data(cone)
+    Cones.load_point(cone, T[5 * 2.0 ^ -58, 1, 1])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.update_hess_fact(cone)
+    @test !(cone.hess_fact.S_fact isa Cholesky)
+    @test !Cones.use_sqrt_hess_oracles(3, cone)
+    # equal eigenvalues whose squares overflow
+    point = fill(T(2)^512, 3)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    g = Cones.grad(cone)
+    @test point[1] * Cones.hess_prod!(zero(point), point, cone) ≈ T[1, 2, 0] atol = tol
+    @test Cones.inv_hess_prod!(zero(point), g, cone) ≈ -point rtol = tol
+    # equal eigenvalues whose cubes overflow, where Δ4 is subnormal
+    μ = [T(2)^342]
+    Δ3_μ = Cones.Δ3!(zeros(T, 1, 1, 1), Cones.Δ2!(zeros(T, 1, 1), μ), μ)
+    Δ4_μ = Cones.Δ4_ij!(zeros(T, 1, 1), 1, 1, Δ3_μ, μ)[1, 1]
+    @test Δ4_μ ≈ inv(3 * big(μ[1])^3) rtol = tol
+    # a cluster whose sum overflows, where Δ3 and Δ4 underflow to zero
+    μ = floatmax(T) / 2 * T[1, 1 + 1e-6, 1 + 2e-6, 1 + 3e-6]
+    Δ3_μ = Cones.Δ3!(zeros(T, 4, 4, 4), Cones.Δ2!(zeros(T, 4, 4), μ), μ)
+    @test all(iszero, Δ3_μ)
+    @test all(iszero, Cones.Δ4_ij!(zeros(T, 4, 4), 1, 2, Δ3_μ, μ))
+    R <: Real || return
+    # clustered eigenvalues near the boundary, where the squared proximity of these dual
+    # points (computed with 512 bits) exceeds the step search's bound 0.99^2
+    for (b, h, t, prox) in ((1.00001, 0.4, 0.75, 1.76508), (1.000014, 0, 0.9, 1.62002))
+        point = T[1e-12, 1, 0, b, 1, 0, b]
+        cone = C(7)
+        Cones.setup_data!(cone)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        Cones.load_dual_point(cone, T[0, h, t, -h, h, t, -h] - Cones.grad(cone))
+        @test Cones.get_proxsqr(cone, one(T), true) ≈ prox rtol = 1e-3
+    end
+    return
 end
 
 function show_time_alloc(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
@@ -882,6 +2136,22 @@ function test_oracles(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
         (d, Ps) = rand_interp(num_vars, halfdeg, T)
         test_oracles(C(1 + ds, d, Ps), init_tol = Inf)
     end
+
+    # Cholesky of a diagonal Hessian block can fail numerically near the boundary;
+    # negate one so the inverse Hessian product takes the fallback factorization
+    cone = C(3, rand_interp(1, 1, T)...)
+    Cones.setup_data!(cone)
+    point = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+    perturb_scale!(point, T(1e-1), one(T))
+    Cones.load_point(cone, point)
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    prod_vec = zero(point)
+    Cones.hess_prod!(prod_vec, point, cone)
+    cone.hess_diag_blocks[2] .*= -1
+    Cones.inv_hess_prod!(prod_vec, point, cone)
+    @test !isa(cone.hess_diag_facts[1], Cholesky)
+    @test Cones.hess_prod!(zero(point), prod_vec, cone) ≈ point
 end
 
 function test_barrier(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}

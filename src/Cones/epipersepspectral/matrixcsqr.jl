@@ -44,6 +44,8 @@ mutable struct MatrixCSqrCache{T <: Real, R <: RealOrComplex{T}} <: CSqrCache{T}
     k1::T
     k2::T
     k3::T
+    rtk3::T
+    ∇h_svec::Vector{T}
 
     wd::Vector{T}
     wT::Matrix{T}
@@ -53,6 +55,11 @@ mutable struct MatrixCSqrCache{T <: Real, R <: RealOrComplex{T}} <: CSqrCache{T}
     w4::Matrix{R}
 
     MatrixCSqrCache{T, R}() where {T <: Real, R <: RealOrComplex{T}} = new{T, R}()
+end
+
+# the cone's cache field has an abstract type
+function get_cache(cone::EpiPerSepSpectral{MatrixCSqr{T, R}}) where {T, R}
+    return cone.cache::MatrixCSqrCache{T, R}
 end
 
 function setup_csqr_cache(cone::EpiPerSepSpectral{MatrixCSqr{T, R}}) where {T, R}
@@ -78,13 +85,14 @@ function setup_csqr_cache(cone::EpiPerSepSpectral{MatrixCSqr{T, R}}) where {T, R
     cache.w4 = zeros(R, d, d)
     cache.α = zeros(T, d)
     cache.γ = zeros(T, d)
+    cache.∇h_svec = zeros(T, svec_length(R, d))
     return
 end
 
 function set_initial_point!(arr::AbstractVector, cone::EpiPerSepSpectral{<:MatrixCSqr})
     (arr[1], arr[2], w0) = get_initial_point(cone.d, cone.h)
     @views fill!(arr[3:end], 0)
-    incr = (cone.cache.is_complex ? 2 : 1)
+    incr = (get_cache(cone).is_complex ? 2 : 1)
     idx = 3
     @inbounds for i in 1:(cone.d)
         arr[idx] = 1
@@ -95,7 +103,7 @@ end
 
 function update_feas(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     @assert !cone.feas_updated
-    cache = cone.cache
+    cache = get_cache(cone)
     v = cone.point[2]
 
     cone.is_feas = false
@@ -125,15 +133,16 @@ function is_dual_feas(cone::EpiPerSepSpectral{MatrixCSqr{T, R}}) where {T, R}
     (u < eps(T)) && return false
     @views w = cone.dual_point[3:end]
 
-    uiw = cone.cache.w1
+    cache = get_cache(cone)
+    uiw = cache.w1
     if h_conj_dom_pos(cone.h)
         # use cholesky to check conjugate domain feasibility
-        svec_to_smat!(uiw, w, cone.cache.rt2)
+        svec_to_smat!(uiw, w, cache.rt2)
         w_chol = cholesky!(Hermitian(uiw, :U), check = false)
         isposdef(w_chol) || return false
     end
 
-    svec_to_smat!(uiw, w, cone.cache.rt2)
+    svec_to_smat!(uiw, w, cache.rt2)
     uiw ./= u
     uiw_λ = eigvals!(Hermitian(uiw, :U))
     return (cone.dual_point[2] - u * h_conj(uiw_λ, cone.h) > eps(T))
@@ -143,7 +152,7 @@ function update_grad(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     @assert !cone.grad_updated && cone.is_feas
     v = cone.point[2]
     grad = cone.grad
-    cache = cone.cache
+    cache = get_cache(cone)
     ζi = cache.ζi = inv(cache.ζ)
     viw_λ = cache.viw_λ
     viw_X = cache.viw_X
@@ -167,7 +176,7 @@ end
 function update_hess_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     @assert !cone.hess_aux_updated
     @assert cone.grad_updated
-    cache = cone.cache
+    cache = get_cache(cone)
     viw_λ = cache.viw_λ
     w_λi = cache.w_λi
     ∇h = cache.∇h
@@ -179,13 +188,13 @@ function update_hess_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     h_der2(∇2h, viw_λ, cone.h)
 
     # setup viw_λ_Δ
-    rteps = sqrt(eps(T))
+    thresh = cbrt(eps(T))
     idx = 1
     @inbounds for j in 1:(cone.d)
         λ_j = viw_λ[j]
         for i in 1:(j - 1)
             t = viw_λ[i] - λ_j
-            if abs(t) < rteps
+            if abs(t) < thresh * max(viw_λ[i], λ_j)
                 viw_λ_Δ[idx] = 0
             else
                 viw_λ_Δ[idx] = t
@@ -226,7 +235,7 @@ function update_hess(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     d = cone.d
     v = cone.point[2]
     H = cone.hess.data
-    cache = cone.cache
+    cache = get_cache(cone)
     rt2 = cache.rt2
     ζi = cache.ζi
     ζivi = cache.ζivi
@@ -282,7 +291,7 @@ function hess_prod!(
     cone.hess_aux_updated || update_hess_aux(cone)
     d = cone.d
     v = cone.point[2]
-    cache = cone.cache
+    cache = get_cache(cone)
     ζi = cache.ζi
     ζivi = cache.ζivi
     σ = cache.σ
@@ -327,20 +336,32 @@ function update_inv_hess_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     @assert !cone.inv_hess_aux_updated
     cone.hess_aux_updated || update_hess_aux(cone)
     v = cone.point[2]
-    cache = cone.cache
+    cache = get_cache(cone)
     ∇h = cache.∇h
-    wd = cache.wd
     α = cache.α
     γ = cache.γ
 
-    @. wd = cache.ζivi * cache.∇2h
     @views diag_θ = cache.θ[1:(1 + cone.d):end]
     @. α = ∇h / diag_θ
-    @. γ = cache.viw_λ / diag_θ * wd
+
+    # as for vectors, with ρ = λ² h''(λ) v / ζ for the eigenvalues λ of W / v
+    s = zero(T)
+    @inbounds for i in 1:(cone.d)
+        λ = cache.viw_λ[i]
+        ρ = λ * (λ * cache.∇2h[i]) * (v * cache.ζi)
+        γ[i] = λ * ρ / (1 + ρ)
+        s += ρ / (1 + ρ)
+    end
 
     cache.k1 = abs2(cache.ζ) + dot(∇h, α)
     cache.k2 = cache.σ + dot(∇h, γ)
-    cache.k3 = (inv(v) + dot(cache.w_λi, γ)) / v
+    cache.k3 = (1 + s) / v / v
+    cache.rtk3 = sqrt(1 + s) / v
+
+    # ∇h(W / v) in the basis of W, so p ∇h(W / v) can cancel against an input before rotating
+    mul!(cache.w1, cache.viw_X, Diagonal(∇h))
+    mul!(cache.w2, cache.w1, cache.viw_X')
+    smat_to_svec!(cache.∇h_svec, cache.w2, cache.rt2)
 
     return cone.inv_hess_aux_updated = true
 end
@@ -349,7 +370,7 @@ function update_inv_hess(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     Hi = cone.inv_hess.data
-    cache = cone.cache
+    cache = get_cache(cone)
     rt2 = cache.rt2
     viw_X = cache.viw_X
     k2 = cache.k2
@@ -385,6 +406,16 @@ function update_inv_hess(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     return cone.inv_hess
 end
 
+# T = V' (R + p ∇h(W / v)) V for the eigenvectors V of W, with p ∇h(W / v) added in W's basis so that
+# its cancellation against R along the slack normal is rounded once; tmp is svec-length scratch
+function eig_t!(r_X, tmp, r, p, cache::MatrixCSqrCache)
+    @. tmp = fma(p, cache.∇h_svec, r)
+    svec_to_smat!(r_X, tmp, cache.rt2)
+    mul!(cache.w2, Hermitian(r_X, :U), cache.viw_X)
+    mul!(r_X, cache.viw_X', cache.w2)
+    return r_X
+end
+
 function inv_hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
@@ -392,33 +423,101 @@ function inv_hess_prod!(
 ) where {T}
     cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     d = cone.d
-    cache = cone.cache
+    cache = get_cache(cone)
     viw_X = cache.viw_X
-    α = cache.α
     γ = cache.γ
-    k1 = cache.k1
-    k2 = cache.k2
     k3 = cache.k3
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζ2 = abs2(cache.ζ)
+    r_X = cache.w1
+    w2 = cache.w2
+
+    # as for vectors, in the eigenbasis of W, where ∇h is diagonal
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @views eig_t!(r_X, prod[3:end, j], arr[3:end, j], p, cache)
+
+        cv = (fma(σ, p, arr[2, j]) + sum(γ[i] * real(r_X[i, i]) for i in 1:d)) / k3
+
+        r_X ./= cache.θ
+        for i in 1:d
+            r_X[i, i] += cv * γ[i]
+        end
+        prod[1, j] = ζ2 * p + (σ * cv + sum(∇h[i] * real(r_X[i, i]) for i in 1:d))
+        prod[2, j] = cv
+        mul!(w2, viw_X, Hermitian(r_X, :U))
+        mul!(r_X, w2, viw_X')
+        @views smat_to_svec!(prod[3:end, j], r_X, cache.rt2)
+    end
+
+    return prod
+end
+
+# as for vectors; both roots leave the trailing block in the eigenbasis of W, which keeps
+# S' S = H and L L' = H⁻¹ since svec and the rotation are isometries
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::EpiPerSepSpectral{<:MatrixCSqr{T}},
+) where {T}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    d = cone.d
+    cache = get_cache(cone)
+    viw_X = cache.viw_X
+    γ = cache.γ
+    σ = cache.σ
+    ∇h = cache.∇h
+    ζi = cache.ζi
+    rtk3 = cache.rtk3
+    rtθ = cache.wT
+    @. rtθ = sqrt(cache.θ)
     r_X = cache.w1
     w2 = cache.w2
 
     @inbounds for j in 1:size(arr, 2)
         p = arr[1, j]
+        q = arr[2, j]
         @views svec_to_smat!(r_X, arr[3:end, j], cache.rt2)
         mul!(w2, Hermitian(r_X, :U), viw_X)
         mul!(r_X, viw_X', w2)
 
-        cv = (k2 * p + arr[2, j] + sum(γ[i] * real(r_X[i, i]) for i in 1:d)) / k3
-
-        prod[1, j] = k1 * p + k2 * cv + sum(α[i] * real(r_X[i, i]) for i in 1:d)
-        prod[2, j] = cv
-
-        r_X ./= cache.θ
+        prod[1, j] = (p - σ * q - sum(∇h[i] * real(r_X[i, i]) for i in 1:d)) * ζi
+        prod[2, j] = rtk3 * q
         for i in 1:d
-            r_X[i, i] += p * α[i] + cv * γ[i]
+            r_X[i, i] -= q * γ[i]
         end
-        mul!(w2, viw_X, Hermitian(r_X, :U))
-        mul!(r_X, w2, viw_X')
+        r_X .*= rtθ
+        @views smat_to_svec!(prod[3:end, j], r_X, cache.rt2)
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::EpiPerSepSpectral{<:MatrixCSqr{T}},
+) where {T}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    d = cone.d
+    cache = get_cache(cone)
+    γ = cache.γ
+    σ = cache.σ
+    ζ = cache.ζ
+    rtk3 = cache.rtk3
+    rtθ = cache.wT
+    @. rtθ = sqrt(cache.θ)
+    r_X = cache.w1
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @views eig_t!(r_X, prod[3:end, j], arr[3:end, j], p, cache)
+
+        prod[1, j] = ζ * p
+        prod[2, j] =
+            (fma(σ, p, arr[2, j]) + sum(γ[i] * real(r_X[i, i]) for i in 1:d)) / rtk3
+        r_X ./= rtθ
         @views smat_to_svec!(prod[3:end, j], r_X, cache.rt2)
     end
 
@@ -429,7 +528,7 @@ function update_dder3_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     @assert !cone.dder3_aux_updated
     cone.hess_aux_updated || update_hess_aux(cone)
     d = cone.d
-    cache = cone.cache
+    cache = get_cache(cone)
     viw_λ = cache.viw_λ
     ∇3h = cache.∇3h
     viw_λ_Δ = cache.viw_λ_Δ
@@ -439,6 +538,7 @@ function update_dder3_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
     h_der3(∇3h, viw_λ, cone.h)
 
     # setup Δ2h
+    thresh = eps(T)^(2/9)
     i6 = inv(T(6))
     @inbounds Threads.@threads for k in 1:d
         idx_jk = sum(1:(k - 1))
@@ -455,11 +555,14 @@ function update_dder3_aux(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}) where {T}
 
             @inbounds for i in 1:j
                 denom_ij = viw_λ_Δ[idx_ij]
+                denom_ik = viw_λ_Δ[idx_jk + i]
+                λ_i = viw_λ[i]
+                near_ij = (abs(denom_ij) < thresh * max(λ_i, viw_λ[j]))
+                near_ik = (abs(denom_ik) < thresh * max(λ_i, viw_λ[k]))
                 Δ2h[ijk + i] =
                     Δ2h[jik] = Δ2h[kij] = begin
-                        if iszero(denom_ij)
-                            denom_ik = viw_λ_Δ[idx_jk + i]
-                            if iszero(denom_ik)
+                        if near_ij
+                            if near_ik
                                 (∇3h[i] + ∇3h_jk) * i6
                             else
                                 (Δh[jd + i] - Δh_jk) / denom_ik
@@ -485,7 +588,7 @@ function dder3(cone::EpiPerSepSpectral{<:MatrixCSqr{T}}, dir::AbstractVector{T})
     d = cone.d
     v = cone.point[2]
     dder3 = cone.dder3
-    cache = cone.cache
+    cache = get_cache(cone)
     ζi = cache.ζi
     viw_X = cache.viw_X
     viw_λ = cache.viw_λ

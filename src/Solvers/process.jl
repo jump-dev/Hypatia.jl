@@ -11,48 +11,53 @@ preprocessing and initial point finding functions for interior point algorithms
 
 const MatrixyAG = Union{AbstractMatrix, UniformScaling}
 
-# delete later, affects qr. see https://github.com/JuliaLang/julia/pull/40623
-if VERSION < v"1.7.0-DEV.1188"
-    const ColumnNorm = Val{true}
-end
-
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
-    model = solver.model
-    (c, A, b, G, h) = (model.c, model.A, model.b, model.G, model.h)
+    (A, G) = (solver.model.A, solver.model.G)
     if !isa(A, MatrixyAG) || !isa(G, MatrixyAG)
         return false
     end
+    return rescale_data(solver, A, G)
+end
+
+# separate method so that A and G have concrete types
+function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
+    model = solver.model
+    (c, b, h) = (model.c, model.b, model.h)
 
     minval = sqrt(eps(T))
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    maxabsmincol(v::UniformScaling, ::Int) = max(abs(v.λ), minval)
-    maxabsmincol(v::AbstractMatrix, j::Int) = maxabsmin(view(v, :, j))
-    maxabsminrow(v::UniformScaling, ::Int) = max(abs(v.λ), minval)
-    maxabsminrow(v::AbstractMatrix, i::Int) = maxabsmin(view(v, i, :))
-    maxabsminrows(v::UniformScaling, ::UnitRange{Int}) = max(abs(v.λ), minval)
-    maxabsminrows(v::AbstractMatrix, rows::UnitRange{Int}) = maxabsmin(view(v, rows, :))
+    # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
+    # O(nnz + rows + columns) time for a SparseMatrixCSC
+    maxabsmin(v::UniformScaling, ::Int, len::Int) = fill(max(abs(v.λ), minval), len)
+    function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
+        # keep any wider entry type until the square root
+        R = promote_type(T, eltype(v))
+        r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
+        return vec(maximum!(abs, r, v; init = false))
+    end
+    A_cols = maxabsmin(A, 1, model.n)
+    A_rows = maxabsmin(A, 2, model.p)
+    G_cols = maxabsmin(G, 1, model.n)
+    G_rows = maxabsmin(G, 2, model.q)
 
     @inbounds solver.c_scale =
-        c_scale = T[
-            sqrt(max(abs(c[j]), maxabsmincol(A, j), maxabsmincol(G, j))) for
-            j in eachindex(c)
-        ]
+        c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
     @inbounds solver.b_scale =
-        b_scale = T[sqrt(max(abs(b[i]), maxabsminrow(A, i))) for i in eachindex(b)]
+        b_scale = T[sqrt(max(abs(b[i]), A_rows[i])) for i in eachindex(b)]
 
     h_scale = solver.h_scale = ones(T, model.q)
     for (k, cone) in enumerate(model.cones)
         idxs = model.cone_idxs[k]
         if cone isa Cones.Nonnegative
             for i in idxs
-                @inbounds h_scale[i] = sqrt(max(abs(h[i]), maxabsminrow(G, i)))
+                @inbounds h_scale[i] = sqrt(max(abs(h[i]), G_rows[i]))
             end
         else
             # TODO store single scale value only?
             @inbounds @views h_scale[idxs] .=
-                sqrt(max(maxabsmin(h[idxs]), maxabsminrows(G, idxs)))
+                sqrt(max(maxabsmin(h[idxs]), maxabsmin(G_rows[idxs])))
         end
     end
 
@@ -99,11 +104,11 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
     AG_fact =
         solver.AG_fact = if issparse(AG)
-            if !(T <: Float64)
+            if !(USE_GPL_LIBS && T <: Float64)
                 @warn(
                     "using dense factorization of [A; G] in preprocessing and " *
                     "initial point finding because sparse factorization for number " *
-                    "type $T is not supported by SuiteSparse packages",
+                    "type $T is not supported by SparseArrays (or GPL libs are absent)",
                     maxlog = 1
                 )
                 qr!(Matrix(AG), ColumnNorm())
@@ -126,6 +131,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
+    solver.reuse_setup = false # consistency check below depends on c
     AG_R = solver.AG_R = UpperTriangular(AG_fact.R[1:AG_rank, 1:AG_rank])
     col_piv = (AG_fact isa QRPivoted{T, Matrix{T}}) ? AG_fact.p : AG_fact.pcol
     x_keep_idxs = col_piv[1:AG_rank]
@@ -223,11 +229,11 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     A = model.A
     Ap_fact =
         solver.Ap_fact = if issparse(A)
-            if !(T <: Float64)
+            if !(USE_GPL_LIBS && T <: Float64)
                 @warn(
                     "using dense factorization of A' in preprocessing and initial " *
                     "point finding because sparse factorization for number type $T " *
-                    "is not supported by SuiteSparse packages",
+                    "is not supported by SparseArrays (or GPL libs are absent)",
                     maxlog = 1
                 )
                 qr!(Matrix(A'), ColumnNorm())
@@ -257,6 +263,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 
     if Ap_rank < p
         # some dependent primal equalities, so check if they are consistent
+        solver.reuse_setup = false # consistency check depends on b
         # x_sub = Ap_Q * vcat((Ap_R' \ b_sub), zeros(n - Ap_rank))
         x_sub = zeros(T, model.n)
         @views x_sub1 = x_sub[1:Ap_rank]
@@ -293,6 +300,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
             row_piv = Ap_fact.prow
             model.A = model.A[y_keep_idxs, row_piv]
             model.G = model.G[:, row_piv]
+            model.c = model.c[row_piv]
             solver.x_keep_idxs = solver.x_keep_idxs[row_piv]
         end
 
@@ -367,9 +375,6 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     if !(solver.reduce && isa(model.G, MatrixyAG))
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
-        if !(Ap_fact isa QRPivoted{T, Matrix{T}})
-            model.c = model.c[Ap_fact.prow]
-        end
 
         # init_y = Ap_R \ ((Ap_Q' * (-c - G' * z))[1:Ap_rank])
         rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
@@ -380,8 +385,11 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     end
 
     # reduce
-    # [cQ1 cQ2] = c0' * Q
+    # [cQ1 cQ2] = c0[prow]' * Q
     # c = cQ2
+    if !(Ap_fact isa QRPivoted{T, Matrix{T}})
+        model.c = model.c[Ap_fact.prow]
+    end
     cQ = model.c' * solver.reduce_Ap_Q
     cQ1 = solver.reduce_cQ1 = cQ[1:Ap_rank]
     model.c = cQ[(Ap_rank + 1):end]
@@ -403,7 +411,9 @@ end
 # (pivoted) QR factorizations are usually rank-revealing but may be unreliable
 # see http://www.math.sjsu.edu/~foster/rankrevealingcode.html
 # TODO could replace this with rank(qr_fact) when available for both dense and sparse
-get_rank_est(qr_fact::SuiteSparse.SPQR.QRSparse, init_tol_qr::Real) = rank(qr_fact)
+@static if USE_GPL_LIBS
+    get_rank_est(qr_fact::SparseArrays.SPQR.QRSparse, init_tol_qr::Real) = rank(qr_fact)
+end
 
 function get_rank_est(qr_fact::QRPivoted, init_tol_qr::Real)
     factors = qr_fact.factors

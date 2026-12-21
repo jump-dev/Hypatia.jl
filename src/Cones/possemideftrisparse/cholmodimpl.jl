@@ -16,7 +16,7 @@ TODO
 - maybe allow passing more options to CHOLMOD
 =#
 
-import SuiteSparse.CHOLMOD
+import SparseArrays.CHOLMOD
 
 """
 $(TYPEDEF)
@@ -29,27 +29,32 @@ struct PSDSparseCholmod <: PSDSparseImpl end
 
 mutable struct PSDSparseCholmodCache{T <: BlasReal, R <: RealOrComplex{T}} <:
                PSDSparseCache{T, R}
-    sparse_point::Any
-    sparse_point_map::Any
-    symb_mat::Any
-    supers::Any
-    super_map::Any
-    parents::Any
-    ancestors::Any
-    num_cols::Any
-    num_rows::Any
-    J_rows::Any
-    L_idxs::Any
-    F_blocks::Any
-    L_blocks::Any
-    S_blocks::Any
-    L_pr_blocks::Any
-    S_pr_blocks::Any
-    L_pr_pr_blocks::Any
-    map_blocks::Any
-    temp_blocks::Any
-    rel_idxs::Any
+    sparse_point::CHOLMOD.Sparse{R, Int}
+    sparse_point_map::Vector{Int}
+    symb_mat::CHOLMOD.Factor{R, Int}
+    supers::Vector{Int}
+    super_map::Vector{Int}
+    parents::Vector{Int}
+    ancestors::Vector{Vector{Int}}
+    num_cols::Vector{Int}
+    num_rows::Vector{Int}
+    J_rows::Vector{Vector{Int}}
+    L_idxs::Vector{UnitRange{Int}}
+    F_blocks::Vector{Matrix{R}}
+    L_blocks::Vector{Matrix{R}}
+    S_blocks::Vector{Matrix{R}}
+    L_pr_blocks::Vector{Matrix{R}}
+    S_pr_blocks::Vector{Matrix{R}}
+    L_pr_pr_blocks::Vector{Matrix{R}}
+    map_blocks::Vector{Tuple{Int, Int, Int, Bool, Bool}}
+    temp_blocks::Vector{Matrix{R}}
+    rel_idxs::Vector{Vector{Tuple{Int, Int}}}
     PSDSparseCholmodCache{T, R}() where {T <: BlasReal, R <: RealOrComplex{T}} = new{T, R}()
+end
+
+# the cone's cache field has an abstract type
+function get_cache(cone::PosSemidefTriSparse{PSDSparseCholmod, T, R}) where {T, R}
+    return cone.cache::PSDSparseCholmodCache{T, R}
 end
 
 _unsafe_load(::Type{T}, ptr::Ptr, i) where {T} = unsafe_load(convert(Ptr{T}, ptr), i)
@@ -128,7 +133,7 @@ function setup_extra_data!(
     num_cols = cache.num_cols = Vector{Int}(undef, num_super)
     num_rows = cache.num_rows = Vector{Int}(undef, num_super)
     L_idxs = cache.L_idxs = Vector{UnitRange{Int}}(undef, num_super)
-    J_rows = cache.J_rows = Vector{Vector}(undef, num_super)
+    J_rows = cache.J_rows = Vector{Vector{Int}}(undef, num_super)
     F_blocks = cache.F_blocks = Vector{Matrix{R}}(undef, num_super)
     L_blocks = cache.L_blocks = Vector{Matrix{R}}(undef, num_super)
     L_pr_blocks = cache.L_pr_blocks = Vector{Matrix{R}}(undef, num_super)
@@ -195,7 +200,7 @@ function update_feas(
 ) where {T <: BlasReal, R <: RealOrComplex{T}}
     @assert !cone.feas_updated
     point = cone.point
-    cache = cone.cache
+    cache = get_cache(cone)
     sparse_point = cache.sparse_point
 
     # svec scale point and copy directly to CHOLDMOD Sparse data structure
@@ -236,7 +241,7 @@ function update_grad(
     cone::PosSemidefTriSparse{PSDSparseCholmod, T, R},
 ) where {T <: BlasReal, R <: RealOrComplex{T}}
     @assert cone.is_feas
-    cache = cone.cache
+    cache = get_cache(cone)
     num_cols = cache.num_cols
     num_rows = cache.num_rows
 
@@ -295,7 +300,7 @@ end
 function update_hess(cone::PosSemidefTriSparse{PSDSparseCholmod})
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
     rt2 = cone.rt2
     invrt2 = inv(rt2)
@@ -388,7 +393,7 @@ function hess_prod_slow!(
     @assert cone.hess_updated
     cone.use_hess_prod_slow || return hess_prod!(prod, arr, cone)
     @assert cone.grad_updated
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
     @inbounds for i in 1:size(arr, 2)
@@ -407,7 +412,7 @@ function _hess_step1(
     supernode_list::AbstractVector{Int},
 )
     @assert cone.grad_updated
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
     @inbounds for k in supernode_list
@@ -452,7 +457,7 @@ function _hess_step2(
     supernode_list::AbstractVector{Int},
     save_L_pr::Bool,
 )
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
     @inbounds for k in supernode_list
@@ -472,6 +477,9 @@ function _hess_step2(
         ldiv!(L_n', temp_block_n)
         rdiv!(temp_block, L_n')
         rdiv!(temp_block, L_n)
+        # later steps read only the lower triangle, which turns the skew part of the
+        # rounding error into an error up to cond(L_n L_n') times larger in the local norm
+        hermitianpart!(temp_block_n)
 
         if num_row > num_col
             idxs_a = (num_col + 1):num_row
@@ -489,7 +497,7 @@ function _hess_step2(
 end
 
 function _hess_step3(cone::PosSemidefTriSparse{PSDSparseCholmod})
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
     @inbounds for k in reverse(1:length(cache.num_cols))
@@ -522,7 +530,7 @@ function _hess_step3(cone::PosSemidefTriSparse{PSDSparseCholmod})
 end
 
 function outer_L_prod(cone::PosSemidefTriSparse{PSDSparseCholmod}, k::Int)
-    cache = cone.cache
+    cache = get_cache(cone)
 
     num_col = cache.num_cols[k]
     num_row = cache.num_rows[k]
@@ -542,7 +550,7 @@ end
 
 function dder3(cone::PosSemidefTriSparse{PSDSparseCholmod}, dir::AbstractVector)
     @assert cone.grad_updated
-    cache = cone.cache
+    cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
     @views svec_to_smat_sparse!(temp_blocks, dir, cone)
@@ -590,14 +598,19 @@ function dder3(cone::PosSemidefTriSparse{PSDSparseCholmod}, dir::AbstractVector)
         rdiv!(L_pr_pr_a, L_n')
         rdiv!(L_pr_pr_a, L_n)
         @. @views temp_block_n = -L_pr_pr[idxs_n, :]
-        ldiv!(L_n, D_pr)
-        mul!(temp_block_n, D_pr', D_pr, 2, true)
+        # solve with L_n on each side, add 2 Y² with Y = L_n \ D_pr / L_n', and solve with
+        # L_n' on each side; forming D_pr (L_n L_n')⁻¹ D_pr before solving would give the
+        # result a relative error up to eps cond(L_n L_n') in the local norm
         ldiv!(L_n, temp_block_n)
-        ldiv!(L_n', temp_block_n)
         rdiv!(temp_block_n, L_n')
+        ldiv!(L_n, D_pr)
+        rdiv!(D_pr, L_n')
+        mul!(temp_block_n, D_pr', D_pr, 2, true)
+        ldiv!(L_n', temp_block_n)
         rdiv!(temp_block_n, L_n)
         mul!(temp_block_a, S, L_pr)
         mul!(temp_block_n, L_pr', temp_block_a, 2, true)
+        hermitianpart!(temp_block_n)
         mul!(temp_block_a, cache.S_pr_blocks[k], L_pr, 2, false)
         mul!(temp_block_a, S, L_pr_pr_a, -1, true)
     end
@@ -619,7 +632,7 @@ function svec_to_smat_sparse!(
         b .= 0
     end
     @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(cone.cache.map_blocks)
+                  enumerate(get_cache(cone).map_blocks)
         vec_i = vec[i]
         if scal
             vec_i /= cone.rt2
@@ -636,7 +649,7 @@ function smat_to_svec_sparse!(
 ) where {T <: BlasReal}
     @assert length(vec) == length(cone.row_idxs)
     @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(cone.cache.map_blocks)
+                  enumerate(get_cache(cone).map_blocks)
         vec_i = blocks[super][row_idx, col_idx]
         if scal
             vec_i *= cone.rt2
@@ -656,7 +669,7 @@ function svec_to_smat_sparse!(
     end
     idx = 1
     @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(cone.cache.map_blocks)
+                  enumerate(get_cache(cone).map_blocks)
         if scal
             blocks[super][row_idx, col_idx] =
                 Complex(vec[idx], (swapped ? -vec[idx + 1] : vec[idx + 1])) / cone.rt2
@@ -677,7 +690,7 @@ function smat_to_svec_sparse!(
 ) where {T <: BlasReal}
     idx = 1
     @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(cone.cache.map_blocks)
+                  enumerate(get_cache(cone).map_blocks)
         vec_R = blocks[super][row_idx, col_idx]
         if scal
             vec_R *= cone.rt2

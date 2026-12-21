@@ -38,6 +38,8 @@ function get_initial_point(d::Int, ::NegLogSSF)
     return (1, 1, 1)
 end
 
+pretty_name(h::NegLogSSF) = "negative logarithm"
+
 """
 $(TYPEDEF)
 
@@ -61,6 +63,8 @@ function get_initial_point(d::Int, ::NegEntropySSF)
     # TODO initial central point
     return (1, 1, 1)
 end
+
+pretty_name(h::NegEntropySSF) = "negative entropy"
 
 """
 $(TYPEDEF)
@@ -91,17 +95,24 @@ function get_initial_point(d::Int, ::NegSqrtSSF)
     return (0, 1, 1)
 end
 
+pretty_name(h::NegSqrtSSF) = "negative square root"
+
 """
 $(TYPEDEF)
 
 The negative power function ``x \\to -x^p`` parametrized by ``p \\in (0, 1)``
 """
-struct NegPower01SSF <: SepSpectralFun
-    p::Real
-    NegPower01SSF(p::Real) = (@assert 0 < p < 1; new(p))
+struct NegPower01SSF{R <: Real} <: SepSpectralFun
+    p::R
+    NegPower01SSF{R}(p::R) where {R <: Real} = (@assert 0 < p < 1; new{R}(p))
 end
 
-h_val(xs::Vector{T}, h::NegPower01SSF) where {T <: Real} = -sum(x^T(h.p) for x in xs)
+NegPower01SSF(p::R) where {R <: Real} = NegPower01SSF{R}(p)
+
+function h_val(xs::Vector{T}, h::NegPower01SSF) where {T <: Real}
+    p = T(h.p)
+    return -sum(x^p for x in xs)
+end
 
 h_conj_dom_pos(::NegPower01SSF) = true
 
@@ -138,18 +149,25 @@ function get_initial_point(d::Int, h::NegPower01SSF)
     return (0, 1, 1)
 end
 
+pretty_name(h::NegPower01SSF) = "negative power"
+
 """
 $(TYPEDEF)
 
 The power function ``x \\to x^p`` parametrized by ``p \\in (1, 2]``. Note for
 ``p = 2``, it is more efficient to use [`EpiPerSquare`](@ref).
 """
-struct Power12SSF <: SepSpectralFun
-    p::Real
-    Power12SSF(p::Real) = (@assert 1 < p <= 2; new(p))
+struct Power12SSF{R <: Real} <: SepSpectralFun
+    p::R
+    Power12SSF{R}(p::R) where {R <: Real} = (@assert 1 < p <= 2; new{R}(p))
 end
 
-h_val(xs::Vector{T}, h::Power12SSF) where {T <: Real} = sum(x^T(h.p) for x in xs)
+Power12SSF(p::R) where {R <: Real} = Power12SSF{R}(p)
+
+function h_val(xs::Vector{T}, h::Power12SSF) where {T <: Real}
+    p = T(h.p)
+    return sum(x^p for x in xs)
+end
 
 h_conj_dom_pos(::Power12SSF) = false
 
@@ -191,3 +209,5 @@ function get_initial_point(d::Int, h::Power12SSF)
     # TODO initial central point
     return (2d, 1, 1)
 end
+
+pretty_name(h::Power12SSF) = "power"

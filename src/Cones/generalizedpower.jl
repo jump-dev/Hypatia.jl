@@ -8,8 +8,8 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 """
 $(TYPEDEF)
 
-Generalized power cone parametrized by powers `α` in the unit simplex and
-dimension `d` of the normed variables.
+Generalized power cone parametrized by positive powers `α` (divided by their
+sum) and dimension `d` of the normed variables.
 
     $(FUNCTIONNAME){T}(α::Vector{T}, d::Int, use_dual::Bool = false)
 """
@@ -54,12 +54,12 @@ mutable struct GeneralizedPower{T <: Real} <: Cone{T}
         dim = length(α) + n
         @assert dim >= 3
         @assert all(α_i > 0 for α_i in α)
-        @assert sum(α) ≈ 1
+        @assert 0 < sum(α) < Inf
         cone = new{T}()
         cone.n = n
         cone.use_dual_barrier = use_dual
         cone.dim = dim
-        cone.α = α
+        cone.α = α ./ sum(α)
         return cone
     end
 end
@@ -187,7 +187,9 @@ function update_inv_hess(cone::GeneralizedPower{T}) where {T <: Real}
     @. guiα = α / gu
     @. uiα = α / u
     k2 = -dot(uiα, guiα)
-    k1 = (1 + w2 / z) / 2 - k2 * gww
+    # equals (1 + w2 / z) / 2 - k2 * gww, without its cancellation near the boundary
+    sα = sum(α_i / (1 + α_i * cone.zwzwi) for α_i in α)
+    k1 = ((zw / z) / 2 + gww * sα) / cone.zwzwi
     k3 = zw * (-k2 * (gww + 2) / k1 + 1) / (z + w2)
     k4 = -gww / k1
     zw2 = zw / 2
@@ -273,8 +275,13 @@ function inv_hess_prod!(
     @. guiα = α / gu
     @. uiα = α / u
     k2 = -dot(uiα, guiα)
-    k1 = (1 + w2 / z) / 2 - k2 * gww
+    # equals (1 + w2 / z) / 2 - k2 * gww, without its cancellation near the boundary
+    sα = sum(α_i / (1 + α_i * cone.zwzwi) for α_i in α)
+    k1 = ((zw / z) / 2 + gww * sα) / cone.zwzwi
     k3 = zw * (-k2 * (gww + 2) + k1) / (z + w2)
+    # where w2 > zw (gww > 2), cancel against the gradient (q = t = 1 for arr = g) before
+    # dividing by k1; elsewhere the direct form is accurate, and t can overflow as w → 0
+    near_boundary = (w2 > zw)
 
     @inbounds for j in 1:size(arr, 2)
         @views begin
@@ -284,9 +291,116 @@ function inv_hess_prod!(
             prod_w = prod[w_idxs, j]
         end
         dot_wr = dot(r, w)
-        dot_pu = dot(guiα, p)
-        @. prod_w = zw * r / 2 - w * (k3 * dot_wr + dot_pu) / k1
-        @. prod_u = p * u / -gu - guiα * (-gww * dot_pu + dot_wr) / k1
+        if near_boundary
+            t = dot_wr / gww
+            @. prod_u = p / gu
+            d = sum(α_i * (q_i - t) for (α_i, q_i) in zip(α, prod_u)) / k1
+            @. prod_w = zw * r / 2 - w * (2 * t + d)
+            @. prod_u = guiα * (gww * d) - u * prod_u
+        else
+            dot_pu = dot(guiα, p)
+            @. prod_w = zw * r / 2 - w * (k3 * dot_wr + dot_pu) / k1
+            @. prod_u = p * u / -gu - guiα * (-gww * dot_pu + dot_wr) / k1
+        end
+    end
+
+    return prod
+end
+
+use_sqrt_hess_oracles(::Int, cone::GeneralizedPower) = true
+
+# with A = p ./ u, μ = α'A, r = w / m (m² = z), s = r'r, δ = 1 - s, k = (1 + s) / δ:
+# (p, q)'H(p, q) = A'(Diag(d) + β (Diag(α) - αα'))A + |B^(1/2) (q / m - τ μ r)|², where
+# d = 1 .+ α / k, β = k - 1/k, τ = 2 / (1 + s), B = (2 / δ) (I + 2 r r' / δ)
+function _genpow_root_data(cone::GeneralizedPower{T}) where {T <: Real}
+    α = cone.α
+    k = cone.zwzwi
+    s = cone.w2 / cone.z
+    δ = cone.zw / cone.z
+    d = cone.tempu1
+    D = cone.tempu2
+    @. d = 1 + α / k
+    @. D = 1 + k * α
+    (σ2, e) = variance_root_data(α, d, D)
+    return (s, δ, k, d, D, σ2, e)
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::GeneralizedPower{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    u_idxs = cone.u_idxs
+    w_idxs = cone.w_idxs
+    @views u = cone.point[u_idxs]
+    @views w = cone.point[w_idxs]
+    α = cone.α
+    (s, δ, k, d, D, σ2, e) = _genpow_root_data(cone)
+    σ = sqrt(σ2)
+    m = sqrt(cone.z)
+    cδ = δ / (1 + s)
+    rtδ = sqrt(2 / δ)
+    cw = 2 / (δ * (1 + sqrt(k)))
+
+    @inbounds for j in 1:size(arr, 2)
+        @views begin
+            p = arr[u_idxs, j]
+            q = arr[w_idxs, j]
+            prod_u = prod[u_idxs, j]
+            prod_w = prod[w_idxs, j]
+        end
+        (μ, μ_lo, r) = _quotient_dot2!(prod_u, α, p, u)
+        μ_lo -= μ * e
+        variance_root_prod!(prod_u, prod_u, (μ, μ_lo), d, D, σ)
+        # q - τ μ w with 1 - τ = -δ / (1 + s), without rounding τ or μ near 1
+        @. prod_w = ((fma(-μ, w, q) - (μ_lo + r) * w) - cδ * μ * w) / m
+        wt = cw * (dot(w, prod_w) / m)
+        @. prod_w = rtδ * (prod_w + wt * (w / m))
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat{T},
+    arr::AbstractVecOrMat{T},
+    cone::GeneralizedPower{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    u_idxs = cone.u_idxs
+    w_idxs = cone.w_idxs
+    @views u = cone.point[u_idxs]
+    @views w = cone.point[w_idxs]
+    α = cone.α
+    (s, δ, k, d, D, σ2, _) = _genpow_root_data(cone)
+    σ = sqrt(σ2)
+    τ = 2 / (1 + s)
+    rk = sqrt(k)
+    mδ = sqrt(cone.z) * sqrt(δ / 2)
+    K = 2 * rk / ((1 + s) * (1 + rk))
+    rw = sqrt(cone.w2)
+
+    @inbounds for j in 1:size(arr, 2)
+        @views begin
+            b = arr[u_idxs, j]
+            c = arr[w_idxs, j]
+            prod_u = prod[u_idxs, j]
+            prod_w = prod[w_idxs, j]
+        end
+        # sums of arr, read before prod overwrites it: Σ (u .* b + τ α w'c) =
+        # x'(b, c) + δ / (1 + s) w'c, with x'(b, c) compensated
+        wc = dot(w, c)
+        @views sumb = first(_dot2(cone.point, arr[:, j])) + δ / (1 + s) * wc
+        @. prod_u = u * b + τ * α * wc
+        variance_root_inv_adj!(prod_u, prod_u, sumb, α, d, D, σ)
+        # m B^(-1/2) c, with the part of c across w as a residual, exactly zero if n = 1
+        if iszero(rw)
+            @. prod_w = mδ / rk * c
+        else
+            ŵc = _bsum((w_i, c_i) -> w_i / rw * c_i, w, c)
+            @. prod_w = mδ * (c / rk + K * s * (c - w / rw * ŵc))
+        end
     end
 
     return prod
@@ -329,4 +443,8 @@ function dder3(cone::GeneralizedPower, dir::AbstractVector)
     @. w_dder3 = c7 * w_dir + c6 * w
 
     return cone.dder3
+end
+
+function pretty_name(cone::GeneralizedPower)
+    return (use_dual_barrier(cone) ? "dual " : "") * "generalized power"
 end

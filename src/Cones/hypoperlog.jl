@@ -54,8 +54,8 @@ end
 
 get_nu(cone::HypoPerLog) = cone.dim
 
-function set_initial_point!(arr::AbstractVector, cone::HypoPerLog)
-    (arr[1], arr[2], w) = get_central_ray_hypoperlog(cone.dim - 2)
+function set_initial_point!(arr::AbstractVector, cone::HypoPerLog{T}) where {T <: Real}
+    (arr[1], arr[2], w) = get_central_ray_hypoperlog(T(cone.dim - 2))
     @views arr[3:end] .= w
     return arr
 end
@@ -214,6 +214,11 @@ function update_inv_hess(cone::HypoPerLog)
     return cone.inv_hess
 end
 
+# the u entry ζ² p + (ϕ - d) c2 + v t of the inverse Hessian product, where t is the trace
+# of the computed (v, W) block; fused so that neither product ζ (ζ p) nor (ϕ - d) c2 is
+# rounded before it is added
+hypoperlog_u_entry(ζ, p, ϕd, c2, vt) = fma(ζ, ζ * p, fma(ϕd, c2, vt))
+
 function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
     @assert cone.grad_updated
     v = cone.point[2]
@@ -231,13 +236,76 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Hyp
         q = arr[2, j]
         @. @views rw = arr[3:end, j] * w
 
-        trrw = sum(rw)
-        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + trrw) / c1
+        c2 = v * (ζv * (ϕ * p + q) - d * ζ * p + sum(rw)) / c1
         c3 = (c2 + ζ * v * p) / ζv
-
-        prod[1, j] = ζ * ((v * (d * p * v + trrw) - d * c2) / ζv + ζ * p) + ϕ * c2
-        prod[2, j] = c2
         @. prod[3:end, j] = (c3 + ζζvi * rw) * w
+        prod[2, j] = c2
+        # c2 and the first entry share the products rᵢ wᵢ, and the first entry sums the
+        # block entries c3 + ζ / (ζ + v) rᵢ wᵢ, so the terms of size v / ζ cancel within
+        # each entry before the sum
+        trY = sum(i -> c3 + ζζvi * rw[i], eachindex(rw))
+        prod[1, j] = hypoperlog_u_entry(ζ, p, ϕ - d, c2, v * trY)
+    end
+
+    return prod
+end
+
+# the scalars sqrt(ζ / (ζ + v)) and sqrt(k) of the sum-log and log-determinant roots, where
+# k = (1 + d v / (ζ + v)) / v² is formed so that neither square root overflows
+function hypoperlog_root_scalars(ζ::T, v::T, d::Int) where {T <: Real}
+    ζv = ζ + v
+    return (sqrt(ζ / ζv), sqrt(1 + d * (v / ζv)) / v)
+end
+
+# H = S'S and H⁻¹ = L L' for S = L⁻¹ and, with t = r .+ p v ./ w and a = ζ / (ζ + v),
+# L' (p, q, r) = (-ζ p, (q + (ϕ - d) p + w't / (ζ + v)) / sqrt(k), sqrt(a) w .* t)
+# S (p, q, r) = ((v Σ r ./ w + (ϕ - d) q - p) / ζ, sqrt(k) q, (r ./ w .- q / (ζ + v)) / sqrt(a));
+# t is formed with one rounding, so it keeps what is left where r cancels p v ./ w
+use_sqrt_hess_oracles(::Int, cone::HypoPerLog) = true
+
+function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζvi = inv(ζ + v)
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    rwi = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        q = arr[2, j]
+        @. @views rwi = arr[3:end, j] / w
+        prod[1, j] = (v * sum(rwi) + σ * q - arr[1, j]) / ζ
+        prod[2, j] = rtk * q
+        @. prod[3:end, j] = fma(-q, ζvi, rwi) / rta
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::HypoPerLog,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    ζ = cone.ζ
+    σ = cone.ϕ - d
+    ζv = ζ + v
+    (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
+    t = cone.tempw
+
+    @inbounds for j in 1:size(arr, 2)
+        p = arr[1, j]
+        @. @views t = fma(p, v / w, arr[3:end, j])
+        prod[1, j] = -ζ * p
+        prod[2, j] = (fma(σ, p, arr[2, j]) + sum(i -> w[i] / ζv * t[i], eachindex(t))) / rtk
+        @. prod[3:end, j] = (rta * w) * t
     end
 
     return prod
@@ -275,36 +343,27 @@ function dder3(cone::HypoPerLog{T}, dir::AbstractVector{T}) where {T <: Real}
     return dder3
 end
 
-# see analysis in
-# https://github.com/lkapelevich/HypatiaSupplements.jl/tree/master/centralpoints
-function get_central_ray_hypoperlog(d::Int)
-    if d <= 10
-        # lookup points where x = f'(x)
-        return central_rays_hypoperlog[d, :]
+# r = -d * u / v is the unique root in (1, 6) of the increasing, concave residual f below;
+# in exact arithmetic each Newton step from r = 1 at least squares the relative error, so
+# ceil(log2(precision)) + 2 steps suffice, and every r >= 1 maps to an interior point
+function get_central_ray_hypoperlog(d::T) where {T <: AbstractFloat}
+    h = inv(d)
+    r = one(T)
+    tol = sqrt(eps(T))
+    for _ in 1:(ceil(Int, log2(precision(T))) + 2)
+        a = 1 + h * r
+        p = a^2 + r
+        f = h^2 * r - inv(r) + log(p / 2) - 1
+        df = h^2 + inv(r)^2 + (1 + 2 * h * a) / p
+        step = f / df
+        r -= step
+        if abs(step) <= tol * r
+            break
+        end
     end
-    # use nonlinear fit for higher dimensions
-    x = inv(d)
-    if d <= 70
-        u = 4.657876 * x^2 - 3.116192 * x + 0.000647
-        v = 0.424682 * x + 0.553392
-        w = 0.760412 * x + 1.001795
-    else
-        u = -3.011166 * x - 0.000122
-        v = 0.395308 * x + 0.553955
-        w = 0.837545 * x + 1.000024
-    end
-    return [u, v, w]
+    v = sqrt(2 / (1 + r + (h * r)^2))
+    u = -h * r * v
+    return (u, v, sqrt(1 - u * v))
 end
 
-const central_rays_hypoperlog = [
-    -0.827838387 0.805102007 1.290927686
-    -0.689607388 0.724605082 1.224617936
-    -0.584372665 0.68128058 1.182421942
-    -0.503499342 0.65448622 1.153053152
-    -0.440285893 0.636444224 1.131466926
-    -0.389979809 0.623569352 1.114979519
-    -0.349255921 0.613978276 1.102013921
-    -0.315769104 0.606589839 1.091577908
-    -0.287837744 0.600745284 1.083013
-    -0.264242734 0.596019009 1.075868782
-]
+pretty_name(cone::HypoPerLog) = (use_dual_barrier(cone) ? "dual " : "") * "sum-log"

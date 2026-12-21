@@ -13,8 +13,8 @@ using Test
 using LinearAlgebra
 import SparseArrays
 import Random
-import MathOptInterface
-const MOI = MathOptInterface
+import MathOptInterface as MOI
+import LowRankOpt as LRO
 import Hypatia
 import Hypatia.Cones
 
@@ -22,18 +22,10 @@ function test_moi_cones(T::Type{<:Real})
     # MOI predefined cones
 
     @testset "PositiveSemidefiniteConeTriangle" begin
-        moi_cone = MOI.PositiveSemidefiniteConeTriangle(3)
+        moi_cone = MOI.Scaled(MOI.PositiveSemidefiniteConeTriangle(3))
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.PosSemidefTri{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 6
-        @test !Cones.use_dual_barrier(hyp_cone)
-    end
-
-    @testset "HermitianPositiveSemidefiniteConeTriangle" begin
-        moi_cone = MOI.HermitianPositiveSemidefiniteConeTriangle(3)
-        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.PosSemidefTri{T, Complex{T}}
-        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 9
         @test !Cones.use_dual_barrier(hyp_cone)
     end
 
@@ -69,22 +61,6 @@ function test_moi_cones(T::Type{<:Real})
         @test !Cones.use_dual_barrier(hyp_cone)
     end
 
-    @testset "NormSpectralCone" begin
-        moi_cone = MOI.NormSpectralCone(2, 3)
-        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.EpiNormSpectral{T, T}
-        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 7
-        @test !Cones.use_dual_barrier(hyp_cone)
-    end
-
-    @testset "NormNuclearCone" begin
-        moi_cone = MOI.NormNuclearCone(2, 3)
-        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.EpiNormSpectral{T, T}
-        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 7
-        @test Cones.use_dual_barrier(hyp_cone)
-    end
-
     @testset "PowerCone" begin
         iT5 = inv(T(5))
         moi_cone = MOI.PowerCone{T}(iT5)
@@ -113,8 +89,16 @@ function test_moi_cones(T::Type{<:Real})
         @test !Cones.use_dual_barrier(hyp_cone)
     end
 
+    @testset "DualGeometricMeanCone" begin
+        moi_cone = MOI.DualGeometricMeanCone(3)
+        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+        @test hyp_cone isa Cones.HypoGeoMean{T}
+        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
+        @test Cones.use_dual_barrier(hyp_cone)
+    end
+
     @testset "RootDetConeTriangle" begin
-        moi_cone = MOI.RootDetConeTriangle(3)
+        moi_cone = MOI.Scaled(MOI.RootDetConeTriangle(3))
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.HypoRootdetTri{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 7
@@ -138,7 +122,7 @@ function test_moi_cones(T::Type{<:Real})
     end
 
     @testset "LogDetConeTriangle" begin
-        moi_cone = MOI.LogDetConeTriangle(3)
+        moi_cone = MOI.Scaled(MOI.LogDetConeTriangle(3))
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.HypoPerLogdetTri{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 8
@@ -153,6 +137,14 @@ function test_moi_cones(T::Type{<:Real})
         @test !Cones.use_dual_barrier(hyp_cone)
     end
 
+    @testset "DualRelativeEntropyCone" begin
+        moi_cone = MOI.DualRelativeEntropyCone(3)
+        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+        @test hyp_cone isa Cones.EpiRelEntropy{T}
+        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
+        @test Cones.use_dual_barrier(hyp_cone)
+    end
+
     # Hypatia predefined cones
 
     @testset "Nonnegative" begin
@@ -160,6 +152,10 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.Nonnegative{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
+
+        @testset "Copy" begin
+            @test copy(moi_cone) == moi_cone
+        end
     end
 
     @testset "PosSemidefTri" begin
@@ -213,12 +209,19 @@ function test_moi_cones(T::Type{<:Real})
     end
 
     @testset "LinMatrixIneq" begin
-        As = [Symmetric(Matrix(one(T) * I, 2, 2)), Hermitian(Complex{T}[1 0; 0 -1])]
-        moi_cone = Hypatia.LinMatrixIneqCone{T}(As)
+        As = [Matrix(one(T) * I, 2, 2), T[1 0; 0 -1]]
+        moi_cone = Hypatia.LinMatrixIneqCone{T, T}(As)
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.LinMatrixIneq{T}
+        @test hyp_cone isa Cones.LinMatrixIneq{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 2
-        @test hyp_cone.As == As
+        @test hyp_cone.denseAs == As
+
+        cAs = [Matrix(one(Complex{T}) * I, 2, 2), Complex{T}[1 0; 0 -1]]
+        moi_cone = Hypatia.LinMatrixIneqCone{T, Complex{T}}(cAs)
+        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+        @test hyp_cone isa Cones.LinMatrixIneq{T, Complex{T}}
+        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 2
+        @test hyp_cone.denseAs == cAs
     end
 
     @testset "EpiNormInf" begin
@@ -285,22 +288,20 @@ function test_moi_cones(T::Type{<:Real})
 
     @testset "GeneralizedPower" begin
         α = rand(T, 2)
-        α ./= sum(α)
         moi_cone = Hypatia.GeneralizedPowerCone{T}(α, 3)
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.GeneralizedPower{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 5
-        @test hyp_cone.α == α
+        @test hyp_cone.α == α ./ sum(α)
     end
 
     @testset "HypoPowerMean" begin
         α = rand(T, 2)
-        α ./= sum(α)
         moi_cone = Hypatia.HypoPowerMeanCone{T}(α)
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.HypoPowerMean{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
-        @test hyp_cone.α == α
+        @test hyp_cone.α == α ./ sum(α)
     end
 
     @testset "HypoGeoMean" begin
@@ -378,6 +379,37 @@ function test_moi_cones(T::Type{<:Real})
         @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
         @test hyp_cone.Ps == Ps
+
+        @testset "LowRankOpt" begin
+            P = Ps[1]
+            moi_cone = LRO.SetDotProducts{LRO.WITHOUT_SET}(
+                MOI.PositiveSemidefiniteConeTriangle(2),
+                LRO.TriangleVectorization.([
+                    LRO.positive_semidefinite_factorization(P[1, :]),
+                    LRO.positive_semidefinite_factorization(P[2, :]),
+                    LRO.positive_semidefinite_factorization(P[3, :]),
+                ]),
+            )
+            hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+            @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
+            @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
+            @test only(hyp_cone.Ps) == P
+            @test hyp_cone.use_dual_barrier
+
+            moi_cone = LRO.LinearCombinationInSet{LRO.WITHOUT_SET}(
+                MOI.PositiveSemidefiniteConeTriangle(2),
+                LRO.TriangleVectorization.([
+                    LRO.positive_semidefinite_factorization(P[1, :]),
+                    LRO.positive_semidefinite_factorization(P[2, :]),
+                    LRO.positive_semidefinite_factorization(P[3, :]),
+                ]),
+            )
+            hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+            @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
+            @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
+            @test only(hyp_cone.Ps) == P
+            @test !hyp_cone.use_dual_barrier
+        end
 
         Ps = [rand(Complex{T}, 4, 3), rand(Complex{T}, 4, 2)]
         moi_cone = Hypatia.WSOSInterpNonnegativeCone{T, Complex{T}}(4, Ps)

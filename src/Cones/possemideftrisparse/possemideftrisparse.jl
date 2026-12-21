@@ -54,6 +54,7 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
 
+    # read with get_cache, which asserts the concrete cache type
     cache::PSDSparseCache{T, R}
 
     function PosSemidefTriSparse{I, T, R}(
@@ -123,13 +124,18 @@ function set_initial_point!(arr::AbstractVector, cone::PosSemidefTriSparse)
 end
 
 include("denseimpl.jl")
-# cholmod implementation only works after this commit
-# see https://github.com/JuliaLang/julia/pull/40560
-if VERSION >= v"1.7.0-DEV.1025"
+@static if USE_GPL_LIBS
+    # cholmod implementation only works after this commit
+    # see https://github.com/JuliaLang/julia/pull/40560
     include("cholmodimpl.jl")
     const PSDSparseImplList =
         [(PSDSparseDense, Real), (PSDSparseCholmod, LinearAlgebra.BlasReal)]
 else
-    const PSDSparseCholmod = PSDSparseDense
     const PSDSparseImplList = [(PSDSparseDense, Real)]
+end
+
+function pretty_name(cone::PosSemidefTriSparse)
+    realorcomplex = cone.is_complex ? "complex " : "real "
+    dualorprimal = use_dual_barrier(cone) ? "dual " : ""
+    return realorcomplex * dualorprimal * "sparse positive semidefinite"
 end

@@ -56,7 +56,8 @@ mutable struct EpiPerSepSpectral{Q <: ConeOfSquares, T <: Real} <: Cone{T}
     hess_fact_mat::Symmetric{T, Matrix{T}}
     hess_fact::Factorization{T}
 
-    w_view::SubArray{T, 1}
+    w_view::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
+    # read with get_cache, which asserts the concrete cache type
     cache::CSqrCache{T}
 
     function EpiPerSepSpectral{Q, T}(
@@ -94,7 +95,20 @@ end
 
 get_nu(cone::EpiPerSepSpectral) = 2 + cone.d
 
+use_sqrt_hess_oracles(::Int, cone::EpiPerSepSpectral) = true
+
 include("vectorcsqr.jl")
 include("matrixcsqr.jl")
 
 include("sepspectralfun.jl")
+
+pretty_name(Q::Type{<:VectorCSqr}) = "vector"
+function pretty_name(Q::Type{MatrixCSqr{T, R}}) where {T, R}
+    return (R <: Complex ? "complex" : "real") * " matrix"
+end
+pretty_name(h::SepSpectralFun) = string(typeof(h))
+
+function pretty_name(cone::EpiPerSepSpectral{Q, T}) where {Q, T}
+    primalordual = use_dual_barrier(cone) ? "dual " : ""
+    return primalordual * pretty_name(Q) * " " * pretty_name(cone.h)
+end
