@@ -50,9 +50,36 @@ const VI = MOI.VariableIndex
 const SAF = MOI.ScalarAffineFunction
 const VV = MOI.VectorOfVariables
 const VAF = MOI.VectorAffineFunction
-import LowRankOpt as LRO
 include("MathOptInterface/cones.jl")
 include("MathOptInterface/bridges.jl")
 include("MathOptInterface/wrapper.jl")
+
+# compile the MOI and solver methods a typical first solve uses
+import PrecompileTools
+PrecompileTools.@compile_workload begin
+    model = MOI.Bridges.full_bridge_optimizer(
+        MOI.Utilities.CachingOptimizer(
+            MOI.Utilities.UniversalFallback(MOI.Utilities.Model{Float64}()),
+            Optimizer{Float64}(verbose = false),
+        ),
+        Float64,
+    )
+    x = MOI.add_variables(model, 3)
+    MOI.add_constraint.(model, x, MOI.GreaterThan(0.0))
+    sum_x = MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.(1.0, x), 0.0)
+    MOI.add_constraint(model, sum_x, MOI.EqualTo(3.0))
+    vx = MOI.Utilities.vectorize(1.0 .* x)
+    vtx = MOI.Utilities.vectorize([10.0, 1.0 * x[1], 1.0 * x[2], 1.0 * x[3]])
+    MOI.add_constraint(model, vtx, MOI.SecondOrderCone(4))
+    MOI.add_constraint(model, vx, MOI.ExponentialCone())
+    MOI.add_constraint(model, vx, MOI.PositiveSemidefiniteConeTriangle(2))
+    obj = MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.([1.0, 2.0, 3.0], x), 0.0)
+    MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+    MOI.set(model, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+    MOI.optimize!(model)
+    MOI.get(model, MOI.TerminationStatus())
+    MOI.get(model, MOI.ObjectiveValue())
+    MOI.get(model, MOI.VariablePrimal(), x)
+end
 
 end

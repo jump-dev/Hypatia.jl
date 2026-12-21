@@ -30,10 +30,8 @@ include(joinpath(@__DIR__, "moicones.jl"))
 
     @testset "Supports $T" for T in [Float64, BigFloat]
         model = Hypatia.Optimizer{T}()
-        for S in [
-            Hypatia._PrimalRankOnePSD{T, Vector{T}}
-            Hypatia._DualRankOnePSD{T, Vector{T}}
-        ]
+        ext = Base.get_extension(Hypatia, :LowRankOptExt)
+        for S in [ext._PrimalRankOnePSD{T, Vector{T}}, ext._DualRankOnePSD{T, Vector{T}}]
             @test MOI.supports_constraint(model, MOI.VectorAffineFunction{T}, S)
         end
     end
