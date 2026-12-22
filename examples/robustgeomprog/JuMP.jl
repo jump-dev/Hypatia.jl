@@ -16,7 +16,8 @@ for more details, see section 4.4 of:
 (2017) by Chandrasekaran & Shah
 the authors show that:
     f(C, B) = -inf_{c in C, v in R_+^k} (d(v, e*c) : B_j'*v = 0, j = 1..n)
-where e = exp(1) and d(a, b) = ∑ᵢ a_i*log(a_i/b_i) is the relative entropy of a, b
+where e = exp(1) and d(a, b) = ∑ᵢ a_i*log(a_i/b_i) is the relative entropy of a, b,
+and we solve this minimization problem, so the optimal value is -f(C, B)
 =#
 
 struct RobustGeomProgJuMP{T <: Real} <: ExampleInstanceJuMP{T}

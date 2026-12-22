@@ -39,7 +39,7 @@ function build(inst::MatrixQuadraticJuMP{T}) where {T <: Float64}
     model = JuMP.Model()
     JuMP.@variable(model, X[1:num_rows, 1:num_cols])
     JuMP.@variable(model, Y[1:num_rows, 1:num_rows], Symmetric)
-    JuMP.@objective(model, Max, tr(C * X))
+    JuMP.@objective(model, Max, dot(C', X)) # tr(C * X)
     JuMP.@constraint(
         model,
         [(row, col) in zip(row_idxs, col_idxs)],

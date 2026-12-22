@@ -11,7 +11,7 @@ minimizes a given convex spectral function
 
 P ∈ 𝕊ᵈ is the covariance variable
 minimize    f(P)                    (note: enforces P ⪰ 0)
-subject to  tr(P) = 1               (normalize)
+subject to  tr(P) = d               (normalize)
             B vec(P) = b            (prior info as equalities)
             C vec(P) ≤ c            (prior info as inequalities)
 where f is a convex spectral function
