@@ -57,10 +57,10 @@ function solve_subsystem3(
 
     copyto!(syssolver.QpbxGHbz, x)
     mul!(syssolver.QpbxGHbz, model.G', z, true, true)
-    lmul!(solver.Ap_Q', syssolver.QpbxGHbz)
 
     if !iszero(model.p)
-        ldiv!(solver.Ap_R', y)
+        lmul!(solver.Ap_fact.Q', syssolver.QpbxGHbz)
+        ldiv!(solver.Ap_fact.R', y)
         @views copyto!(sol.vec[1:(model.p)], y)
 
         if !isempty(syssolver.Q2div)
@@ -77,7 +77,7 @@ function solve_subsystem3(
         ldiv!(x_sub2, syssolver.fact, syssolver.Q2div)
     end
 
-    lmul!(solver.Ap_Q, x)
+    iszero(model.p) || lmul!(solver.Ap_fact.Q, x)
 
     mul!(syssolver.Gx, model.G, x)
     for (k, cone_k) in enumerate(model.cones)
@@ -89,7 +89,7 @@ function solve_subsystem3(
     if !iszero(model.p)
         copyto!(y, syssolver.Q1pbxGHbz)
         mul!(y, syssolver.GQ1', syssolver.HGx, -1, true)
-        ldiv!(solver.Ap_R, y)
+        ldiv!(solver.Ap_fact.R, y)
     end
 
     return sol
@@ -173,7 +173,7 @@ function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T
 
     syssolver.use_sqrt_hess_cones = falses(length(cone_idxs))
 
-    GQ = (solver.Ap_Q == I ? model.G : mul_G_Q(model.G, solver.Ap_Q))
+    GQ = (iszero(p) ? model.G : mul_G_Q(model.G, solver.Ap_fact.Q))
 
     syssolver.GQ2 = (iszero(p) ? GQ : GQ[:, (p + 1):end])
     syssolver.HGQ2 = zeros(T, q, nmp)

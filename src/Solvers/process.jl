@@ -44,6 +44,25 @@ get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
     end
 end
 
+# QR factorization of the independent columns of a matrix M, with M[:, idxs] = Q [R; 0]
+struct IndependentQR{T <: Real} <: Factorization{T}
+    Q::LinearAlgebra.AbstractQ{T}
+    R::UpperTriangular{T, <:AbstractMatrix{T}}
+end
+
+# from a pivoted QR factorization of M and its rank, also returning the column indices
+function independent_qr(qr_fact::Factorization{T}, rank::Int) where {T <: Real}
+    (Q, col_piv) = get_Q_piv(qr_fact)
+    R = UpperTriangular(qr_fact.R[1:rank, 1:rank])
+    return (IndependentQR{T}(Q, R), col_piv[1:rank])
+end
+
+# least squares solution
+function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
+    Qb = lmul!(F.Q', copy(b))
+    return ldiv!(F.R, Qb[axes(F.R, 1)])
+end
+
 # largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
 # own right-hand side if that exceeds 1, for checking the consistency of the equalities
 function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
@@ -120,26 +139,33 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     return true
 end
 
+# A and G for preprocessing, with a diagonal matrix made sparse, since its submatrices and a
+# stack of two are dense; if the other matrix is dense, it is kept, so that [A; G] is dense
+function sparse_diagonals(model::Models.Model)
+    is_dense(M) = isa(M, AbstractMatrix) && !(M isa Diagonal || issparse(M) || isempty(M))
+    convert_diagonal(M, other) = (M isa Diagonal && !is_dense(other)) ? sparse(M) : M
+    (A, G) = (model.A, model.G)
+    return (convert_diagonal(A, G), convert_diagonal(G, A))
+end
+
 function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     n = model.n
     solver.x_keep_idxs = 1:n
     iszero(n) && return
 
-    A = model.A
-    G = model.G
-    if solver.init_use_indirect || !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
+    if solver.init_use_indirect ||
+       !isa(model.A, AbstractMatrix) ||
+       !isa(model.G, AbstractMatrix)
         return
     end
 
     # direct method
-    use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
+    (A, G) = sparse_diagonals(model)
     AG = if iszero(model.p)
         # A is empty
         if issparse(G)
             G
-        elseif G isa Diagonal && use_sparse_fact
-            sparse(G)
         elseif G isa Matrix{T}
             copy(G)
         else
@@ -150,8 +176,9 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
     AG_fact =
         solver.AG_fact = if issparse(AG)
-            if !use_sparse_fact
-                @warn(
+            if !(USE_GPL_LIBS && T <: Float64)
+                has_sparse = issparse(model.G) || (!iszero(model.p) && issparse(model.A))
+                has_sparse && @warn(
                     "using dense factorization of [A; G] in preprocessing and " *
                     "initial point finding because sparse factorization for number " *
                     "type $T is not supported by SparseArrays (or GPL libs are absent)",
@@ -164,7 +191,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         else
             qr!(AG, ColumnNorm())
         end
-    AG_rank = solver.AG_rank = get_rank_est(AG_fact, solver.init_tol_qr)
+    AG_rank = get_rank_est(AG_fact, solver.init_tol_qr)
 
     if !solver.preprocess || (AG_rank == n)
         if AG_rank < n
@@ -177,17 +204,16 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
-    AG_R = solver.AG_R = UpperTriangular(AG_fact.R[1:AG_rank, 1:AG_rank])
-    (AG_Q, col_piv) = get_Q_piv(AG_fact)
-    x_keep_idxs = col_piv[1:AG_rank]
+    (AG_fact, x_keep_idxs) = independent_qr(AG_fact, AG_rank)
+    solver.AG_fact = AG_fact
 
-    # yz_sub = AG_Q * vcat((AG_R' \ c_sub), zeros(p + q - AG_rank))
+    # yz_sub = Q * vcat((R' \ c_sub), zeros(p + q - AG_rank))
     p = model.p
     yz_sub = zeros(T, p + model.q)
     yz_sub1 = view(yz_sub, 1:AG_rank)
     @views copyto!(yz_sub1, model.c[x_keep_idxs])
-    ldiv!(AG_R', yz_sub1)
-    lmul!(AG_Q, yz_sub)
+    ldiv!(AG_fact.R', yz_sub1)
+    lmul!(AG_fact.Q, yz_sub)
 
     @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
     residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c)
@@ -235,41 +261,21 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
         return IterativeSolvers.lsqr(AG, rhs_x)
     end
 
-    AG_fact = solver.AG_fact
-    if !solver.preprocess || (solver.AG_rank == size(AG_fact, 2))
-        return AG_fact \ rhs_x
-    end
-
-    # init_x = AG_R \ ((AG_Q' * vcat(b, h - point.s))[1:AG_rank])
-    (AG_Q, _) = get_Q_piv(AG_fact)
-    lmul!(AG_Q', rhs_x)
-    init_x = rhs_x[1:(model.n)]
-    ldiv!(solver.AG_R, init_x)
-
-    return init_x
+    return solver.AG_fact \ rhs_x
 end
 
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     p = model.p
-
-    if iszero(p)
-        # y is empty (no primal equalities)
-        solver.y_keep_idxs = Int[]
-        solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
-        solver.Ap_Q = I
-        return
-    end
     solver.y_keep_idxs = 1:p
-
-    solver.init_use_indirect && return
+    (iszero(p) || solver.init_use_indirect) && return
 
     # factorize A'
-    A = model.A
+    (A, _) = sparse_diagonals(model)
     Ap_fact =
         solver.Ap_fact = if issparse(A)
             if !(USE_GPL_LIBS && T <: Float64)
-                @warn(
+                issparse(model.A) && @warn(
                     "using dense factorization of A' in preprocessing and initial " *
                     "point finding because sparse factorization for number type $T " *
                     "is not supported by SparseArrays (or GPL libs are absent)",
@@ -282,7 +288,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         else
             qr!(Matrix(A'), ColumnNorm())
         end
-    Ap_rank = solver.Ap_rank = get_rank_est(Ap_fact, solver.init_tol_qr)
+    Ap_rank = get_rank_est(Ap_fact, solver.init_tol_qr)
 
     if !solver.preprocess
         if Ap_rank < p
@@ -295,18 +301,17 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
-    (Ap_Q, col_piv) = get_Q_piv(Ap_fact)
-    Ap_R = UpperTriangular(Ap_fact.R[1:Ap_rank, 1:Ap_rank])
-    y_keep_idxs = solver.y_keep_idxs = col_piv[1:Ap_rank]
+    (Ap_fact, y_keep_idxs) = independent_qr(Ap_fact, Ap_rank)
+    solver.Ap_fact = Ap_fact
 
     if Ap_rank < p
         # some dependent primal equalities, so check if they are consistent
-        # x_sub = Ap_Q * vcat((Ap_R' \ b_sub), zeros(n - Ap_rank))
+        # x_sub = Q * vcat((R' \ b_sub), zeros(n - Ap_rank))
         x_sub = zeros(T, model.n)
         @views x_sub1 = x_sub[1:Ap_rank]
         @views copyto!(x_sub1, model.b[y_keep_idxs])
-        ldiv!(Ap_R', x_sub1)
-        lmul!(Ap_Q, x_sub)
+        ldiv!(Ap_fact.R', x_sub1)
+        lmul!(Ap_fact.Q, x_sub)
         residual_max = max_rel_residual((A,), (x_sub,), model.b)
         if residual_max > solver.tol_inconsistent
             if solver.verbose
@@ -324,13 +329,13 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         end
     end
 
-    if !solver.config.reduce
-        # not reducing
+    solver.y_keep_idxs = y_keep_idxs
+
+    if !solver.config.reduce || iszero(Ap_rank)
+        # not reducing, or nothing to eliminate
         # modify model to remove/reorder some dual variables y
-        model.A = model.A[y_keep_idxs, :]
+        model.A = A[y_keep_idxs, :]
         model.p = Ap_rank
-        solver.Ap_R = Ap_R
-        solver.Ap_Q = Ap_Q
         return
     end
 
@@ -338,19 +343,14 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model.n -= Ap_rank
 
     # [GQ1 GQ2] = G0 * Q
-    GQ = mul_G_Q(convert(Matrix{T}, model.G), Ap_Q)
-    solver.reduce_GQ1 = GQ[:, 1:Ap_rank]
+    GQ = mul_G_Q(convert(Matrix{T}, model.G), Ap_fact.Q)
+    solver.reduction = Reduction{T}(GQ[:, 1:Ap_rank], zeros(T, Ap_rank), zeros(T, Ap_rank))
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
 
     # A is empty; b is needed until `update_primal_eq` empties it
     model.p = 0
     model.A = zeros(T, 0, model.n)
-    solver.reduce_Ap_R = Ap_R
-    solver.reduce_Ap_Q = Ap_Q
-
-    solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
-    solver.Ap_Q = I
     return
 end
 
@@ -360,48 +360,34 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     model = solver.model
     isempty(model.b) && return zeros(T, 0) # model.p may already be zero
 
-    if solver.init_use_indirect
-        # use indirect method TODO pick lsqr or lsmr
-        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
-        return IterativeSolvers.lsqr(model.A', rhs_y)
-    end
-
-    Ap_fact = solver.Ap_fact
-    if !solver.preprocess
-        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
-        return Ap_fact \ rhs_y
-    end
-
-    # preprocess
-    Ap_rank = solver.Ap_rank
-
-    if !solver.config.reduce
+    if isnothing(solver.reduction)
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
-        # init_y = Ap_R \ ((Ap_Q' * (-c - G' * z))[1:Ap_rank])
         rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
-        lmul!(solver.Ap_Q', rhs_y)
-        init_y = rhs_y[1:Ap_rank]
-        ldiv!(solver.Ap_R, init_y)
-        return init_y
+        if solver.init_use_indirect
+            # use indirect method TODO pick lsqr or lsmr
+            return IterativeSolvers.lsqr(model.A', rhs_y)
+        end
+        return solver.Ap_fact \ rhs_y
     end
 
     # reduce
     # [cQ1 cQ2] = c0' * Q
     # c = cQ2
-    cQ = lmul!(solver.reduce_Ap_Q', copy(model.c))
-    cQ1 = solver.reduce_cQ1 = cQ[1:Ap_rank]
+    (; GQ1, cQ1, Rpib0) = solver.reduction
+    Ap_rank = length(Rpib0)
+    cQ = lmul!(solver.Ap_fact.Q', copy(model.c))
+    @views copyto!(cQ1, cQ[1:Ap_rank])
     model.c = cQ[(Ap_rank + 1):end]
 
-    Rpib0 = solver.reduce_Rpib0 = model.b[solver.y_keep_idxs]
-    ldiv!(solver.reduce_Ap_R', Rpib0)
+    @views copyto!(Rpib0, model.b[solver.y_keep_idxs])
+    ldiv!(solver.Ap_fact.R', Rpib0)
     # offset = offset0 + cQ1 * (R' \ b0)
     model.obj_offset += dot(cQ1, Rpib0)
 
     model.b = zeros(T, 0)
 
-    GQ1 = solver.reduce_GQ1
     # h = h0 - GQ1 * (R' \ b0)
     model.h = mul!(copy(model.h), GQ1, Rpib0, -1, true)
 
@@ -436,25 +422,20 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         return
     end
 
-    copyto!(result.s, point.s)
-    copyto!(result.z, point.z)
-    x = copy(point.x)
-    y = copy(point.y)
-    if !in(solver.status, infeas_statuses)
-        # rescale non-infeasible certificates by 1/tau
-        result.s ./= tau
-        result.z ./= tau
-        x ./= tau
-        y ./= tau
-    end
+    # a solution is normalized by tau, but a certificate is not
+    is_solution = !in(solver.status, infeas_statuses)
+    scale = (is_solution ? tau : one(T))
+    @. result.s = point.s / scale
+    @. result.z = point.z / scale
 
     # undo the preprocessing of x and y
-    if solver.config.reduce && !isempty(result.y)
-        unreduce_x(solver, x)
-        unreduce_y(solver, y)
+    result.x .= 0
+    result.y .= 0
+    if isnothing(solver.reduction)
+        @views @. result.x[solver.x_keep_idxs] = point.x / scale
+        @views @. result.y[solver.y_keep_idxs] = point.y / scale
     else
-        @views copyto!(result.x[solver.x_keep_idxs], x)
-        @views copyto!(result.y[solver.y_keep_idxs], y)
+        unreduce!(result, solver, scale, is_solution)
     end
 
     if solver.used_rescaling
@@ -469,32 +450,20 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     return
 end
 
-function unreduce_x(solver::Solver{T}, x::Vector{T}) where {T <: Real}
-    # x = Q * [(R' \ b0), x]
-    Rpib0 = if solver.status in infeas_statuses
-        zero(solver.reduce_Rpib0)
-    else
-        solver.reduce_Rpib0
-    end
-    xa = zeros(T, length(solver.result.x) - length(Rpib0))
-    @views copyto!(xa[solver.x_keep_idxs], x)
-    xb = vcat(Rpib0, xa)
-    copyto!(solver.result.x, lmul!(solver.reduce_Ap_Q, xb))
-    return
-end
+# recover x and y from the variables of the reduced model and z in result
+function unreduce!(result::Point, solver::Solver, scale::Real, is_solution::Bool)
+    (; GQ1, cQ1, Rpib0) = solver.reduction
 
-function unreduce_y(solver::Solver{T}, y::Vector{T}) where {T <: Real}
+    # x = Q * [(R' \ b0), x]
+    Ap_rank = length(Rpib0)
+    is_solution && @views copyto!(result.x[1:Ap_rank], Rpib0)
+    @views @. result.x[(Ap_rank + 1):end][solver.x_keep_idxs] = solver.point.x / scale
+    lmul!(solver.Ap_fact.Q, result.x)
+
     # y = R \ (-cQ1' - GQ1' * z)
-    ya = solver.reduce_GQ1' * solver.result.z
-    if !in(solver.status, infeas_statuses)
-        ya .+= solver.reduce_cQ1
-    end
-    if length(solver.y_keep_idxs) == 0
-        return
-    end
-    @views ya_sub = ya[1:length(solver.y_keep_idxs)]
-    ldiv!(solver.reduce_Ap_R, ya_sub)
-    @views y_sub = solver.result.y[solver.y_keep_idxs]
-    @. y_sub = -ya
+    y = GQ1' * result.z
+    is_solution && (y .+= cQ1)
+    ldiv!(solver.Ap_fact.R, y)
+    @views @. result.y[solver.y_keep_idxs] = -y
     return
 end
