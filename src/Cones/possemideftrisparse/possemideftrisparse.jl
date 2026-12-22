@@ -208,6 +208,34 @@ function update_hess(
     return cone.hess
 end
 
+# svec format for the element of a sparse Hermitian matrix at an index of a vector, for any
+# implementation: returns the element, and the index after it
+@inline function get_svec(
+    ::Type{R},
+    vec::AbstractVector{T},
+    idx::Int,
+    is_diag::Bool,
+    rt2::T,
+) where {T <: Real, R <: RealOrComplex{T}}
+    is_diag && return (convert(R, vec[idx]), idx + 1)
+    R <: Real && return (vec[idx] / rt2, idx + 1)
+    return (Complex(vec[idx], vec[idx + 1]) / rt2, idx + 2)
+end
+
+# sets the element, and returns the index after it
+@inline function set_svec!(
+    vec::AbstractVector{T},
+    x::RealOrComplex{T},
+    idx::Int,
+    is_diag::Bool,
+    rt2::T,
+) where {T <: Real}
+    vec[idx] = (is_diag ? real(x) : real(x) * rt2)
+    (is_diag || x isa Real) && return idx + 1
+    vec[idx + 1] = imag(x) * rt2
+    return idx + 2
+end
+
 include("denseimpl.jl")
 @static if USE_GPL_LIBS
     include("cholmodimpl.jl")

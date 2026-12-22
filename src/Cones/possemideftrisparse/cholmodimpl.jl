@@ -189,26 +189,10 @@ function update_feas(
 
     # svec scale point and copy directly to CHOLDMOD Sparse data structure
     sx_ptr = Ptr{R}(unsafe_load(sparse_point.ptr).x)
-    if cone.is_complex
-        idx = 1
-        @inbounds for (p_idx, s_idx) in enumerate(cache.sparse_point_map)
-            if cone.row_idxs[p_idx] == cone.col_idxs[p_idx]
-                p = Complex(point[idx])
-                idx += 1
-            else
-                p = Complex(point[idx], point[idx + 1]) / cone.rt2
-                idx += 2
-            end
-            unsafe_store!(sx_ptr, p, s_idx)
-        end
-    else
-        @inbounds for (p_idx, s_idx) in enumerate(cache.sparse_point_map)
-            p = point[p_idx]
-            if cone.row_idxs[p_idx] != cone.col_idxs[p_idx]
-                p /= cone.rt2
-            end
-            unsafe_store!(sx_ptr, p, s_idx)
-        end
+    idx = 1
+    @inbounds for (i, j, s_idx) in zip(cone.row_idxs, cone.col_idxs, cache.sparse_point_map)
+        (x, idx) = get_svec(R, point, idx, i == j, cone.rt2)
+        unsafe_store!(sx_ptr, x, s_idx)
     end
 
     # update numeric factorization
@@ -518,85 +502,32 @@ function dder3(cone::PosSemidefTriSparse{PSDSparseCholmod}, dir::AbstractVector)
 end
 
 function svec_to_smat_sparse!(
-    blocks::Vector{Matrix{T}},
+    blocks::Vector{Matrix{R}},
     vec::AbstractVector{T},
-    cone::PosSemidefTriSparse{PSDSparseCholmod, T, T},
-) where {T <: BlasReal}
-    @assert length(vec) == length(cone.row_idxs)
+    cone::PosSemidefTriSparse{PSDSparseCholmod, T, R},
+) where {T <: BlasReal, R <: RealOrComplex{T}}
+    @assert length(vec) == cone.dim
     for b in blocks
         b .= 0
     end
-    @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(get_cache(cone).map_blocks)
-        vec_i = vec[i]
-        if scal
-            vec_i /= cone.rt2
-        end
-        blocks[super][row_idx, col_idx] = vec_i
+    idx = 1
+    @inbounds for (super, row_idx, col_idx, scal, swapped) in get_cache(cone).map_blocks
+        (x, idx) = get_svec(R, vec, idx, !scal, cone.rt2)
+        blocks[super][row_idx, col_idx] = (swapped ? conj(x) : x)
     end
     return blocks
 end
 
 function smat_to_svec_sparse!(
     vec::AbstractVector{T},
-    blocks::Vector{Matrix{T}},
-    cone::PosSemidefTriSparse{PSDSparseCholmod, T, T},
-) where {T <: BlasReal}
-    @assert length(vec) == length(cone.row_idxs)
-    @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(get_cache(cone).map_blocks)
-        vec_i = blocks[super][row_idx, col_idx]
-        if scal
-            vec_i *= cone.rt2
-        end
-        vec[i] = vec_i
-    end
-    return vec
-end
-
-function svec_to_smat_sparse!(
-    blocks::Vector{Matrix{Complex{T}}},
-    vec::AbstractVector{T},
-    cone::PosSemidefTriSparse{PSDSparseCholmod, T, Complex{T}},
-) where {T <: BlasReal}
-    for b in blocks
-        b .= 0
-    end
+    blocks::Vector{Matrix{R}},
+    cone::PosSemidefTriSparse{PSDSparseCholmod, T, R},
+) where {T <: BlasReal, R <: RealOrComplex{T}}
+    @assert length(vec) == cone.dim
     idx = 1
-    @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(get_cache(cone).map_blocks)
-        if scal
-            blocks[super][row_idx, col_idx] =
-                Complex(vec[idx], (swapped ? -vec[idx + 1] : vec[idx + 1])) / cone.rt2
-            idx += 2
-        else
-            blocks[super][row_idx, col_idx] = vec[idx]
-            idx += 1
-        end
+    @inbounds for (super, row_idx, col_idx, scal, swapped) in get_cache(cone).map_blocks
+        x = blocks[super][row_idx, col_idx]
+        idx = set_svec!(vec, (swapped ? conj(x) : x), idx, !scal, cone.rt2)
     end
-    @assert idx == length(vec) + 1
-    return blocks
-end
-
-function smat_to_svec_sparse!(
-    vec::AbstractVector{T},
-    blocks::Vector{Matrix{Complex{T}}},
-    cone::PosSemidefTriSparse{PSDSparseCholmod, T, Complex{T}},
-) where {T <: BlasReal}
-    idx = 1
-    @inbounds for (i, (super, row_idx, col_idx, scal, swapped)) in
-                  enumerate(get_cache(cone).map_blocks)
-        vec_R = blocks[super][row_idx, col_idx]
-        if scal
-            vec_R *= cone.rt2
-            vec[idx] = real(vec_R)
-            vec[idx + 1] = swapped ? -imag(vec_R) : imag(vec_R)
-            idx += 2
-        else
-            vec[idx] = real(vec_R)
-            idx += 1
-        end
-    end
-    @assert idx == length(vec) + 1
     return vec
 end
