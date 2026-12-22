@@ -884,6 +884,13 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     if T == Float64 && Hypatia.USE_GPL_LIBS
         cone = C(sparse.(As))
         @test maximum(inv_hess_errors(cone, s -> barrier(s, As), point)) < 1e-4
+        # with diagonal matrices, only the diagonal is stored
+        As = [sparse(Diagonal(R.(a))) for a in ([1, 1, 1], [1, 2, 0], [0, 1, 3])]
+        cone = C(As)
+        test_barrier(cone, s -> barrier(s, Matrix.(As)))
+        @test size(cone.K, 1) ==
+              length(cone.K_idxs) * (R <: Complex ? 2 : 1) ==
+              3 * Cones.vec_length(R, 1)
     end
     # linearly dependent matrices
     cone = C([Matrix{R}(I, 2, 2), zeros(R, 2, 2)])
@@ -1325,12 +1332,11 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     nuc = norm(W)
     Cones.load_dual_point(cone, vcat((1 + gap) * nuc, tovec(W)))
     @test Cones.is_dual_feas(cone)
-    # singular values of about √2 and δ / √2
-    δ = sqrt(eps(T))
-    W = E(1, 1) + E(2, 1) + δ * E(2, 2)
-    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + δ, tovec(W)))
+    # singular values of about √2 and gap / √2
+    W = E(1, 1) + E(2, 1) + gap * E(2, 2)
+    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + gap, tovec(W)))
     @test Cones.is_dual_feas(cone)
-    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + δ / 4, tovec(W)))
+    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + gap / 4, tovec(W)))
     @test !Cones.is_dual_feas(cone)
     return
 end
@@ -1396,11 +1402,11 @@ function test_barrier(C::Type{Cones.MatrixEpiPerSquare{T, R}}) where {T, R}
     barrier_b(s) = barrier(s, dr, ds)
     @test maximum(inv_hess_errors(cone, barrier_b, point)) < 1e-6
     @test maximum(local_norm_errors(cone, barrier_b, point)) < 1e-2
-    # the roots S and S⁻ᵀ are inverse in the same basis
+    # the two square root oracles apply S and S⁻ᵀ
     dim = length(point)
     S = Cones.sqrt_hess_prod!(zeros(T, dim, dim), Matrix{T}(I, dim, dim), cone)
-    S_inv = Cones.inv_sqrt_hess_prod!(zeros(T, dim, dim), Matrix{T}(I, dim, dim), cone)
-    @test S' * S_inv ≈ I rtol = cbrt(eps(T))
+    S_invt = Cones.inv_sqrt_hess_prod!(zeros(T, dim, dim), Matrix{T}(I, dim, dim), cone)
+    @test S' * S_invt ≈ I rtol = cbrt(eps(T))
     return
 end
 

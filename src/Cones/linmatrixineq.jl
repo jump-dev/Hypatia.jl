@@ -40,16 +40,19 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
+    hess_fact::Cholesky{T, Matrix{T}}
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
 
+    # factorization of S = Σᵢ xᵢ Aᵢ = L Lᴴ; densefact is stored in mat2, until dder3
     densefact::Cholesky{R, Matrix{R}}
     sparsefact::SparseCholFactor{R}
+    # column i has the entries of the scaled matrix L⁻¹ Aᵢ L⁻ᴴ, so that the Hessian is K' K
     K::Matrix{T}
-    K_copy::Matrix{T}
-    K_idxs::Vector{CartesianIndex{2}}
-    K_vec::Vector{T}
+    # for sparse data, the linear indices of the entries in K
+    K_idxs::Vector{Int}
+    K_qr::Matrix{T}
+    scaled_dir::Vector{T}
     mat::Matrix{R}
     mat2::Matrix{R}
 
@@ -101,7 +104,7 @@ function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
         cone.mat = zeros(R, cone.side, cone.side)
         cone.mat2 = zeros(R, cone.side, cone.side)
         cone.K = zeros(T, svec_length(R, cone.side), cone.dim)
-        cone.K_vec = zeros(T, size(cone.K, 1))
+        cone.scaled_dir = zeros(T, size(cone.K, 1))
     end
     return
 end
@@ -112,8 +115,6 @@ function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
     return arr
 end
 
-# with S = Σᵢ xᵢ Aᵢ = L Lᴴ, the oracles use the scaled matrices L⁻¹ Aᵢ L⁻ᴴ, stored as the
-# columns of K so that the Hessian is K' K
 function update_feas(cone::LinMatrixIneq)
     @assert !cone.feas_updated
 
@@ -141,13 +142,7 @@ function update_grad(cone::LinMatrixIneq{T, R}) where {T, R}
         L = cone.sparsefact.PtL
         mats = [sparse(Hermitian(L \ (L \ A_i)', :U)) for A_i in cone.sparseAs]
         @. cone.grad = -real(tr(mats))
-        # only the entries stored in some scaled matrix, from both triangles
-        vecs = reduce(hcat, vec.(mats))
-        idxs = unique!(sort(rowvals(vecs)))
-        vals = Matrix(vecs[idxs, :])
-        cone.K = (R <: Complex ? vcat(real(vals), imag(vals)) : vals)
-        cone.K_idxs = CartesianIndices((cone.side, cone.side))[idxs]
-        cone.K_vec = zeros(T, size(cone.K, 1))
+        pack_sparse!(cone, mats)
     else
         U = cone.densefact.U
         mat = cone.mat
@@ -160,6 +155,46 @@ function update_grad(cone::LinMatrixIneq{T, R}) where {T, R}
 
     cone.grad_updated = true
     return cone.grad
+end
+
+# set K to the entries stored in some of the sparse matrices, from both triangles
+function pack_sparse!(
+    cone::LinMatrixIneq{T, R},
+    mats::Vector{SparseMatrixCSC{R, Int}},
+) where {T, R}
+    entries = findnz.(mats)
+    idxs = [@. i + (j - 1) * cone.side for (i, j, _) in entries]
+    K_idxs = cone.K_idxs = sort!(reduce(union!, idxs; init = Int[]))
+    m = length(K_idxs)
+    cone.K = zeros(T, (R <: Complex ? 2 : 1) * m, cone.dim)
+    cone.scaled_dir = zeros(T, size(cone.K, 1))
+    @inbounds for (col, (_, _, vals)) in enumerate(entries),
+        (idx, val) in zip(idxs[col], vals)
+
+        k = searchsortedfirst(K_idxs, idx)
+        cone.K[k, col] = real(val)
+        if R <: Complex
+            cone.K[m + k, col] = imag(val)
+        end
+    end
+    return
+end
+
+# replace the entries of a Hermitian matrix, in the format of the columns of K, by those of
+# its square
+function square_packed!(vec::Vector{T}, cone::LinMatrixIneq{T, R}) where {T, R}
+    if cone.is_sparse
+        (idxs, side) = (cone.K_idxs, cone.side)
+        vals = (R <: Complex ? complex.(eachcol(reshape(vec, :, 2))...) : vec)
+        mat = sparse(mod1.(idxs, side), fld1.(idxs, side), vals, side, side)
+        sqr_vals = Vector((mat * mat')[idxs])
+        copyto!(vec, R <: Complex ? vcat(real(sqr_vals), imag(sqr_vals)) : sqr_vals)
+    else
+        svec_to_smat!(cone.mat, vec, sqrt(T(2)))
+        copytri!(cone.mat, 'U', true)
+        smat_to_svec!(vec, mul!(cone.mat2, cone.mat, cone.mat'), sqrt(T(2)))
+    end
+    return vec
 end
 
 function update_hess(cone::LinMatrixIneq)
@@ -175,14 +210,14 @@ end
 function update_hess_fact(cone::LinMatrixIneq{T}) where {T}
     cone.hess_fact_updated && return issuccess(cone.hess_fact)
     @assert cone.grad_updated
-    (m, dim) = (size(cone.K, 1), cone.dim)
-    # linearly dependent sparse matrices can have fewer than dim entries
-    if !isdefined(cone, :K_copy) || size(cone.K_copy, 1) != max(m, dim)
-        cone.K_copy = zeros(T, max(m, dim), dim)
+    (m, dim) = size(cone.K)
+    # K has fewer than dim rows only if the matrices are linearly dependent
+    if !isdefined(cone, :K_qr) || size(cone.K_qr, 1) != max(m, dim)
+        cone.K_qr = zeros(T, max(m, dim), dim)
     end
-    fill!(cone.K_copy, 0)
-    @views copyto!(cone.K_copy[1:m, :], cone.K)
-    fact_R = qr!(cone.K_copy).R
+    @views copyto!(cone.K_qr[1:m, :], cone.K)
+    @views fill!(cone.K_qr[(m + 1):end, :], 0)
+    fact_R = qr!(cone.K_qr).R
     is_success = all(j -> isfinite(fact_R[j, j]) && !iszero(fact_R[j, j]), 1:dim)
     cone.hess_fact = Cholesky(fact_R, 'U', is_success ? 0 : 1)
     cone.hess_fact_updated = true
@@ -195,33 +230,18 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Li
     cone.use_hess_prod_slow || return hess_prod!(prod, arr, cone)
 
     @views for j in 1:size(arr, 2)
-        mul!(cone.K_vec, cone.K, arr[:, j])
-        mul!(prod[:, j], cone.K', cone.K_vec)
+        mul!(cone.scaled_dir, cone.K, arr[:, j])
+        mul!(prod[:, j], cone.K', cone.scaled_dir)
     end
 
     return prod
 end
 
-# K' applied to the square of the scaled matrix of the direction
-function dder3(cone::LinMatrixIneq{T, R}, dir::AbstractVector) where {T, R}
+function dder3(cone::LinMatrixIneq, dir::AbstractVector)
     @assert cone.grad_updated
-    v = mul!(cone.K_vec, cone.K, dir)
-
-    if cone.is_sparse
-        idxs = cone.K_idxs
-        n = length(idxs)
-        vals = (R <: Complex ? complex.(v[1:n], v[(n + 1):end]) : v)
-        mat = sparse(first.(Tuple.(idxs)), last.(Tuple.(idxs)), vals, cone.side, cone.side)
-        sqr_vals = Vector((mat * mat')[LinearIndices(mat)[idxs]])
-        copyto!(v, R <: Complex ? vcat(real(sqr_vals), imag(sqr_vals)) : sqr_vals)
-    else
-        svec_to_smat!(cone.mat, v, sqrt(T(2)))
-        copytri!(cone.mat, 'U', true)
-        # overwrites the factorization, which only the gradient needs
-        smat_to_svec!(v, mul!(cone.mat2, cone.mat, cone.mat'), sqrt(T(2)))
-    end
-
-    return mul!(cone.dder3, cone.K', v)
+    mul!(cone.scaled_dir, cone.K, dir)
+    square_packed!(cone.scaled_dir, cone)
+    return mul!(cone.dder3, cone.K', cone.scaled_dir)
 end
 
 function pretty_name(cone::LinMatrixIneq)
