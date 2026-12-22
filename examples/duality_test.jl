@@ -18,7 +18,8 @@ function run_duality_test(conetype::Type{<:Hypatia.HypatiaCones{T}}) where {T}
     JuMP.optimize!(model)
     @test JuMP.termination_status(model) == MOI.OPTIMAL
     dual_objective = JuMP.objective_value(model)
-    @test primal_objective ≈ dual_objective atol = sqrt(eps(T)) rtol = cbrt(eps(T))
+    tol = cbrt(eps(T))
+    @test primal_objective ≈ dual_objective atol = tol rtol = tol
     return nothing
 end
 

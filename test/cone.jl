@@ -689,14 +689,13 @@ function test_oracles(C::Type{Cones.Nonnegative{T}}) where {T}
         test_oracles(C(d))
     end
     # max and sum proximity
-    cone = C(2)
+    cone = C(3)
     Cones.setup_data!(cone)
-    Cones.load_point(cone, ones(T, 2))
-    Cones.load_dual_point(cone, T[1.75, 0.25])
-    Cones.reset_data(cone)
+    Cones.load_point(cone, ones(T, 3))
+    Cones.load_dual_point(cone, T[1.75, 0.75, 0.5])
     @test Cones.is_feas(cone)
     @test Cones.get_proxsqr(cone, one(T), true) ≈ 0.75^2
-    @test Cones.get_proxsqr(cone, one(T), false) ≈ 2 * 0.75^2
+    @test Cones.get_proxsqr(cone, one(T), false) ≈ 0.75^2 + 0.25^2 + 0.5^2
     return
 end
 
