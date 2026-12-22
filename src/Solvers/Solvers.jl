@@ -476,12 +476,9 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             orig_model.cones,
             obj_offset = orig_model.obj_offset,
         )
-    if solver.use_dense_model
-        Models.densify!(model)
-    end
     Models.size_uniform_scalings!(model)
-
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
+    Models.convert_matrices!(model, solver.use_dense_model)
 
     # setup_modified only updates these system solvers, which just need set_point_sub_rhs
     # TODO support the others

@@ -83,23 +83,24 @@ get_cone_idxs(model::Model) = model.cone_idxs
 
 # convert UniformScaling A and G to diagonal matrices, which have a size
 function size_uniform_scalings!(model::Model{T}) where {T <: Real}
-    # keep a wider type than T, since rescaling may make the entries representable
-    diagonal(M::UniformScaling{S}) where {S} =
-        Diagonal(fill(promote_type(T, S)(M.λ), model.n))
-    diagonal(M) = M
-    model.A = diagonal(model.A)
-    model.G = diagonal(model.G)
+    function diagonal(M::UniformScaling{S}, num_rows::Int) where {S}
+        @assert num_rows == model.n
+        # keep a wider type than T, since rescaling may make the entries representable
+        return Diagonal(fill(promote_type(T, S)(M.λ), num_rows))
+    end
+    diagonal(M, ::Int) = M
+    model.A = diagonal(model.A, model.p)
+    model.G = diagonal(model.G, model.q)
     return model
 end
 
-# convert sparse A and G matrices to dense
-function densify!(model::Model{T}) where {T <: Real}
-    if model.A isa AbstractArray
-        model.A = convert(Matrix{T}, model.A)
-    end
-    if model.G isa AbstractArray
-        model.G = convert(Matrix{T}, model.G)
-    end
+# convert the entries of A and G matrices to type T, and the matrices to dense if use_dense
+function convert_matrices!(model::Model{T}, use_dense::Bool) where {T <: Real}
+    matrix_type = (use_dense ? Matrix{T} : AbstractMatrix{T})
+    convert_matrix(M::AbstractMatrix) = convert(matrix_type, M)
+    convert_matrix(M) = M
+    model.A = convert_matrix(model.A)
+    model.G = convert_matrix(model.G)
     return model
 end
 

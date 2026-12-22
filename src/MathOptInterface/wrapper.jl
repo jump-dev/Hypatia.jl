@@ -161,8 +161,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
             throw(MOI.UnsupportedAttribute(attr))
         end
     end
-    model_c .*= _sense_val(opt.obj_sense)
-    obj_offset *= _sense_val(opt.obj_sense)
+    model_c .*= _obj_factor(opt.obj_sense)
+    obj_offset *= _obj_factor(opt.obj_sense)
 
     # constraints
     get_src_cons(F, S) = MOI.get(src, MOI.ListOfConstraintIndices{F, S}())
@@ -269,7 +269,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarConstantChange{T},
 ) where {T}
-    obj_offset = _sense_val(opt.obj_sense) * chg.new_constant
+    obj_offset = _obj_factor(opt.obj_sense) * chg.new_constant
     Solvers.modify_obj_offset(opt.solver, obj_offset)
     return
 end
@@ -279,7 +279,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarCoefficientChange{T},
 ) where {T}
-    new_c = _sense_val(opt.obj_sense) * chg.new_coefficient
+    new_c = _obj_factor(opt.obj_sense) * chg.new_coefficient
     Solvers.modify_c(opt.solver, [chg.variable.value], [new_c])
     return
 end
@@ -380,10 +380,12 @@ function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
     end
 end
 
-# factor to convert between the objective function and Hypatia's minimization objective
-function _sense_val(sense::MOI.OptimizationSense)
-    sense == MOI.FEASIBILITY_SENSE && return 0 # no objective
-    return (sense == MOI.MAX_SENSE ? -1 : 1)
+_sense_val(sense::MOI.OptimizationSense) = (sense == MOI.MAX_SENSE ? -1 : 1)
+
+# factor from the objective function to Hypatia's minimization objective, zero if the
+# sense says that there is no objective
+function _obj_factor(sense::MOI.OptimizationSense)
+    return (sense == MOI.FEASIBILITY_SENSE ? 0 : _sense_val(sense))
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.ObjectiveValue)

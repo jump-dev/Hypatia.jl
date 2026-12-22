@@ -79,6 +79,21 @@ end
             @test Solvers.rescale_data(solver)
             @test solver.c_scale == solver.h_scale == T[1e20]
         end
+        # the entries have type T after rescaling
+        for G in (sparse(fill(-1e40, 1, 1)), fill(-1e40, 1, 1), -1e40 * I),
+            syssolver in
+            (Solvers.QRCholDenseSystemSolver{T}(), Solvers.SymIndefDenseSystemSolver{T}()),
+            use_dense_model in (false, true)
+
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            model =
+                Hypatia.Models.Model{T}(T[1e20], zeros(T, 0, 1), T[], G, T[-1e20], cones)
+            solver = Solvers.Solver{T}(; verbose = false, syssolver, use_dense_model)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1
+        end
     end
 
     if Hypatia.USE_GPL_LIBS
@@ -212,6 +227,21 @@ end
         Solvers.load(solver, model)
         Solvers.solve(solver)
         @test Solvers.get_status(solver) == Solvers.DualInfeasible
+    end
+
+    if Hypatia.USE_GPL_LIBS
+        @testset "singular sparse matrix" begin
+            cache = Hypatia.UMFPACKNonSymCache{Float64}()
+            matrix(d) = sparse([1, 2, 2, 3, 3], [1, 1, 2, 2, 3], [1.0, 2, 1, 1, d], 3, 3)
+            (nonsingular, singular) = (matrix(4), matrix(0))
+            b = [1.0, 3, 5]
+            for A in (nonsingular, singular, nonsingular, singular)
+                Hypatia.update_fact(cache, A)
+                x = Hypatia.inv_prod(cache, zeros(3), A, b)
+                @test all(isfinite, x)
+                (A === nonsingular) && @test A * x ≈ b
+            end
+        end
     end
 
     @testset "UniformScaling and LinearMap data" begin

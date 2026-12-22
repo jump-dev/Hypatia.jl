@@ -287,6 +287,11 @@ end
         @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
         MOI.optimize!(model)
         @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        # the objective value of an infeasibility certificate is not zero
+        MOI.add_constraint(model, 1.0 * x, MOI.LessThan(0.0))
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.INFEASIBLE
+        @test MOI.get(model, MOI.DualObjectiveValue()) > 0
     end
 
     @testset "epigraph of a function of no entries $S" for S in [
