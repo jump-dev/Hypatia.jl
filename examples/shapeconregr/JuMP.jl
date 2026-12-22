@@ -58,6 +58,7 @@ end
 
 function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     (X, y, deg) = (inst.X, inst.y, inst.deg)
+    @assert deg >= 1
     n = size(X, 2)
     num_points = size(X, 1)
     mono_dom = PolyUtils.BoxDomain{T}(-ones(size(X, 2)), ones(size(X, 2)))
@@ -65,13 +66,10 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     mono_profile = ones(Int, size(X, 2))
     conv_profile = 1
 
-    # setup interpolation (not actually using FreeDomain, just need points here)
-    halfdeg = div(deg + 1, 2)
-    free_dom = PolyUtils.FreeDomain{T}(n)
-    (U, points, Ps, V) = PolyUtils.interpolate(free_dom, halfdeg, calc_V = true)
-    F = qr!(Array(V'), ColumnNorm()) # TODO reuse QR parts
-    V_X = PolyUtils.make_chebyshev_vandermonde(X, 2halfdeg)
-    X_points_polys = F \ V_X'
+    # the variables are the coefficients of p in the Chebyshev basis
+    expos = PolyUtils.n_deg_exponents(n, deg)
+    U = length(expos)
+    V_X = PolyUtils.make_chebyshev_vandermonde(X, deg)
 
     model = JuMP.Model()
     JuMP.@variable(model, regressor[1:U])
@@ -79,21 +77,13 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     JuMP.@objective(model, Min, z)
 
     # objective epigraph
-    norm_vec = y - X_points_polys' * regressor
     if inst.use_L1_obj || (num_points <= U)
         obj_K = (inst.use_L1_obj ? MOI.NormOneCone : MOI.SecondOrderCone)(1 + num_points)
-        JuMP.@constraint(model, vcat(z, norm_vec) in obj_K)
+        JuMP.@constraint(model, vcat(z, y - V_X * regressor) in obj_K)
     else
         # using L2 norm objective and number of samples exceeds variables,
         # so use qr trick to reduce dimension
-        coef_mat = zeros(num_points, U + 1)
-        for (i, expr_i) in enumerate(norm_vec)
-            for (c, v) in JuMP.linear_terms(expr_i)
-                coef_mat[i, JuMP.index(v).value] = c
-            end
-            coef_mat[i, end] = JuMP.constant(expr_i)
-        end
-        coef_R = qr(coef_mat).R
+        coef_R = qr!(hcat(-V_X, y)).R
         JuMP.@constraint(
             model,
             vcat(z, coef_R * vcat(regressor, 1)) in MOI.SecondOrderCone(2 + U)
@@ -102,12 +92,12 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
 
     # monotonicity
     if inst.use_monotonicity
-        gradient_halfdeg = div(deg, 2)
+        gradient_halfdeg = max(div(deg, 2), 1)
         (mono_U, mono_points, mono_Ps) = PolyUtils.interpolate(mono_dom, gradient_halfdeg)
         univ_chebs_der = [
             PolyUtils.calc_univariate_chebyshev(
                 mono_points[:, i],
-                2halfdeg,
+                deg,
                 calc_gradient = true,
             ) for i in 1:n
         ]
@@ -116,18 +106,13 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
             iszero(mono_profile[j]) && continue
 
             univ_chebs_g = [univ_chebs_der[i][(i == j) ? 2 : 1] for i in 1:n]
-            V_g = PolyUtils.make_product_vandermonde(
-                univ_chebs_g,
-                PolyUtils.n_deg_exponents(n, 2halfdeg),
-            )
+            V_g = PolyUtils.make_product_vandermonde(univ_chebs_g, expos)
             scal = inv(maximum(abs, V_g) / 10)
             if scal < 1e-7
                 @warn("model is numerically challenging to set up", maxlog = 1)
             end
             lmul!(scal, V_g)
-            g_points_polys = F \ V_g'
-
-            gradient_interp = mono_profile[j] * g_points_polys' * regressor
+            gradient_interp = mono_profile[j] * V_g * regressor
 
             if inst.use_wsos
                 JuMP.@constraint(
@@ -159,29 +144,25 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     end
 
     # convexity
-    if inst.use_convexity && !iszero(conv_profile)
-        hessian_halfdeg = div(deg - 1, 2)
+    if inst.use_convexity && !iszero(conv_profile) && deg > 1
+        hessian_halfdeg = max(div(deg - 1, 2), 1)
         (conv_U, conv_points, conv_Ps) = PolyUtils.interpolate(conv_dom, hessian_halfdeg)
         univ_chebs_der = [
             PolyUtils.calc_univariate_chebyshev(
                 conv_points[:, i],
-                2halfdeg,
+                deg,
                 calc_gradient = true,
                 calc_hessian = true,
             ) for i in 1:n
         ]
 
-        deriv_num(i, j, k) = (k != i && k != j && return 1;
-        k == i && k == j && return 3;
-        return 2)
+        # order of the derivative in x_k of the second derivative in x_i and x_j, plus 1
+        deriv_num(i, j, k) = 1 + (k == i) + (k == j)
 
         V_Hs = Matrix{T}[]
         for i in 1:n, j in 1:i
             univ_chebs_H = [univ_chebs_der[k][deriv_num(i, j, k)] for k in 1:n]
-            V_H = PolyUtils.make_product_vandermonde(
-                univ_chebs_H,
-                PolyUtils.n_deg_exponents(n, 2halfdeg),
-            )
+            V_H = PolyUtils.make_product_vandermonde(univ_chebs_H, expos)
             push!(V_Hs, V_H)
         end
         scal = inv(maximum(maximum(abs, V_H) for V_H in V_Hs))
@@ -190,7 +171,7 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
         end
         lmul!.(scal, V_Hs)
 
-        H_interp = conv_profile * vcat([(F \ V_H')' * regressor for V_H in V_Hs]...)
+        H_interp = conv_profile * reduce(vcat, V_Hs) * regressor
 
         if inst.use_wsos
             if n == 1

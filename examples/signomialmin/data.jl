@@ -38,8 +38,8 @@ signomialmin_data = Dict{Symbol, NamedTuple}(
     ),
     :motzkin3 => (
         # f = x3^6 - 3*x1^2*x2^2*x3^2 + x1^2*x2^4 + x1^4*x2^2
-        fc = [0, 1, -3, 1, 1],
-        fA = [0 0 0; 0 0 6; 2 2 2; 2 4 0; 4 2 0],
+        fc = [1, -3, 1, 1],
+        fA = [0 0 6; 2 2 2; 2 4 0; 4 2 0],
         gc = [],
         gA = [],
         obj_ub = 0.0,

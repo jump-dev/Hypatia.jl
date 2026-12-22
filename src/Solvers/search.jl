@@ -110,14 +110,15 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     proxsqr_bound = abs2(searcher.prox_bound)
 
     taukap = cand.tau[] * cand.kap[]
-    (min(cand.tau[], cand.kap[], taukap) < eps(T)) && return false
+    (min(cand.tau[], cand.kap[], taukap) > 0) || return false
 
     for k in eachindex(cones)
         szk[k] = dot(cand.primal_views[k], cand.dual_views[k])
-        (szk[k] < eps(T)) && return false
+        (szk[k] > 0) || return false
     end
     mu = (sum(szk) + taukap) / searcher.nup1
-    (mu < eps(T)) && return false
+    # used in the directions
+    (0 < mu / cand.tau[] / cand.tau[] < Inf) || return false
 
     taukap_rel = taukap / mu
     (taukap_rel < min_prox) && return false
@@ -133,9 +134,12 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     end
 
     # order the cones by how long it takes to check proximity condition and
-    # iterate in that order, to improve efficiency
+    # iterate in that order, to improve efficiency; the measured times vary, so keep
+    # the order fixed if it affects the result, through the rounding of a sum
     cone_order = searcher.cone_order
-    sortperm!(cone_order, searcher.cone_times, initialized = true) # stochastic
+    if searcher.use_max_prox
+        sortperm!(cone_order, searcher.cone_times, initialized = true)
+    end
 
     irtmu = inv(sqrt(mu))
     agg_proxsqr = taukap_proxsqr

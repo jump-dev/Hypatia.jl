@@ -52,10 +52,19 @@ function free_memory end
         A::SparseMatrixCSC{Float64, SparseArraysInt},
     )
         if !cache.analyzed
-            cache.umfpack = lu(A) # symbolic and numeric factorization
+            cache.umfpack = lu(A, check = false) # symbolic and numeric factorization
             cache.analyzed = true
         else
             lu!(cache.umfpack, A, check = false)
+        end
+
+        if !issuccess(cache.umfpack)
+            # shift the diagonal, which can add entries, so the next A is analyzed again
+            cache.umfpack = lu(A + sqrt(eps()) * I, check = false)
+            cache.analyzed = false
+            if !issuccess(cache.umfpack)
+                @warn("numerical failure: could not fix sparse factorization failure")
+            end
         end
         return
     end

@@ -11,6 +11,7 @@ Conic models and utilities.
 module Models
 
 using DocStringExtensions
+using LinearAlgebra
 import Hypatia.Cones
 
 """
@@ -52,12 +53,18 @@ mutable struct Model{T <: Real}
         model.b = b
         model.G = G
         model.h = h
-        model.cones = cones
+        model.cones = copy_repeated(cones)
         model.cone_idxs = build_cone_idxs(model.q, model.cones)
         model.nu = isempty(cones) ? zero(T) : sum(Cones.get_nu, cones)
 
         return model
     end
+end
+
+# cones store the state of their oracles, so each block needs its own cone object
+function copy_repeated(cones::Vector{<:Cones.Cone{T}}) where {T <: Real}
+    seen = Base.IdSet{Cones.Cone{T}}()
+    return Cones.Cone{T}[k in seen ? deepcopy(k) : (push!(seen, k); k) for k in cones]
 end
 
 function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
@@ -74,14 +81,26 @@ end
 
 get_cone_idxs(model::Model) = model.cone_idxs
 
-# convert sparse A and G matrices to dense
-function densify!(model::Model{T}) where {T <: Real}
-    if model.A isa AbstractArray
-        model.A = convert(Matrix{T}, model.A)
+# convert UniformScaling A and G to diagonal matrices, which have a size
+function size_uniform_scalings!(model::Model{T}) where {T <: Real}
+    function diagonal(M::UniformScaling{S}, num_rows::Int) where {S}
+        @assert num_rows == model.n
+        # keep a wider type than T, since rescaling may make the entries representable
+        return Diagonal(fill(promote_type(T, S)(M.λ), num_rows))
     end
-    if model.G isa AbstractArray
-        model.G = convert(Matrix{T}, model.G)
-    end
+    diagonal(M, ::Int) = M
+    model.A = diagonal(model.A, model.p)
+    model.G = diagonal(model.G, model.q)
+    return model
+end
+
+# convert the entries of A and G matrices to type T, and the matrices to dense if use_dense
+function convert_matrices!(model::Model{T}, use_dense::Bool) where {T <: Real}
+    matrix_type = (use_dense ? Matrix{T} : AbstractMatrix{T})
+    convert_matrix(M::AbstractMatrix) = convert(matrix_type, M)
+    convert_matrix(M) = M
+    model.A = convert_matrix(model.A)
+    model.G = convert_matrix(model.G)
     return model
 end
 

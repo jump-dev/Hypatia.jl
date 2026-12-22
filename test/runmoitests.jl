@@ -270,6 +270,41 @@ end
         return (src, x, ci)
     end
 
+    @testset "objective function with feasibility sense" begin
+        model = MOI.instantiate(
+            MOI.OptimizerWithAttributes(Hypatia.Optimizer, MOI.Silent() => true),
+            with_bridge_type = Float64,
+            with_cache_type = Float64,
+        )
+        x = MOI.add_variable(model)
+        MOI.add_constraint(model, x, MOI.GreaterThan(1.0))
+        F = MOI.ScalarAffineFunction{Float64}
+        MOI.set(model, MOI.ObjectiveFunction{F}(), -1.0 * x + 7.0)
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.VariablePrimal(), x) > 1 - 1e-6
+        MOI.modify(model, MOI.ObjectiveFunction{F}(), MOI.ScalarCoefficientChange(x, -2.0))
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        # the objective value of an infeasibility certificate is not zero
+        MOI.add_constraint(model, 1.0 * x, MOI.LessThan(0.0))
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.INFEASIBLE
+        @test MOI.get(model, MOI.DualObjectiveValue()) > 0
+    end
+
+    @testset "epigraph of a function of no entries $S" for S in [
+        MOI.NormInfinityCone,
+        MOI.NormOneCone,
+        MOI.SecondOrderCone,
+        MOI.RelativeEntropyCone,
+        MOI.DualRelativeEntropyCone,
+    ]
+        cone = Hypatia.cone_from_moi(Float64, S(1))
+        @test Hypatia.Cones.dimension(cone) == 1
+    end
+
     @testset "optimize again after changing an attribute" begin
         (src, x, _) = lp_src()
         model = MOI.instantiate(Hypatia.Optimizer, with_bridge_type = Float64)

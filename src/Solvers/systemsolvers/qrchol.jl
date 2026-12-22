@@ -173,8 +173,7 @@ function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T
 
     syssolver.use_sqrt_hess_cones = falses(length(cone_idxs))
 
-    G = model.G isa UniformScaling ? Matrix{T}(model.G, q, n) : model.G
-    GQ = (solver.Ap_Q == I ? G : mul_G_Q(G, solver.Ap_Q))
+    GQ = (solver.Ap_Q == I ? model.G : mul_G_Q(model.G, solver.Ap_Q))
 
     syssolver.GQ2 = (iszero(p) ? GQ : GQ[:, (p + 1):end])
     syssolver.HGQ2 = zeros(T, q, nmp)

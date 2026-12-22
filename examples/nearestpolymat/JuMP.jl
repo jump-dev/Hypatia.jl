@@ -6,9 +6,9 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 #=
-given a random polynomial matrix H, find a polynomial matrix Q such that Q - H
+given a random polynomial matrix H, find a polynomial matrix Q such that H - Q
 is SOS-PSD over a unit box and the total volume of all polynomials in Q over the
-unit box is minimized
+unit box is maximized
 =#
 
 struct NearestPolyMatJuMP{T <: Real} <: ExampleInstanceJuMP{T}
@@ -23,8 +23,6 @@ end
 function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
     (n, halfdeg, R) = (inst.n, inst.halfdeg, inst.R)
     @assert +(inst.use_wsos, inst.use_matrixwsos, inst.use_sdp) == 1
-    U = binomial(n + 2 * halfdeg, n)
-    L = binomial(n + halfdeg, n)
     svec_dim = Cones.svec_length(R)
 
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
@@ -76,14 +74,18 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
         wsosT = Hypatia.WSOSInterpNonnegativeCone{T, T}
         JuMP.@constraint(model, wsos_expr in wsosT(U * svec_dim, new_Ps))
     else
-        JuMP.@variable(model, psd_var[1:(L * R), 1:(L * R)], PSD)
+        # one PSD matrix for each weight of the domain
+        psd_vars =
+            [JuMP.@variable(model, [1:(L * R), 1:(L * R)], PSD) for L in size.(Ps, 2)]
         for x2 in 1:R, x1 in 1:x2
             coeffs_lhs = JuMP.@expression(
                 model,
                 [u in 1:U],
                 sum(
-                    Ps[1][u, k] * Ps[1][u, l] * psd_var[(x1 - 1) * L + k, (x2 - 1) * L + l] for k in 1:L for
-                    l in 1:L
+                    P[u, k] *
+                    P[u, l] *
+                    X[(x1 - 1) * size(P, 2) + k, (x2 - 1) * size(P, 2) + l] for
+                    (P, X) in zip(Ps, psd_vars) for k in axes(P, 2) for l in axes(P, 2)
                 )
             )
             JuMP.@constraint(model, coeffs_lhs .== full_coeffs[x1, x2])

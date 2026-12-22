@@ -476,11 +476,9 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             orig_model.cones,
             obj_offset = orig_model.obj_offset,
         )
-    if solver.use_dense_model
-        Models.densify!(model)
-    end
-
+    Models.size_uniform_scalings!(model)
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
+    Models.convert_matrices!(model, solver.use_dense_model)
 
     # setup_modified only updates these system solvers, which just need set_point_sub_rhs
     # TODO support the others
@@ -744,7 +742,7 @@ function calc_convergence_params(solver::Solver{T}) where {T <: Real}
     # gap
     solver.primal_obj = solver.primal_obj_t / tau + model.obj_offset
     solver.dual_obj = solver.dual_obj_t / tau + model.obj_offset
-    solver.gap = dot(point.z, point.s)
+    solver.gap = dot(point.z, point.s) / tau / tau
 
     return improv
 end
@@ -762,7 +760,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
     is_feas = (worst_feas <= near_factor * solver.tol_feas)
     if is_feas
         is_abs_opt = (solver.gap <= near_factor * solver.tol_abs_opt)
-        worst_gap = min(solver.gap / tau, abs(primal_obj_t - dual_obj_t))
+        worst_gap = min(solver.gap * tau, abs(primal_obj_t - dual_obj_t))
         max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
         is_rel_opt = (worst_gap <= near_factor * solver.tol_rel_opt * max_tau_obj)
         if is_abs_opt || is_rel_opt

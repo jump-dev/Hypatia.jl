@@ -35,10 +35,12 @@ function cone_from_moi(
 end
 
 function cone_from_moi(::Type{T}, cone::MOI.NormInfinityCone) where {T <: Real}
+    MOI.dimension(cone) == 1 && return Cones.Nonnegative{T}(1)
     return Cones.EpiNormInf{T, T}(MOI.dimension(cone))
 end
 
 function cone_from_moi(::Type{T}, cone::MOI.NormOneCone) where {T <: Real}
+    MOI.dimension(cone) == 1 && return Cones.Nonnegative{T}(1)
     return Cones.EpiNormInf{T, T}(MOI.dimension(cone), use_dual = true)
 end
 
@@ -93,10 +95,12 @@ function cone_from_moi(
 end
 
 function cone_from_moi(::Type{T}, cone::MOI.RelativeEntropyCone) where {T <: Real}
+    MOI.dimension(cone) == 1 && return Cones.Nonnegative{T}(1)
     return Cones.EpiRelEntropy{T}(MOI.dimension(cone))
 end
 
 function cone_from_moi(::Type{T}, cone::MOI.DualRelativeEntropyCone) where {T <: Real}
+    MOI.dimension(cone) == 1 && return Cones.Nonnegative{T}(1)
     return Cones.EpiRelEntropy{T}(MOI.dimension(cone), use_dual = true)
 end
 
