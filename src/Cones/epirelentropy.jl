@@ -30,12 +30,9 @@ mutable struct EpiRelEntropy{T <: Real} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     inv_hess_aux_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, SparseMatrixCSC{T, Int}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     lwv::Vector{T}
     tau::Vector{T}
@@ -68,8 +65,7 @@ function reset_data(cone::EpiRelEntropy)
         cone.feas_updated =
             cone.grad_updated =
                 cone.hess_updated =
-                    cone.inv_hess_updated =
-                        cone.inv_hess_aux_updated = cone.hess_fact_updated = false
+                    cone.inv_hess_updated = cone.inv_hess_aux_updated = false
     )
 end
 
@@ -404,45 +400,27 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
     return prod
 end
 
+# with d_i = r_i / w_i - q_i / v_i along (p, q, r), z' = p + Σ (w_i q_i / v_i - r_i) - Σ r_i lwv_i
+# and z'' = -Σ w_i d_i²; z' is summed with compensation since its terms cancel near the boundary
 function dder3(cone::EpiRelEntropy, dir::AbstractVector)
     @assert cone.grad_updated
-    tau = cone.tau
     z = cone.z
-    v_idxs = cone.v_idxs
-    w_idxs = cone.w_idxs
-    @views v = cone.point[v_idxs]
-    @views w = cone.point[w_idxs]
-    u_dir = dir[1]
-    @views v_dir = dir[v_idxs]
-    @views w_dir = dir[w_idxs]
+    lwv = cone.lwv
+    @views (v, w) = (cone.point[cone.v_idxs], cone.point[cone.w_idxs])
+    @views (v_dir, w_dir) = (dir[cone.v_idxs], dir[cone.w_idxs])
     dder3 = cone.dder3
-    @views v_dder3 = dder3[v_idxs]
-    @views w_dder3 = dder3[w_idxs]
-    wdw = cone.temp1
-    vdv = cone.temp2
+    @views (v_dder3, w_dder3) = (dder3[cone.v_idxs], dder3[cone.w_idxs])
 
-    i2z = inv(2 * z)
-    @. wdw = w_dir / w
-    @. vdv = v_dir / v
-    const0 = (u_dir + dot(w, vdv)) / z + dot(tau, w_dir)
-    const1 =
-        abs2(const0) +
-        sum(w[i] * abs2(vdv[i]) + w_dir[i] * (wdw[i] - 2 * vdv[i]) for i in eachindex(w)) /
-        (2 * z)
-    dder3[1] = const1 / z
+    dz_terms = cone.temp1
+    @. dz_terms = (w * (v_dir / v) - w_dir) - w_dir * lwv
+    c = relent_compensated_sum(dir[1], dz_terms) / z
+    vdv = @. cone.temp1 = v_dir / v
+    wdw = @. cone.temp2 = w_dir / w
+    c1 = abs2(c) + sum(w[i] * abs2(wdw[i] - vdv[i]) for i in eachindex(w)) / (2 * z)
 
-    # v
-    v_dder3 .= const1
-    @. v_dder3 += (const0 + vdv) * vdv - i2z * wdw * w_dir
-    @. v_dder3 *= w
-    @. v_dder3 += (z * vdv - w_dir) * vdv + (-const0 + i2z * w_dir) * w_dir
-    @. v_dder3 /= v
-    @. v_dder3 /= z
-
-    # w
-    @. w_dder3 = const1 * tau
-    @. w_dder3 += ((const0 - w * vdv / z) / z + (inv(w) + i2z) * wdw) * wdw
-    @. w_dder3 += (-const0 + w_dir / z - vdv / 2) / z * vdv
+    dder3[1] = c1 / z
+    @. v_dder3 = (w * ((c1 - (wdw - vdv) * (c + vdv)) / z) + abs2(vdv)) / v
+    @. w_dder3 = c1 * cone.tau + (wdw - vdv) * (c + (wdw + vdv) / 2) / z + abs2(wdw) / w
 
     return dder3
 end

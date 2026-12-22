@@ -37,9 +37,8 @@ mutable struct DoublyNonnegativeTri{T <: Real} <: Cone{T}
     hess_fact::Factorization{T}
 
     mat::Matrix{T}
-    mat2::Matrix{T} # TODO rename to imply mutates fact_mat
     mat3::Matrix{T}
-    mat4::Matrix{T} # TODO could remove if we factorize mat instead of mat2, currently mat is not used in any other oracles
+    mat4::Matrix{T}
     offdiag_idxs::Vector{Int}
     inv_mat::Matrix{T}
     inv_vec::Vector{T}
@@ -57,17 +56,8 @@ mutable struct DoublyNonnegativeTri{T <: Real} <: Cone{T}
     end
 end
 
-function reset_data(cone::DoublyNonnegativeTri)
-    return (
-        cone.feas_updated =
-            cone.grad_updated =
-                cone.hess_updated = cone.inv_hess_updated = cone.hess_fact_updated = false
-    )
-end
-
 function setup_extra_data!(cone::DoublyNonnegativeTri{T}) where {T <: Real}
     cone.mat = zeros(T, cone.side, cone.side)
-    cone.mat2 = zero(cone.mat)
     cone.mat3 = zero(cone.mat)
     cone.mat4 = zero(cone.mat)
     cone.inv_mat = zero(cone.mat)
@@ -118,8 +108,7 @@ function update_feas(cone::DoublyNonnegativeTri{T}) where {T}
 
     if all(>(eps(T)), cone.point)
         svec_to_smat!(cone.mat, cone.point, cone.rt2)
-        copyto!(cone.mat2, cone.mat)
-        cone.fact_mat = cholesky!(Symmetric(cone.mat2, :U), check = false)
+        cone.fact_mat = cholesky!(Symmetric(cone.mat, :U), check = false)
         cone.is_feas = isposdef(cone.fact_mat)
     else
         cone.is_feas = false

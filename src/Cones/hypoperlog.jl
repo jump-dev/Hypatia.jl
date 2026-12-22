@@ -26,12 +26,9 @@ mutable struct HypoPerLog{T <: Real} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     ϕ::T
     ζ::T
@@ -93,14 +90,13 @@ end
 
 function update_grad(cone::HypoPerLog)
     @assert cone.is_feas
-    u = cone.point[1]
     v = cone.point[2]
     @views w = cone.point[3:end]
     d = length(w)
     ζ = cone.ζ
     g = cone.grad
 
-    g[1] = inv(cone.ζ)
+    g[1] = inv(ζ)
     g[2] = -(cone.ϕ - d) / ζ - inv(v)
     vζi1 = -1 - v / ζ
     @. g[3:end] = vζi1 / w

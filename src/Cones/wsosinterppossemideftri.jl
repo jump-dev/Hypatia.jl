@@ -54,7 +54,6 @@ mutable struct WSOSInterpPosSemidefTri{T <: Real} <: Cone{T}
     PΛiP_blocks_U::Matrix{
         SubArray{T, 2, Matrix{T}, Tuple{UnitRange{Int}, UnitRange{Int}}, false},
     }
-    Ps_times::Vector{Float64}
     Ps_order::Vector{Int}
 
     function WSOSInterpPosSemidefTri{T}(
@@ -107,8 +106,8 @@ function setup_extra_data!(cone::WSOSInterpPosSemidefTri{T}) where {T <: Real}
     cone.PΛiP = zeros(T, R * U, R * U)
     cone.PΛiP_blocks_U =
         [view(cone.PΛiP, block_idxs(U, r), block_idxs(U, s)) for r in 1:R, s in 1:R]
-    cone.Ps_times = zeros(K)
-    cone.Ps_order = collect(1:K)
+    # check feasibility for the smallest Ps first
+    cone.Ps_order = sortperm(cone.Ps, by = Pk -> size(Pk, 2))
     return cone
 end
 
@@ -125,31 +124,26 @@ end
 function update_feas(cone::WSOSInterpPosSemidefTri)
     @assert !cone.feas_updated
 
-    # order the Ps by how long it takes to check feasibility, to improve efficiency
-    sortperm!(cone.Ps_order, cone.Ps_times, initialized = true) # stochastic
-
     cone.is_feas = true
-    for k in cone.Ps_order
-        cone.Ps_times[k] = @elapsed @inbounds begin
-            Pk = cone.Ps[k]
-            LU = cone.tempLU[k]
-            L = size(Pk, 2)
-            Λ = cone.tempLRLR[k]
+    @inbounds for k in cone.Ps_order
+        Pk = cone.Ps[k]
+        LU = cone.tempLU[k]
+        L = size(Pk, 2)
+        Λ = cone.tempLRLR[k]
 
-            @views for p in 1:(cone.R), q in 1:p
-                @. cone.tempU = cone.point[block_idxs(cone.U, svec_idx(p, q))]
-                if p != q
-                    cone.tempU .*= cone.rt2i
-                end
-                mul!(LU, Pk', Diagonal(cone.tempU)) # TODO check efficiency
-                mul!(Λ.data[block_idxs(L, p), block_idxs(L, q)], LU, Pk)
+        @views for p in 1:(cone.R), q in 1:p
+            @. cone.tempU = cone.point[block_idxs(cone.U, svec_idx(p, q))]
+            if p != q
+                cone.tempU .*= cone.rt2i
             end
+            mul!(LU, Pk', Diagonal(cone.tempU)) # TODO check efficiency
+            mul!(Λ.data[block_idxs(L, p), block_idxs(L, q)], LU, Pk)
+        end
 
-            ΛFLk = cone.ΛFL[k] = cholesky!(Λ, check = false)
-            if !isposdef(ΛFLk)
-                cone.is_feas = false
-                break
-            end
+        ΛFLk = cone.ΛFL[k] = cholesky!(Λ, check = false)
+        if !isposdef(ΛFLk)
+            cone.is_feas = false
+            break
         end
     end
 

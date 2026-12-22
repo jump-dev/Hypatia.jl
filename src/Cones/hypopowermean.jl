@@ -28,12 +28,9 @@ mutable struct HypoPowerMean{T <: Real} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     ϕ::T
     ζ::T
@@ -198,7 +195,6 @@ function update_inv_hess(cone::HypoPowerMean)
     # equals 1 - ζiϕ * s1, without its cancellation near the boundary
     s2 = sum(α_i / t_i for (α_i, t_i) in zip(α, tempw1))
     ϕs2i = ϕ / s2
-    Hi11 = (ϕ - u)^2 + s1 * ϕ * ϕs2i
     @. tempw2 = w / tempw1
     @. tempw1 = α * tempw2
 

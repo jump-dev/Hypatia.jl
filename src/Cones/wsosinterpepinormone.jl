@@ -48,7 +48,6 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     tempΛ11::Vector{Matrix{T}}
     tempLL::Vector{Matrix{T}}
     tempLU::Vector{Matrix{T}}
-    tempLU2::Vector{Matrix{T}}
     Λ11LiP::Vector{Matrix{T}}
     PΛ11iP::Matrix{T}
     tempUU::Matrix{T}
@@ -65,7 +64,7 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     ΛLiP_dir11::Vector{Vector{Matrix{T}}}
     ΛLiP_dir12::Vector{Vector{Matrix{T}}}
     ΛLiP_dir21::Vector{Vector{Matrix{T}}}
-    dder3_half::Vector{Vector{Matrix}}
+    dder3_half::Vector{Vector{Matrix{T}}}
     Λfact::Vector{Cholesky{T, Matrix{T}}}
     hess_edge_blocks::Vector{Matrix{T}}
     hess_diag_blocks::Vector{Matrix{T}}
@@ -73,7 +72,6 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     hess_diags::Vector{Matrix{T}}
     hess_schur_fact::Factorization{T}
     point_views::Vector{SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}}
-    Ps_times::Vector{Float64}
     Ps_order::Vector{Int}
 
     function WSOSInterpEpiNormOne{T}(
@@ -115,7 +113,6 @@ function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}
     cone.tempΛ11 = [zeros(T, L, L) for L in Ls]
     cone.tempLL = [zeros(T, L, L) for L in Ls]
     cone.tempLU = [zeros(T, L, U) for L in Ls]
-    cone.tempLU2 = [zeros(T, L, U) for L in Ls]
     cone.Λ11LiP = [zeros(T, L, U) for L in Ls]
     cone.PΛ11iP = zeros(T, U, U)
     cone.tempUU = zeros(T, U, U)
@@ -131,8 +128,8 @@ function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}
     cone.dder3_half = [[zeros(T, 2 * L, 2 * U) for _ in 1:(R - 1)] for L in Ls]
     cone.Λfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
     cone.point_views = [view(cone.point, block_idxs(U, i)) for i in 1:R]
-    cone.Ps_times = zeros(K)
-    cone.Ps_order = collect(1:K)
+    # check feasibility for the smallest Ps first
+    cone.Ps_order = sortperm(cone.Ps, by = Pk -> size(Pk, 2))
     return cone
 end
 
@@ -155,55 +152,46 @@ end
 
 function update_feas(cone::WSOSInterpEpiNormOne)
     @assert !cone.feas_updated
-    U = cone.U
     R = cone.R
     Λfact = cone.Λfact
     point_views = cone.point_views
 
-    # order the Ps by how long it takes to check feasibility, to improve efficiency
-    sortperm!(cone.Ps_order, cone.Ps_times, initialized = true) # stochastic
-
     cone.is_feas = true
-    for k in cone.Ps_order
-        cone.Ps_times[k] = @elapsed @inbounds begin
-            Pk = cone.Ps[k]
-            Λ11j = cone.Λ11[k]
-            tempΛ11j = cone.tempΛ11[k]
-            LLk = cone.tempLL[k]
-            LUk = cone.tempLU[k]
-            ΛLi_Λ = cone.ΛLi_Λ[k]
-            matsk = cone.mats[k]
-            factk = cone.matfact[k]
+    @inbounds for k in cone.Ps_order
+        Pk = cone.Ps[k]
+        Λ11j = cone.Λ11[k]
+        tempΛ11j = cone.tempΛ11[k]
+        LLk = cone.tempLL[k]
+        LUk = cone.tempLU[k]
+        ΛLi_Λ = cone.ΛLi_Λ[k]
+        matsk = cone.mats[k]
+        factk = cone.matfact[k]
 
-            # first lambda
-            @. LUk = Pk' * point_views[1]'
-            mul!(tempΛ11j, LUk, Pk)
-            copyto!(Λ11j, tempΛ11j)
-            Λfact[k] = cholesky!(Symmetric(tempΛ11j, :U), check = false)
-            if !isposdef(Λfact[k])
+        # first lambda
+        @. LUk = Pk' * point_views[1]'
+        mul!(tempΛ11j, LUk, Pk)
+        copyto!(Λ11j, tempΛ11j)
+        Λfact[k] = cholesky!(Symmetric(tempΛ11j, :U), check = false)
+        if !isposdef(Λfact[k])
+            cone.is_feas = false
+            break
+        end
+
+        for r in 2:R
+            r1 = r - 1
+            matr = matsk[r1]
+            @. LUk = Pk' * point_views[r]'
+            mul!(LLk, LUk, Pk)
+
+            ldiv!(ΛLi_Λ[r1], Λfact[k].L, LLk)
+            copyto!(matr, Λ11j)
+            mul!(matr, ΛLi_Λ[r1]', ΛLi_Λ[r1], -1, 1)
+
+            factk[r1] = cholesky!(Symmetric(matr, :U), check = false)
+            if !isposdef(factk[r1])
                 cone.is_feas = false
-                break
-            end
-
-            uo = U + 1
-            @inbounds for r in 2:R
-                r1 = r - 1
-                matr = matsk[r1]
-                factr = factk[r1]
-                @. LUk = Pk' * point_views[r]'
-                mul!(LLk, LUk, Pk)
-
-                ldiv!(ΛLi_Λ[r1], Λfact[k].L, LLk)
-                copyto!(matr, Λ11j)
-                mul!(matr, ΛLi_Λ[r1]', ΛLi_Λ[r1], -1, 1)
-
-                factk[r1] = cholesky!(Symmetric(matr, :U), check = false)
-                if !isposdef(factk[r1])
-                    cone.is_feas = false
-                    cone.feas_updated = true
-                    return cone.is_feas
-                end
-                uo += U
+                cone.feas_updated = true
+                return cone.is_feas
             end
         end
     end
@@ -464,7 +452,6 @@ function dder3(cone::WSOSInterpEpiNormOne, dir::AbstractVector)
             mul!(ΛLiP_dir21[r - 1], Λ11LiP, D)
         end
 
-        ΛLiP_dir22_Λ11LiP = ΛLiP_dir22 * Λ11LiP'
         @views for s in 1:(R - 1)
             mul!(LLk, ΛLiP_dir11[s], ΛLiPs12[s]')
             mul!(dder3_half[s][1:L, 1:U], LLk, ΛLiPs12[s])

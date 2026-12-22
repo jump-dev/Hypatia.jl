@@ -148,17 +148,16 @@ end
 
 function update_grad(cone::MatrixEpiPerSquare)
     @assert cone.is_feas
-    U = cone.U
     W = cone.W
-    dim = cone.dim
     v = cone.point[cone.v_idx]
 
     Zi = cone.Zi
     inv_fact!(Zi.data, cone.fact_Z)
     @views smat_to_svec!(cone.grad[cone.U_idxs], Zi, cone.rt2)
     @views cone.grad[cone.U_idxs] .*= -2 * v
-    cone.grad[cone.v_idx] = -2 * dot(Zi, U) + (cone.d1 - 1) / v
     ldiv_tri!(cone.fact_Z.U', copyto!(cone.LiW, W))
+    # equals -2 * dot(Zi, U) + (d1 - 1) / v, without its cancellation
+    cone.grad[cone.v_idx] = -(1 + sum(abs2, cone.LiW)) / v
     ldiv_tri!(cone.fact_Z.U, copyto!(cone.ZiW, cone.LiW))
     @views vec_copyto!(cone.grad[cone.W_idxs], cone.ZiW)
     @. @views cone.grad[cone.W_idxs] *= 2
@@ -260,19 +259,7 @@ end
 
 # build the inverse Hessian from its closed form, since factorizing the Hessian loses
 # accuracy near the boundary
-function update_inv_hess(cone::MatrixEpiPerSquare{T}) where {T}
-    @assert cone.is_feas
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    Hi = cone.inv_hess.data
-    e = zeros(T, cone.dim)
-    for j in 1:(cone.dim)
-        e[j] = 1
-        @views inv_hess_prod!(Hi[:, j], e, cone)
-        e[j] = 0
-    end
-    cone.inv_hess_updated = true
-    return cone.inv_hess
-end
+update_inv_hess(cone::MatrixEpiPerSquare) = update_inv_hess_from_prod(cone)
 
 # solving the Hessian product below for the direction gives, with
 # B = Z (arr_W + arr_U W / v) / 2 + v_prod / (2v) * W:
