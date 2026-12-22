@@ -375,6 +375,7 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
+            @test Solvers.get_num_iters(solver) <= 20
         end
     end
 
