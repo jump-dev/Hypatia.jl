@@ -123,7 +123,7 @@ function set_initial_point!(arr::AbstractVector, cone::PosSemidefTriSparse)
     return arr
 end
 
-# for any implementation, which gives the dense inverse; it is no larger than the Hessian
+# for any implementation, which gives the dense inverse; the Hessian has at least as many entries
 function update_hess(cone::PosSemidefTriSparse{<:PSDSparseImpl, T, T}) where {T <: Real}
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
