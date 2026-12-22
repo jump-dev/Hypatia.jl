@@ -46,19 +46,23 @@ function test_moi_cones(T::Type{<:Real})
     end
 
     @testset "SecondOrderCone" begin
-        moi_cone = MOI.SecondOrderCone(3)
-        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.EpiNormEucl{T}
-        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
-        @test !Cones.use_dual_barrier(hyp_cone)
+        for dim in (1, 3)
+            moi_cone = MOI.SecondOrderCone(dim)
+            hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+            @test hyp_cone isa Cones.EpiNormEucl{T}
+            @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == dim
+            @test !Cones.use_dual_barrier(hyp_cone)
+        end
     end
 
     @testset "RotatedSecondOrderCone" begin
-        moi_cone = MOI.RotatedSecondOrderCone(3)
-        hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
-        @test hyp_cone isa Cones.EpiPerSquare{T}
-        @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
-        @test !Cones.use_dual_barrier(hyp_cone)
+        for dim in (2, 3)
+            moi_cone = MOI.RotatedSecondOrderCone(dim)
+            hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+            @test hyp_cone isa Cones.EpiPerSquare{T}
+            @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == dim
+            @test !Cones.use_dual_barrier(hyp_cone)
+        end
     end
 
     @testset "PowerCone" begin

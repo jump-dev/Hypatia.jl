@@ -147,6 +147,17 @@ function consistent1(T; options...)
     @test r.status == Solvers.Optimal
 end
 
+# repeated equalities whose terms are much larger than their right-hand side
+function consistent2(T; options...)
+    A = T[1 1; 1 -1; 1 -1]
+    b = T[1e4, 0, 0]
+    (c, G, h) = (zeros(T, 2), zeros(T, 0, 2), zeros(T, 0))
+
+    r = build_solve_check(c, A, b, G, h, Cone{T}[], test_tol(T); options...)
+    @test r.status == Solvers.Optimal
+    @test r.x ≈ T[5e3, 5e3] rtol = test_tol(T)
+end
+
 function inconsistent1(T; options...)
     Random.seed!(1)
     (n, p, q) = (30, 15, 30)
