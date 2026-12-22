@@ -5,10 +5,9 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] = [
-    ((1, 1, 1, 2, true, true, false), nothing, relaxed_tols),
+    ((1, 1, 1, 2, true, true, false),),
     ((1, 1, 1, 2, true, false, true),),
     ((1, 1, 1, 2, false, true, false),),
     ((1, 1, 1, 2, false, false, true),),

@@ -19,7 +19,7 @@ insts["fast"] = [
     ((:matpoly1, false, false), :SOCExpPSD),
     ((:matpoly2, true, true),),
     ((:matpoly2, true, false),),
-    ((:matpoly2, false, false), :SOCExpPSD, relaxed_tols),
+    ((:matpoly2, false, false), :SOCExpPSD),
     ((:matpoly3, true, true),),
     ((:matpoly3, true, false),),
     ((:matpoly3, false, false), :SOCExpPSD),

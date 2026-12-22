@@ -20,7 +20,6 @@ include(joinpath(@__DIR__, "nativesets.jl"))
 default_options = (
     # verbose = true,
     verbose = false,
-    default_tol_relax = 10,
 )
 
 all_reals = [Float32, Float64, BigFloat]
@@ -291,6 +290,7 @@ end
                 default_options...,
                 rescale = false,
                 preprocess = false,
+                default_tol_relax = 10, # less accurate without preprocessing
                 reduce = false,
                 syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
             )
