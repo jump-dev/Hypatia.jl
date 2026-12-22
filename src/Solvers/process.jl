@@ -366,8 +366,8 @@ end
 # update data for b, c, h from primal equality preprocessing/reduction
 # and return initial y as least squares solution to A'y = -c - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
-    iszero(solver.orig_model.p) && return zeros(T, 0)
     model = solver.model
+    isempty(model.b) && return zeros(T, 0) # b is preprocessed below
 
     if solver.init_use_indirect
         # use indirect method TODO pick lsqr or lsmr
@@ -457,28 +457,13 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         y ./= tau
     end
 
-    # finalize x
-    if solver.preprocess && !iszero(solver.orig_model.n)
-        # unpreprocess solver's solution
-        if uses_reduction(solver) && !iszero(solver.orig_model.p)
-            unreduce_x(solver, x)
-        else
-            @views copyto!(result.x[solver.x_keep_idxs], x)
-        end
+    # undo the preprocessing of x and y
+    if uses_reduction(solver) && !isempty(result.y)
+        unreduce_x(solver, x)
+        unreduce_y(solver, y)
     else
-        copyto!(result.x, x)
-    end
-
-    # finalize y
-    if solver.preprocess && !iszero(solver.orig_model.p)
-        # unpreprocess solver's solution
-        if uses_reduction(solver)
-            unreduce_y(solver, y)
-        else
-            @views copyto!(result.y[solver.y_keep_idxs], y)
-        end
-    else
-        copyto!(result.y, y)
+        @views copyto!(result.x[solver.x_keep_idxs], x)
+        @views copyto!(result.y[solver.y_keep_idxs], y)
     end
 
     if solver.used_rescaling
@@ -500,7 +485,7 @@ function unreduce_x(solver::Solver{T}, x::Vector{T}) where {T <: Real}
     else
         solver.reduce_Rpib0
     end
-    xa = zeros(T, solver.orig_model.n - length(Rpib0))
+    xa = zeros(T, length(solver.result.x) - length(Rpib0))
     @views copyto!(xa[solver.x_keep_idxs], x)
     xb = vcat(Rpib0, xa)
     copyto!(solver.result.x, lmul!(solver.reduce_Ap_Q, xb))

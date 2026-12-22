@@ -170,8 +170,10 @@ mutable struct Solver{T <: Real}
     time_getdir::Float64 # solve for directions
     time_search::Float64 # searches for alpha parameters
 
-    # model and preprocessed model data
+    # loaded model, which a solve only reads to set up `model`
     orig_model::Models.Model{T}
+
+    # model to solve, after rescaling and preprocessing, and its preprocessing data
     model::Models.Model{T}
     reuse_setup::Bool # setup is still valid after modifying b, c, or h
     x_keep_idxs::AbstractVector{Int}
@@ -195,7 +197,7 @@ mutable struct Solver{T <: Real}
     point::Point{T}
     mu::T
 
-    # result (solution) point
+    # result (solution) point of the model before rescaling and preprocessing
     result::Point{T}
     has_result::Bool # last solve finished with a solution or certificate in result
 
@@ -462,10 +464,8 @@ function solve(solver::Solver{T}) where {T <: Real}
 end
 
 function setup_loaded(solver::Solver{T}) where {T <: Real}
-    orig_model = solver.orig_model
-    solver.result = Point(orig_model)
-
     # copy original model to solver.model, which may be modified
+    orig_model = solver.orig_model
     model =
         solver.model = Models.Model{T}(
             orig_model.c,
@@ -476,6 +476,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             orig_model.cones,
             obj_offset = orig_model.obj_offset,
         )
+    solver.result = Point(model)
     Models.size_uniform_scalings!(model)
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_matrices!(model, solver.use_dense_model)
@@ -521,7 +522,7 @@ end
 
 # find the initial point, first preprocessing the equalities if the setup is not reused
 function setup_point(solver::Solver{T}, is_loaded::Bool) where {T <: Real}
-    (init_z, init_s) = initialize_cone_point(solver.orig_model)
+    (init_z, init_s) = initialize_cone_point(solver.model)
 
     if solver.reduce
         is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
