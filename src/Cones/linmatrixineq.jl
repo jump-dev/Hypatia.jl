@@ -41,6 +41,7 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
     hess_fact_mat::Symmetric{T, Matrix{T}}
+    is_independent::Bool
     hess_fact::Factorization{T}
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
@@ -107,7 +108,21 @@ function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
         cone.K = zeros(T, svec_length(R, cone.side), cone.dim)
         cone.scaled_dir = zeros(T, size(cone.K, 1))
     end
+    cone.is_independent = are_independent(cone.is_sparse ? cone.sparseAs : cone.denseAs)
     return
+end
+
+# whether nonzero Hermitian matrices are numerically linearly independent over the reals
+function are_independent(As::Vector{<:AbstractMatrix{R}}) where {R <: RealOrComplex}
+    all(!iszero, As) || return false
+    V = reduce(hcat, [vec(A) / norm(A) for A in As])
+    if issparse(V)
+        V = Matrix(V[unique(rowvals(V)), :])
+    end
+    V = (R <: Complex ? vcat(real(V), imag(V)) : V)
+    size(V, 1) < length(As) && return false
+    fact_R = qr!(V, ColumnNorm()).R
+    return abs(fact_R[end, end]) > maximum(size(V)) * eps(real(R))
 end
 
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
@@ -206,20 +221,18 @@ function update_hess(cone::LinMatrixIneq)
     return cone.hess
 end
 
-# the R factor of K is a Cholesky factor of K' K up to row signs, without the squared
-# condition number of K' K; if the matrices are linearly dependent then K' K is singular, so
+# if the matrices are linearly independent, the R factor of K is a Cholesky factor of K' K up
+# to row signs, without the squared condition number of K' K; otherwise K' K is singular, so
 # use the generic factorization, which does not need it to be positive definite
-function update_hess_fact(cone::LinMatrixIneq{T}) where {T}
+function update_hess_fact(cone::LinMatrixIneq)
     cone.hess_fact_updated && return issuccess(cone.hess_fact)
-    @assert cone.grad_updated
-    (m, dim) = size(cone.K)
-    if m >= dim
-        if !isdefined(cone, :K_qr) || size(cone.K_qr) != (m, dim)
-            cone.K_qr = zeros(T, m, dim)
+    if cone.is_independent
+        @assert cone.grad_updated
+        if !isdefined(cone, :K_qr) || size(cone.K_qr) != size(cone.K)
+            cone.K_qr = zero(cone.K)
         end
         fact_R = qr!(copyto!(cone.K_qr, cone.K)).R
-        (min_R, max_R) = extrema(j -> abs(fact_R[j, j]), 1:dim)
-        if min_R > dim * eps(T) * max_R
+        if all(i -> isfinite(fact_R[i, i]) && !iszero(fact_R[i, i]), 1:(cone.dim))
             cone.hess_fact = Cholesky(fact_R, 'U', 0)
             cone.hess_fact_updated = true
             return true

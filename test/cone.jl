@@ -893,16 +893,18 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
               3 * Cones.vec_length(R, 1)
     end
     # with linearly dependent matrices, the Hessian is singular but its range is not affected
-    As = rand_herms(3, 4, R)
-    push!(As, (As[1] + 2 * As[2]) / 3)
-    cone = C(As)
-    Cones.setup_data!(cone)
-    Cones.load_point(cone, T[1, 0, 0, 0, 0])
-    @test Cones.is_feas(cone)
-    Cones.grad(cone)
-    prod = Cones.hess_prod!(zeros(T, 5), T.(1:5), cone)
-    dir = Cones.inv_hess_prod!(zeros(T, 5), prod, cone)
-    @test Cones.hess_prod!(zeros(T, 5), dir, cone) ≈ prod rtol = sqrt(eps(T))
+    A = R[4 1; 1 0]
+    for As in ([R[1 0; 0 1], A, 2 * I + 4 * A], [R[1 0; 0 1], 2 * I + 4 * A, A])
+        cone = C(As)
+        Cones.setup_data!(cone)
+        @test !cone.is_independent
+        Cones.load_point(cone, T[1, 0, 0])
+        @test Cones.is_feas(cone)
+        Cones.grad(cone)
+        prod = Cones.hess_prod!(zeros(T, 3), T[1, 2, 3], cone)
+        dir = Cones.inv_hess_prod!(zeros(T, 3), prod, cone)
+        @test Cones.hess_prod!(zeros(T, 3), dir, cone) ≈ prod
+    end
     return
 end
 

@@ -196,10 +196,11 @@ end
 
 # decide whether to use sqrt oracles
 function use_sqrt_hess_oracles(arr_dim::Int, cone::Cone)
-    if !cone.hess_fact_updated && arr_dim < dimension(cone)
-        return false # array is small
+    if !cone.hess_fact_updated
+        (arr_dim < dimension(cone)) && return false # array is small
+        update_hess_fact(cone) || return false
     end
-    return update_hess_fact(cone) && (cone.hess_fact isa Cholesky)
+    return (cone.hess_fact isa Cholesky)
 end
 
 # only use if use_sqrt_hess_oracles is true
