@@ -807,13 +807,18 @@ function initialize_cone_point(model::Models.Model{T}) where {T <: Real}
     init_z = zeros(T, model.q)
     init_s = zeros(T, model.q)
 
-    for (cone, idxs) in zip(model.cones, model.cone_idxs)
+    for (k, (cone, idxs)) in enumerate(zip(model.cones, model.cone_idxs))
         Cones.setup_data!(cone)
         primal_k = view(Cones.use_dual_barrier(cone) ? init_z : init_s, idxs)
         dual_k = view(Cones.use_dual_barrier(cone) ? init_s : init_z, idxs)
         Cones.set_initial_point!(primal_k, cone)
         Cones.load_point(cone, primal_k)
-        @assert Cones.is_feas(cone)
+        if !Cones.is_feas(cone)
+            error(
+                "initial point is not feasible for cone $k ($(nameof(typeof(cone)))); " *
+                "its data may be ill-conditioned",
+            )
+        end
         g = Cones.grad(cone)
         @. dual_k = -g
         Cones.load_dual_point(cone, dual_k)

@@ -385,7 +385,7 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
-        @test all(same_range.(hyp_cone.Ps, Ps))
+        @test hyp_cone.Ps == Ps
 
         @testset "LowRankOpt" begin
             P = Ps[1]
@@ -426,6 +426,24 @@ function test_moi_cones(T::Type{<:Real})
             @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
             @test same_range(only(hyp_cone.Ps), P)
             @test !hyp_cone.use_dual_barrier
+
+            moi_cone = LRO.SetDotProducts{LRO.WITHOUT_SET}(
+                MOI.PositiveSemidefiniteConeTriangle(2),
+                LRO.TriangleVectorization.([
+                    LRO.positive_semidefinite_factorization(P[k, [1, 1]]) for k in 1:3
+                ]),
+            )
+            @test_throws ArgumentError Hypatia.cone_from_moi(T, moi_cone)
+
+            # sparse vectors
+            moi_cone = LRO.SetDotProducts{LRO.WITHOUT_SET}(
+                MOI.PositiveSemidefiniteConeTriangle(2),
+                LRO.TriangleVectorization.([
+                    LRO.positive_semidefinite_factorization(SparseArrays.sparse(P[k, :])) for k in 1:3
+                ]),
+            )
+            hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
+            @test same_range(only(hyp_cone.Ps), P)
         end
 
         Ps = [rand(Complex{T}, 4, 3), rand(Complex{T}, 4, 2)]
@@ -433,7 +451,7 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.WSOSInterpNonnegative{T, Complex{T}}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 4
-        @test all(same_range.(hyp_cone.Ps, Ps))
+        @test hyp_cone.Ps == Ps
     end
 
     @testset "WSOSInterpPosSemidefTri" begin
@@ -442,7 +460,7 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.WSOSInterpPosSemidefTri{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 9
-        @test all(same_range.(hyp_cone.Ps, Ps))
+        @test hyp_cone.Ps == Ps
     end
 
     @testset "WSOSInterpEpiNormOne" begin
@@ -451,7 +469,7 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.WSOSInterpEpiNormOne{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 6
-        @test all(same_range.(hyp_cone.Ps, Ps))
+        @test hyp_cone.Ps == Ps
     end
 
     @testset "WSOSInterpEpiNormEucl" begin
@@ -460,7 +478,7 @@ function test_moi_cones(T::Type{<:Real})
         hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
         @test hyp_cone isa Cones.WSOSInterpEpiNormEucl{T}
         @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 6
-        @test all(same_range.(hyp_cone.Ps, Ps))
+        @test hyp_cone.Ps == Ps
     end
 
     return

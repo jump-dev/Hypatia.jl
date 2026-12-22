@@ -27,11 +27,12 @@ function build(inst::PolyEnvelopeNative{T}) where {T <: Real}
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
 
     # generate interpolation
-    (U, pts, Ps, _, w) = PolyUtils.interpolate(domain, inst.env_halfdeg, get_quadr = true)
+    (U, pts, Ps, V, w) =
+        PolyUtils.interpolate(domain, inst.env_halfdeg, calc_V = true, get_quadr = true)
 
     # generate random data
     L = binomial(n + inst.rand_halfdeg, n)
-    c_or_h = vec(Ps[1][:, 1:L] * rand(T(-9):T(9), L, num_polys))
+    c_or_h = vec(V[:, 1:L] * rand(T(-9):T(9), L, num_polys))
 
     if inst.primal_wsos
         # WSOS cone in primal

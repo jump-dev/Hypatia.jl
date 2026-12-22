@@ -2518,6 +2518,20 @@ function wsosinterpnonnegative1(T; options...)
     @test r.status == Solvers.Optimal
     @test r.primal_obj ≈ -T(4) atol = tol rtol = tol
     @test r.x[1] ≈ T(4) atol = tol rtol = tol
+
+    # the initial point is not feasible for linearly dependent columns
+    Ps[1] = hcat(Ps[1], zeros(T, U))
+    cones = Cone{T}[Cones.WSOSInterpNonnegative{T, T}(U, Ps)]
+    @test_throws "cone 1 (WSOSInterpNonnegative)" build_solve_check(
+        c,
+        A,
+        b,
+        G,
+        h,
+        cones,
+        tol;
+        options...,
+    )
 end
 
 function wsosinterpnonnegative2(T; options...)

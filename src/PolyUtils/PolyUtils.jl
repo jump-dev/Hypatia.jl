@@ -15,6 +15,7 @@ using DocStringExtensions
 using LinearAlgebra
 
 import Combinatorics
+import Hypatia.independent_cols_qr!
 
 include("realdomains.jl")
 include("realinterp.jl")

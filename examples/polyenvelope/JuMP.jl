@@ -22,11 +22,12 @@ function build(inst::PolyEnvelopeJuMP{T}) where {T <: Float64}
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
 
     # generate interpolation
-    (U, pts, Ps, _, w) = PolyUtils.interpolate(domain, inst.env_halfdeg, get_quadr = true)
+    (U, pts, Ps, V, w) =
+        PolyUtils.interpolate(domain, inst.env_halfdeg, calc_V = true, get_quadr = true)
 
     # generate random polynomials
     L = binomial(n + inst.rand_halfdeg, n)
-    polys = Ps[1][:, 1:L] * rand(-9:9, L, inst.num_polys)
+    polys = V[:, 1:L] * rand(-9:9, L, inst.num_polys)
 
     model = JuMP.Model()
     JuMP.@variable(model, fpv[j in 1:U]) # values at Fekete points

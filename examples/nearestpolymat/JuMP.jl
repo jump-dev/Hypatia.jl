@@ -66,10 +66,7 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
             ypts[idx, j] = 1
             idx += 1
         end
-        new_Ps = Matrix{T}[]
-        for P in Ps
-            push!(new_Ps, kron(ypts, P))
-        end
+        new_Ps = [kron(PolyUtils.orthonormal_basis(ypts), P) for P in Ps]
         wsos_expr = vcat([full_coeffs[i, j] for j in 1:R for i in 1:j]...)
         wsosT = Hypatia.WSOSInterpNonnegativeCone{T, T}
         JuMP.@constraint(model, wsos_expr in wsosT(U * svec_dim, new_Ps))

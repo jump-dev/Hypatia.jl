@@ -27,4 +27,5 @@ FreeDomain
 
 ```@docs
 interpolate
+orthonormal_basis
 ```

@@ -15,7 +15,9 @@ TODO make interface for complex and real interpolation consistent, use dispatch
 $(SIGNATURES)
 
 Compute interpolation data for a complex weighted sum-of-squares conic constraint
-on a domain.
+on a domain. Returns points in the domain and matrices with orthonormal columns,
+which span the values at the points of the polynomials of one sum-of-squares term
+times the square root of its weight.
 """
 function interpolate(
     R::Type{Complex{T}},
@@ -24,7 +26,6 @@ function interpolate(
     gs::Vector,
     g_halfdegs::Vector{Int};
     sample_factor::Int = 10,
-    use_qr::Bool = false,
 ) where {T <: Real}
     # generate interpolation
     # TODO use more numerically-stable basis for columns, and evaluate in a more
@@ -63,19 +64,12 @@ function interpolate(
 
     # setup P matrices
     P0 = V[:, 1:L]
-    if use_qr
-        P0 = Matrix(qr(P0).Q)
-    end
     Ps = [P0]
     for i in eachindex(gs)
         gi = gs[i].(points)
         @views P0i = P0[:, 1:binomial(n + halfdeg - g_halfdegs[i], n)]
-        Pi = Diagonal(sqrt.(gi)) * P0i
-        if use_qr
-            Pi = Matrix(qr(Pi).Q)
-        end
-        push!(Ps, Pi)
+        push!(Ps, Diagonal(sqrt.(gi)) * P0i)
     end
 
-    return (points, Ps)
+    return (points, orthonormal_basis.(Ps))
 end

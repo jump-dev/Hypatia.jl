@@ -117,10 +117,7 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
                 ypts[idx, j] = 1
                 idx += 1
             end
-            new_Ps = Matrix{T}[]
-            for P in Ps
-                push!(new_Ps, kron(ypts, P))
-            end
+            new_Ps = [kron(PolyUtils.orthonormal_basis(ypts), P) for P in Ps]
             cone = Hypatia.WSOSInterpNonnegativeCone{T, T}(U * svec_dim, new_Ps)
         end
         JuMP.@constraint(model, polyvec in cone)

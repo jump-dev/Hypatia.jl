@@ -13,8 +13,10 @@ utilities for real polynomial interpolation
 $(SIGNATURES)
 
 Compute interpolation data for a real weighted sum-of-squares conic constraint
-on a domain. The points `pts` are in the domain, while `Ps` and `V` use the
-polynomial basis at these points mapped by [`ref_pts`](@ref). The quadrature
+on a domain. The points `pts` are in the domain, while `V` uses the polynomial
+basis at these points mapped by [`ref_pts`](@ref). Each matrix in `Ps` has
+orthonormal columns, which span the values at the points of the polynomials of
+one sum-of-squares term times the square root of its weight. The quadrature
 weights `w` (if `get_quadr`) integrate over ``[-1, 1]^n`` in these reference
 coordinates, that is, up to a constant factor, over the box for a box domain
 and over a region containing the domain for a ball or ellipsoid domain.
@@ -56,6 +58,26 @@ function interpolate(
     end
 end
 
+"""
+$(SIGNATURES)
+
+A matrix with orthonormal columns and the same range as `P`, for constructing WSOS
+cones from matrices other than those from [`interpolate`](@ref), which already have
+orthonormal columns. Throws an error if the columns of `P` are numerically linearly
+dependent.
+
+A WSOS cone and (up to a constant) its barrier depend on each matrix only through
+its range, and with orthonormal columns, `P' * Diagonal(s) * P` is no worse
+conditioned than `Diagonal(s)` for positive `s`.
+"""
+function orthonormal_basis(P::Matrix)
+    F = independent_cols_qr!(copy(P))
+    if isnothing(F)
+        throw(ArgumentError("columns of WSOS cone matrices must be linearly independent"))
+    end
+    return Matrix(F.Q)
+end
+
 get_L(n::Int, d::Int) = binomial(n + d, n)
 get_U(n::Int, d::Int) = binomial(n + 2d, n)
 
@@ -73,7 +95,7 @@ function interp_sample(
 
     g = weights(dom, pts)
     PWts = Matrix{T}[sqrt.(gi) .* P0sub for gi in g]
-    Ps = Matrix{T}[P0, PWts...]
+    Ps = orthonormal_basis.(Matrix{T}[P0, PWts...])
 
     return (U = U, pts = pts, Ps = Ps, V = V, w = w)
 end
@@ -87,7 +109,7 @@ function interp_box(
     get_quadr::Bool,
 ) where {T <: Real}
     (U, pts, P0, P0sub, V, w) = interp_box(T, n, d, calc_V, get_quadr)
-    return (U = U, pts = pts, Ps = Matrix{T}[P0,], V = V, w = w)
+    return (U = U, pts = pts, Ps = [orthonormal_basis(P0)], V = V, w = w)
 end
 
 function interp_box(
@@ -106,7 +128,9 @@ function interp_box(
     PWts = Matrix{T}[Wtsfun(j) .* P0sub for j in 1:n]
     trpts = pts .* pscale' .+ pshift'
 
-    return (U = U, pts = trpts, Ps = Matrix{T}[P0, PWts...], V = V, w = w)
+    Ps = orthonormal_basis.(Matrix{T}[P0, PWts...])
+
+    return (U = U, pts = trpts, Ps = Ps, V = V, w = w)
 end
 
 function interp_box(T::Type{<:Real}, n::Int, d::Int, calc_V::Bool, get_quadr::Bool)
