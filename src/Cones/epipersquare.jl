@@ -39,7 +39,7 @@ mutable struct EpiPerSquare{T <: Real} <: Cone{T}
     inv_sqrt_hess_vec::Vector{T}
 
     function EpiPerSquare{T}(dim::Int) where {T <: Real}
-        @assert dim >= 3
+        @assert dim >= 2
         cone = new{T}()
         cone.dim = dim
         return cone
