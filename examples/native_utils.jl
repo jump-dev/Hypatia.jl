@@ -19,15 +19,12 @@ end
 function run_instance(
     ex_type::Type{<:ExampleInstanceNative{T}}, # an instance of a native example
     inst_data::Tuple,
-    inst_options::NamedTuple = NamedTuple(),
-    solver_type::Type{<:Solvers.Solver} = Solvers.Solver{T};
+    inst_options::NamedTuple = NamedTuple();
     default_options::NamedTuple = NamedTuple(),
     test::Bool = true,
     rseed::Int = 1,
     verbose::Bool = true,
 ) where {T <: Real}
-    new_options = merge(default_options, inst_options)
-
     verbose && println("setup model")
     setup_time = @elapsed begin
         Random.seed!(rseed)

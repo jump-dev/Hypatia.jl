@@ -109,6 +109,7 @@ function test_quadrature(T::Type{<:Real})
             box = interpolate(box_dom, halfdeg, sample = sample, get_quadr = true)
             @test sum(box.w) ≈ 2^n
             @test dot(box.w, box.pts[:, 1]) ≈ 2^n
+            @test dot(box.w, abs2.(box.pts[:, 1])) ≈ 2^n * T(7) / 3
         end
     end
 end
