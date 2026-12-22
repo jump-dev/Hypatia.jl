@@ -2319,6 +2319,9 @@ function test_oracles(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
     @test Cones.is_feas(cone)
     grad = Cones.grad(cone)
     @test Cones.inv_hess_prod!(zero(grad), grad, cone) ≈ -cone.point rtol = sqrt(gap)
+    dir = T.(1:(2 * d))
+    prod = Cones.inv_hess_prod!(zero(dir), dir, cone)
+    @test dot(prod, Cones.hess_prod!(zero(dir), prod, cone)) ≈ dot(prod, dir) rtol = gap
     Hi = Cones.inv_hess(cone)
     @test Cones.use_sqrt_hess_oracles(2 * d, cone)
     S_invt =
