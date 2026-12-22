@@ -250,11 +250,6 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     return init_x
 end
 
-# whether the primal equalities are used to reduce the number of variables
-function uses_reduction(solver::Solver)
-    return solver.config.reduce && isa(solver.model.G, AbstractMatrix)
-end
-
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     p = model.p
@@ -331,7 +326,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         end
     end
 
-    if !uses_reduction(solver)
+    if !solver.config.reduce
         # not reducing
         # modify model to remove/reorder some dual variables y
         model.A = model.A[y_keep_idxs, :]
@@ -384,7 +379,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     # preprocess
     Ap_rank = solver.Ap_rank
 
-    if !uses_reduction(solver)
+    if !solver.config.reduce
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
@@ -458,7 +453,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     end
 
     # undo the preprocessing of x and y
-    if uses_reduction(solver) && !isempty(result.y)
+    if solver.config.reduce && !isempty(result.y)
         unreduce_x(solver, x)
         unreduce_y(solver, y)
     else

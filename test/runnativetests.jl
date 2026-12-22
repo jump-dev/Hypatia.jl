@@ -170,6 +170,7 @@ end
         (c, A, b, G, h) = (T[0, 1], sparse(T[1 0]), T[1], sparse(T[0 -1]), T[0])
         model = Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[Cones.Nonnegative{T}(1)])
         solver = Solvers.Solver{T}(verbose = false)
+        @test isnothing(solver.config)
         symindef = Solvers.SymIndefDenseSystemSolver{T}()
         for (option, value, reduced, is_dense) in (
             (:syssolver, solver.syssolver, true, true),
@@ -183,10 +184,11 @@ end
         )
             setproperty!(solver, option, value)
             Solvers.load(solver, model)
+            @test isnothing(solver.config)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test iszero(solver.model.p) == reduced
-            @test (solver.model.G isa Matrix) == is_dense
+            @test solver.config.reduce == iszero(solver.model.p) == reduced
+            @test solver.config.use_dense_model == (solver.model.G isa Matrix) == is_dense
         end
         @test isnothing(solver.reduce) && isnothing(solver.use_dense_model)
 
@@ -219,6 +221,22 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 2.0^28
+        end
+    end
+
+    @testset "invalid options" begin
+        T = Float64
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        for (options, message) in (
+            ((; preprocess = false), "require `preprocess = true`"),
+            ((; preprocess = false, reduce = true, syssolver), "`reduce = true` requires"),
+            ((; init_use_indirect = true), "`init_use_indirect = true` requires"),
+            ((; init_use_indirect = true, preprocess = false), "QRChol"),
+            ((; near_factor = 0.5), "`near_factor` is 0.5"),
+            ((; tol_feas = -1), "`tol_feas` is -1.0"),
+            ((; init_tol_qr = NaN), "`init_tol_qr` is NaN"),
+        )
+            @test_throws message Solvers.Solver{T}(; options...)
         end
     end
 
@@ -303,6 +321,21 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6
+            @test solver.config.reduce == (G isa UniformScaling)
+        end
+
+        # dependent equalities with an operator G, which cannot be used with reduction
+        (A, G) = (T[1 1; 2 2], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)))
+        for (b, status) in
+            ((T[1, 2], Solvers.Optimal), (T[1, 3], Solvers.PrimalInconsistent))
+            solver = Solvers.Solver{T}(; verbose = false)
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+            solver.reduce = true
+            Solvers.load(solver, model)
+            @test_throws "`reduce = true` requires a matrix `G`" Solvers.solve(solver)
         end
     end
 
