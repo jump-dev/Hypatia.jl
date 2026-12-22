@@ -80,9 +80,10 @@ A [`PosSemidefTriSparse`](@ref) cone uses one of these implementations. Use [`Po
 |:---|:---|:---|:---|
 | [`PSDSparseDense`](@ref) | any | any | small or nearly dense matrices |
 | [`PSDSparseCholmod`](@ref) | any | BLAS types | larger sparse matrices |
-| [`PSDSparseChordal`](@ref) | chordal | any | chordal patterns; products with the Hessian, its inverse and their square roots do not form or factorize it |
+| [`PSDSparseChordal`](@ref) | chordal | any | chordal patterns, especially with larger cliques |
 
 A pattern that is not chordal can be extended to a chordal one with [`chordal_extension`](@ref); see [Chordal extension of sparsity patterns](@ref).
+Another implementation on the original pattern can be faster than [`PSDSparseChordal`](@ref) on the extended one.
 
 ```@docs
 PSDSparseImpl
