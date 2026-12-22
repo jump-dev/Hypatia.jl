@@ -23,7 +23,7 @@ mutable struct PredOrCentStepper{T <: Real} <: Stepper{T}
     temp::Point{T}
     dir_noadj::Point{T}
     dir_adj::Point{T}
-    dir_temp::Vector{T}
+    refinement::Refinement{T}
 
     searcher::StepSearcher{T}
     unadj_only::Bool
@@ -61,7 +61,7 @@ function load(stepper::PredOrCentStepper{T}, solver::Solver{T}) where {T <: Real
     if stepper.use_adjustment
         stepper.dir_adj = Point(model, ztsk_only = true)
     end
-    stepper.dir_temp = zeros(T, length(stepper.rhs.vec))
+    stepper.refinement = Refinement{T}(length(stepper.rhs.vec), solver.max_ref_steps)
 
     stepper.searcher = StepSearcher{T}(model; stepper.searcher_options...)
     stepper.unadj_only = false

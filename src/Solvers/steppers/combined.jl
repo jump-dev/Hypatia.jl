@@ -21,7 +21,7 @@ mutable struct CombinedStepper{T <: Real} <: Stepper{T}
     dir_centadj::Point{T}
     dir_pred::Point{T}
     dir_predadj::Point{T}
-    dir_temp::Vector{T}
+    refinement::Refinement{T}
 
     searcher::StepSearcher{T}
     cent_only::Bool
@@ -49,7 +49,7 @@ function load(stepper::CombinedStepper{T}, solver::Solver{T}) where {T <: Real}
     stepper.dir_pred = Point(model, ztsk_only = true)
     stepper.dir_centadj = Point(model, ztsk_only = true)
     stepper.dir_predadj = Point(model, ztsk_only = true)
-    stepper.dir_temp = zeros(T, length(stepper.rhs.vec))
+    stepper.refinement = Refinement{T}(length(stepper.rhs.vec), solver.max_ref_steps)
 
     stepper.searcher = StepSearcher{T}(model; stepper.searcher_options...)
     stepper.unadj_only = stepper.cent_only = false
