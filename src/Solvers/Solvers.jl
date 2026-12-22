@@ -75,10 +75,62 @@ abstract type SystemSolver{T <: Real} end
 """
 $(TYPEDEF)
 
-Hypatia's interior point solver type. See source for options and defaults.
+Hypatia's interior point solver type.
+
+# Options
+
+The options are keyword arguments of the constructor `Solver{T}(; options...)`.
+Except for `default_tol_power` and `default_tol_relax`, each option is also a
+field of the solver that can be changed after construction; load the model again
+after changing an option that affects the setup, such as `syssolver`. With JuMP
+or MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
+arguments or set as raw optimizer attributes, and no reload is needed.
+
+  - `verbose::Bool = true`: print the iteration log and status messages.
+  - `iter_limit::Int = 1000`: maximum number of iterations.
+  - `time_limit::Real = Inf`: time limit in seconds.
+  - `tol_rel_opt`: relative optimality gap tolerance; default `eps(T)^p`.
+  - `tol_abs_opt`: absolute optimality gap tolerance; default `eps(T)^(1.5 p)`.
+  - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
+  - `tol_infeas`: tolerance for detecting primal or dual infeasibility; default
+    `eps(T)^(1.5 p)`.
+  - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
+    variable `tau` is at most this value (times `near_factor` when checking for
+    near convergence); default `1e-2`.
+  - `tol_illposed`: tolerance for detecting ill-posedness; default
+    `eps(T)^(1.5 p)`.
+  - `default_tol_power`: the power `p` in the default tolerances above; default
+    `0.5` if `T` is `Float32` or `Float64`, and `0.4` otherwise.
+  - `default_tol_relax`: if given, a factor multiplying the default tolerances
+    that depend on `p`.
+  - `tol_slow::Real = 1e-3`: an iteration is slow if the largest relative
+    improvement in the residuals is below this value; consecutive slow
+    iterations stop the solve.
+  - `near_factor::Real = 1000`: factor, at least 1, by which the tolerances are
+    relaxed to check for near convergence (statuses such as `NearOptimal`) when
+    the solve stops early because of slow progress, a limit, or a numerical
+    failure.
+  - `preprocess::Bool = true`: remove dependent primal and dual equality
+    constraints and detect inconsistent ones before solving.
+  - `reduce::Bool = true`: eliminate the primal equality constraints from the
+    model during preprocessing; requires `preprocess`.
+  - `rescale::Bool = true`: rescale the rows and columns of the model data.
+  - `init_use_indirect::Bool = false`: use iterative methods instead of QR
+    factorizations to find the initial point; requires `preprocess = false`.
+  - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
+    the QR factorizations used in preprocessing and finding the initial point.
+  - `tol_inconsistent::Real = init_tol_qr`: residual tolerance for detecting
+    inconsistent equality constraints.
+  - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
+    `CombinedStepper` or `PredOrCentStepper`.
+  - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system
+    solver for the search directions; the `QRChol` system solvers require
+    `preprocess`.
+  - `use_dense_model::Bool`: convert the constraint matrices `A` and `G` to dense
+    matrices; default `true` if `syssolver` is a `QRCholDenseSystemSolver`.
 """
 mutable struct Solver{T <: Real}
-    # main options
+    # options (all fields before `status`), set by the constructor keyword arguments
     verbose::Bool
     iter_limit::Int
     time_limit::Float64
@@ -144,6 +196,7 @@ mutable struct Solver{T <: Real}
 
     # result (solution) point
     result::Point{T}
+    has_result::Bool # last solve finished with a solution or certificate in result
 
     # residuals
     x_residual::Vector{T}
@@ -211,15 +264,6 @@ mutable struct Solver{T <: Real}
         syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}(),
         use_dense_model::Bool = (syssolver isa QRCholDenseSystemSolver{T}),
     ) where {T <: Real}
-        if isa(syssolver, QRCholSystemSolver{T})
-            @assert preprocess # require preprocessing for QRCholSystemSolver # TODO only need primal eq preprocessing or reduction
-        end
-        if reduce
-            @assert preprocess # cannot use reduction without preprocessing # TODO only need primal eq preprocessing
-        end
-        @assert !(init_use_indirect && preprocess) # cannot use preprocessing and indirect methods for initial point
-        @assert near_factor >= 1 # factor to relax tolerances by if fail to converge should be at least 1
-
         if isnothing(default_tol_power)
             default_tol_power = (T <: LinearAlgebra.BlasReal ? 0.5 : 0.4)
         end
@@ -248,15 +292,6 @@ mutable struct Solver{T <: Real}
         if isnothing(tol_illposed)
             tol_illposed = default_tol_tight
         end
-        @assert min(
-            tol_rel_opt,
-            tol_abs_opt,
-            tol_feas,
-            tol_infeas,
-            tol_illposed,
-            tol_slow,
-        ) >= 0
-
         solver = new{T}()
 
         solver.verbose = verbose
@@ -279,11 +314,40 @@ mutable struct Solver{T <: Real}
         solver.stepper = stepper
         solver.syssolver = syssolver
         solver.status = NotLoaded
+        solver.has_result = false
         solver.use_dense_model = use_dense_model
+        check_options(solver)
 
         return solver
     end
 end
+
+# check that the options are consistent; they can be changed after construction
+function check_options(solver::Solver{T}) where {T <: Real}
+    if solver.syssolver isa QRCholSystemSolver{T}
+        @assert solver.preprocess # require preprocessing for QRCholSystemSolver # TODO only need primal eq preprocessing or reduction
+    end
+    if solver.reduce
+        @assert solver.preprocess # cannot use reduction without preprocessing # TODO only need primal eq preprocessing
+    end
+    @assert !(solver.init_use_indirect && solver.preprocess) # cannot use preprocessing and indirect methods for initial point
+    @assert solver.near_factor >= 1 # factor to relax tolerances by if fail to converge should be at least 1
+    @assert min(
+        solver.tol_rel_opt,
+        solver.tol_abs_opt,
+        solver.tol_feas,
+        solver.tol_infeas,
+        solver.tol_tau_infeas,
+        solver.tol_illposed,
+        solver.tol_slow,
+        solver.init_tol_qr,
+        solver.tol_inconsistent,
+    ) >= 0
+    return
+end
+
+# names of the options of `Solver`, which are its fields before `status`
+const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Solver)) - 1)]
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     solver.orig_model = model
@@ -358,6 +422,7 @@ function solve(solver::Solver{T}) where {T <: Real}
         @warn("solve called when solver status is $init_status")
         return
     end
+    check_options(solver)
 
     setup_solver(solver)
     if init_status == Modified && solver.reuse_setup
@@ -397,9 +462,6 @@ end
 
 function setup_loaded(solver::Solver{T}) where {T <: Real}
     orig_model = solver.orig_model
-    if solver.use_dense_model
-        Models.densify!(orig_model)
-    end
     solver.result = Point(orig_model)
 
     # copy original model to solver.model, which may be modified
@@ -413,10 +475,16 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             orig_model.cones,
             obj_offset = orig_model.obj_offset,
         )
+    if solver.use_dense_model
+        Models.densify!(model)
+    end
 
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
 
-    solver.reuse_setup = true
+    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
+    # TODO support the others
+    solver.reuse_setup =
+        solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
     setup_point(solver)
     if solver.status != SolveCalled
         return
@@ -449,8 +517,6 @@ function setup_modified(solver::Solver{T}) where {T <: Real}
 
     update_initial_point(solver)
 
-    # TODO easier to update these system solvers (just need an update to setup_point_sub):
-    @assert solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
     set_point_sub_rhs(solver.syssolver, solver.model)
     return
 end
@@ -532,6 +598,7 @@ end
 
 function setup_solver(solver::Solver{T}) where {T <: Real}
     solver.status = SolveCalled
+    solver.has_result = false
     solver.num_iters = 0
     solver.solve_time = time()
 
@@ -699,6 +766,7 @@ end
 # check convergence criteria, with relaxed tolerances if check_near
 function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <: Real}
     near_factor = (check_near ? solver.near_factor : one(T))
+    near = (check_near ? "near " : "")
     tau = solver.point.tau[]
     primal_obj_t = solver.primal_obj_t
     dual_obj_t = solver.dual_obj_t
@@ -712,7 +780,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
         is_rel_opt = (worst_gap <= near_factor * solver.tol_rel_opt * max_tau_obj)
         if is_abs_opt || is_rel_opt
-            solver.verbose && println("optimal solution found; terminating")
+            solver.verbose && println(near, "optimal solution found; terminating")
             solver.status = (check_near ? NearOptimal : Optimal)
             return true
         end
@@ -723,7 +791,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         tol = near_factor * solver.tol_infeas
 
         if (dual_obj_t > eps(T)) && (solver.x_norm_res_t <= tol * dual_obj_t)
-            solver.verbose && println("primal infeasibility detected; terminating")
+            solver.verbose && println(near, "primal infeasibility detected; terminating")
             solver.status = (check_near ? NearPrimalInfeasible : PrimalInfeasible)
             solver.primal_obj = primal_obj_t
             solver.dual_obj = dual_obj_t
@@ -732,7 +800,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
 
         yz_res = max(solver.y_norm_res_t, solver.z_norm_res_t)
         if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
-            solver.verbose && println("dual infeasibility detected; terminating")
+            solver.verbose && println(near, "dual infeasibility detected; terminating")
             solver.status = (check_near ? NearDualInfeasible : DualInfeasible)
             solver.primal_obj = primal_obj_t
             solver.dual_obj = dual_obj_t
@@ -742,7 +810,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
 
     # check ill-posedness
     if max(tau, solver.point.kap[]) <= near_factor * solver.tol_illposed
-        solver.verbose && println("ill-posedness detected; terminating")
+        solver.verbose && println(near, "ill-posedness detected; terminating")
         solver.status = (check_near ? NearIllPosed : IllPosed)
         return true
     end
