@@ -28,7 +28,8 @@ struct NearestPSDJuMP{T <: Real} <: ExampleInstanceJuMP{T}
     use_completable::Bool # solve problem (2) above, else solve problem (1)
     use_chordal_sparsity::Bool # use a chordal sparsity pattern
     use_sparsepsd::Bool # use sparse PSD cone formulation, else dense PSD cone
-    use_cholmod_impl::Bool # use sparsePSD CHOLMOD implementation, else dense
+    # sparse PSD cone implementation, if used; PSDSparseChordal needs a chordal pattern
+    impl::Type{<:Cones.PSDSparseImpl}
 end
 
 function build(inst::NearestPSDJuMP{T}) where {T <: Float64}
@@ -37,14 +38,10 @@ function build(inst::NearestPSDJuMP{T}) where {T <: Float64}
 
     # generate random symmetric A (indefinite) with sparsity pattern E (nonchordal)
     A = tril!(sprandn(side, side, sparsity)) + Diagonal(randn(side))
+    (row_idxs, col_idxs, A_vals) = findnz(A)
     if inst.use_chordal_sparsity
-        # compute a (heuristic) chordal extension of A using CHOLMOD functions
-        copyto!(A, I)
-        A = sparse(cholesky(Symmetric(A, :L)).L)
-        (row_idxs, col_idxs, _) = findnz(A)
+        (row_idxs, col_idxs) = Cones.chordal_extension(side, row_idxs, col_idxs)
         A_vals = randn(length(row_idxs))
-    else
-        (row_idxs, col_idxs, A_vals) = findnz(A)
     end
     diag_idxs = findall(row_idxs .== col_idxs)
 
@@ -62,8 +59,7 @@ function build(inst::NearestPSDJuMP{T}) where {T <: Float64}
         if inst.use_sparsepsd
             rt2 = sqrt(2)
             X_scal = [X[k] * (row_idxs[k] == col_idxs[k] ? 1.0 : rt2) for k in eachindex(X)]
-            impl = (inst.use_cholmod_impl ? Cones.PSDSparseCholmod : Cones.PSDSparseDense)
-            cone = Hypatia.PosSemidefTriSparseCone{impl, T, T}
+            cone = Hypatia.PosSemidefTriSparseCone{inst.impl, T, T}
             JuMP.@constraint(
                 model,
                 X_scal in cone(side, row_idxs, col_idxs, inst.use_completable)

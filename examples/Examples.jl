@@ -18,6 +18,7 @@ using Printf
 import DataFrames
 import CSV
 import DataStructures: OrderedDict
+import CliqueTrees
 
 import Hypatia
 import Hypatia.PolyUtils
