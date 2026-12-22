@@ -80,6 +80,7 @@ end
 function Hypatia.free_memory(cache::PardisoSparseCache)
     Pardiso.set_phase!(cache.pardiso, Pardiso.RELEASE_ALL)
     Pardiso.pardiso(cache.pardiso)
+    cache.analyzed = false
     return
 end
 

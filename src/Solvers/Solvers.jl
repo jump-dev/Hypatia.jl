@@ -120,9 +120,11 @@ does not change. The values used are printed above the iteration log.
     constraints and detect inconsistent ones before solving.
   - `reduce::Union{Bool, Nothing} = nothing`: eliminate the primal equality
     constraints from the model during preprocessing, which makes `G` dense;
-    requires `preprocess` and that `G` is not a linear operator; when `nothing`,
-    this is done if `syssolver` is a `QRChol` system solver and `G` is a matrix.
-  - `rescale::Bool = true`: rescale the rows and columns of the model data.
+    requires `preprocess`; when `nothing`, this is done if `syssolver` is a
+    `QRChol` system solver.
+  - `rescale::Bool = true`: rescale the rows and columns of the model data. A solve
+    after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
+    change them by many orders of magnitude, load the changed model instead.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
@@ -136,10 +138,11 @@ does not change. The values used are printed above the iteration log.
     solver for the search directions; the `QRChol` system solvers require
     `preprocess`.
   - `use_dense_model::Union{Bool, Nothing} = nothing`: convert the constraint
-    matrices `A` and `G`, but not linear operators, to dense matrices before
+    matrices or linear operators `A` and `G` to dense matrices before
     preprocessing; when `nothing`, this is done if `syssolver` is a
     `QRCholDenseSystemSolver`; if `false`, `G` can still become dense because of
-    `reduce`.
+    `reduce`, and linear operators require a `SymIndefIndirectSystemSolver`, without
+    `reduce` and, for an operator `A`, with `init_use_indirect`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
@@ -203,7 +206,6 @@ mutable struct Solver{T <: Real}
     reduce_GQ1::Any
     reduce_Ap_R::Any
     reduce_Ap_Q::Any
-    reduce_y_keep_idxs::Any
 
     # current iterate
     point::Point{T}
@@ -390,13 +392,29 @@ function check_options(solver::Solver{T}) where {T <: Real}
     return
 end
 
-# choose the options that are `nothing`, from the system solver and the types of the data
+# choose the options that are `nothing` from the system solver, and check that linear
+# operators in the data can be used with the options
 function resolve_options(solver::Solver{T}) where {T <: Real}
     syssolver = solver.syssolver
-    can_reduce = solver.model.G isa AbstractMatrix
-    reduce = something(solver.reduce, can_reduce && syssolver isa QRCholSystemSolver{T})
+    reduce = something(solver.reduce, syssolver isa QRCholSystemSolver{T})
     use_dense_model =
         something(solver.use_dense_model, syssolver isa QRCholDenseSystemSolver{T})
+
+    is_operator(M) = !isa(M, Union{AbstractMatrix, UniformScaling})
+    (A_op, G_op) = (is_operator(solver.orig_model.A), is_operator(solver.orig_model.G))
+    can_use_operators =
+        syssolver isa SymIndefIndirectSystemSolver{T} &&
+        !reduce &&
+        (solver.init_use_indirect || !A_op)
+    if (A_op || G_op) && !use_dense_model && !can_use_operators
+        throw(
+            ArgumentError(
+                "a linear operator `A` or `G` requires `use_dense_model = true`, or a " *
+                "`SymIndefIndirectSystemSolver` with `reduce = false` and, for an " *
+                "operator `A`, `init_use_indirect = true` and `preprocess = false`",
+            ),
+        )
+    end
     return (; reduce, use_dense_model)
 end
 
@@ -404,7 +422,16 @@ end
 const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Solver)) - 1)]
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
-    solver.orig_model = model
+    # copy the data that can be modified, so that modifying it only changes the solver
+    solver.orig_model = Models.Model{T}(
+        copy(model.c),
+        model.A,
+        copy(model.b),
+        model.G,
+        copy(model.h),
+        model.cones,
+        obj_offset = model.obj_offset,
+    )
     solver.reuse_setup = false
     solver.status = Loaded
     return
@@ -418,7 +445,7 @@ end
 
 function modify_c(solver::Solver{T}, c_new::AbstractVector{T}) where {T <: Real}
     @assert length(c_new) == solver.orig_model.n
-    solver.orig_model.c = c_new
+    copyto!(solver.orig_model.c, c_new)
     solver.status = Modified
     return
 end
@@ -436,7 +463,7 @@ end
 
 function modify_b(solver::Solver{T}, b_new::AbstractVector{T}) where {T <: Real}
     @assert length(b_new) == solver.orig_model.p
-    solver.orig_model.b = b_new
+    copyto!(solver.orig_model.b, b_new)
     solver.status = Modified
     return
 end
@@ -454,7 +481,7 @@ end
 
 function modify_h(solver::Solver{T}, h_new::AbstractVector{T}) where {T <: Real}
     @assert length(h_new) == solver.orig_model.q
-    solver.orig_model.h = h_new
+    copyto!(solver.orig_model.h, h_new)
     solver.status = Modified
     return
 end
@@ -477,18 +504,13 @@ function solve(solver::Solver{T}) where {T <: Real}
         return
     end
     check_options(solver)
-    if solver.reduce === true &&
-       !isa(solver.orig_model.G, Union{AbstractMatrix, UniformScaling})
-        throw(
-            ArgumentError(
-                "`reduce = true` requires that `G` is a matrix, but it is a linear " *
-                "operator; set `reduce = false`",
-            ),
-        )
+    reuse_setup = (init_status == Modified && solver.reuse_setup)
+    if !reuse_setup
+        solver.config = resolve_options(solver)
     end
 
     setup_solver(solver)
-    if init_status == Modified && solver.reuse_setup
+    if reuse_setup
         setup_modified(solver)
     else
         setup_loaded(solver)
@@ -524,6 +546,8 @@ function solve(solver::Solver{T}) where {T <: Real}
 end
 
 function setup_loaded(solver::Solver{T}) where {T <: Real}
+    solver.reuse_setup = false # until the setup finishes
+
     # copy original model to solver.model, which may be modified
     orig_model = solver.orig_model
     model =
@@ -537,15 +561,11 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             obj_offset = orig_model.obj_offset,
         )
     solver.result = Point(model)
-    Models.size_uniform_scalings!(model)
-    config = solver.config = resolve_options(solver)
+    use_dense_model = solver.config.use_dense_model
+    Models.convert_operators!(model, use_dense_model) # only matrices are rescaled
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
-    Models.convert_matrices!(model, config.use_dense_model)
+    Models.convert_matrices!(model, use_dense_model)
 
-    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
-    # TODO support the others
-    solver.reuse_setup =
-        solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
     setup_point(solver, true)
     if solver.status != SolveCalled
         return
@@ -557,6 +577,15 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     solver.y_residual = zero(model.b)
     solver.z_residual = zero(model.h)
     solver.tau_residual = 0
+
+    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
+    # TODO support the others
+    can_update = solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
+    # nor does it check removed equalities again, whose consistency depends on b or c
+    (n, p) = (length(solver.result.x), length(solver.result.y))
+    solver.config.reduce && (n -= p)
+    kept_all = (length(solver.x_keep_idxs) == n && length(solver.y_keep_idxs) == p)
+    solver.reuse_setup = can_update && kept_all
     return
 end
 
@@ -917,7 +946,13 @@ include("systemsolvers/common.jl")
 
 # release memory used by sparse system solvers
 free_memory(::SystemSolver) = nothing
-function free_memory(syssolver::Union{NaiveSparseSystemSolver, SymIndefSparseSystemSolver})
+function free_memory(
+    syssolver::Union{
+        NaiveSparseSystemSolver,
+        NaiveElimSparseSystemSolver,
+        SymIndefSparseSystemSolver,
+    },
+)
     return free_memory(syssolver.fact_cache)
 end
 

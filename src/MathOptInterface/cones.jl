@@ -423,6 +423,8 @@ function cone_from_moi(
     ::Type{T},
     cone::EpiNormSpectralCone{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
+    # the norm of a matrix without rows is zero, so only u ≥ 0 is left
+    iszero(cone.d1) && return Cones.Nonnegative{T}(1)
     return Cones.EpiNormSpectral{T, R}(cone.d1, cone.d2, use_dual = cone.use_dual)
 end
 

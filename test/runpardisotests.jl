@@ -67,4 +67,12 @@ options = (verbose = true,)
             ),
         )
     end
+    # solve again, in most cases with the same setup, after releasing the memory
+    @testset "model modification tests: $inst_name" for inst_name in inst_modify
+        inst_function = eval(Symbol(inst_name))
+        cache = PardisoSymCache()
+        syssolver = Solvers.SymIndefSparseSystemSolver{T}(fact_cache = cache)
+        inst_function(T, solver = Solvers.Solver{T}(; syssolver, options...))
+        @test !cache.analyzed
+    end
 end;

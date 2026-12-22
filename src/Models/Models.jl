@@ -81,16 +81,18 @@ end
 
 get_cone_idxs(model::Model) = model.cone_idxs
 
-# convert UniformScaling A and G to diagonal matrices, which have a size
-function size_uniform_scalings!(model::Model{T}) where {T <: Real}
-    function diagonal(M::UniformScaling{S}, num_rows::Int) where {S}
+# convert UniformScaling A and G to diagonal matrices, which have a size, and other linear
+# operators to dense matrices if use_dense
+function convert_operators!(model::Model{T}, use_dense::Bool) where {T <: Real}
+    function to_matrix(M::UniformScaling{S}, num_rows::Int) where {S}
         @assert num_rows == model.n
         # keep a wider type than T, since rescaling may make the entries representable
         return Diagonal(fill(promote_type(T, S)(M.λ), num_rows))
     end
-    diagonal(M, ::Int) = M
-    model.A = diagonal(model.A, model.p)
-    model.G = diagonal(model.G, model.q)
+    to_matrix(M::AbstractMatrix, ::Int) = M
+    to_matrix(M, ::Int) = (use_dense ? Matrix(M) : M)
+    model.A = to_matrix(model.A, model.p)
+    model.G = to_matrix(model.G, model.q)
     return model
 end
 

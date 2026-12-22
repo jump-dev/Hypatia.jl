@@ -196,7 +196,7 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
         push!(moi_cones, si)
         idx_map[ci] = MOI.ConstraintIndex{VAF{T}, MOI.Nonnegatives}(length(moi_cones))
     end
-    if !isempty(moi_cones)
+    if !isempty(model_h)
         push!(cones, cone_from_moi(T, MOI.Nonnegatives(length(model_h))))
     end
 
@@ -221,7 +221,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
             fi = get_con_fun(ci)
             si = get_con_set(ci)
             _con_IJV(IG, JG, VG, model_h, moi_cone_idxs, fi, idx_map)
-            push!(cones, cone_from_moi(T, si))
+            # a set of dimension zero has no rows, so it needs no cone
+            iszero(MOI.dimension(si)) || push!(cones, cone_from_moi(T, si))
             push!(moi_cones, si)
             idx_map[ci] = MOI.ConstraintIndex{F, S}(length(moi_cones))
         end

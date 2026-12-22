@@ -64,6 +64,11 @@ function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver,
     return sol
 end
 
+# system solver that cannot be loaded, to test an interrupted setup
+struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
+
+Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
+
 @testset "native tests" begin
     @testset "sparse rescaling $T" for T in all_reals
         c = T[0, -16, 0, 0]
@@ -95,7 +100,7 @@ end
             cones = [Cones.Nonnegative{T}(1)]
             solver.model =
                 Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
-            Hypatia.Models.size_uniform_scalings!(solver.model)
+            Hypatia.Models.convert_operators!(solver.model, false)
             @test Solvers.rescale_data(solver)
             @test solver.c_scale == solver.h_scale == T[1e20]
         end
@@ -210,28 +215,58 @@ end
         # preprocessing reorders the equalities
         G = LinearMaps.LinearMap(Matrix{T}(-I, 2, 2))
         cones = Cone{T}[Cones.Nonnegative{T}(2)]
-        for reduce in (nothing, false)
-            starts = map((T[1, 4], T[1, 2])) do b
-                model = Hypatia.Models.Model{T}(
-                    zeros(T, 2),
-                    T[1 0; 0 2],
-                    b,
-                    G,
-                    ones(T, 2),
-                    cones,
-                )
-                solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, reduce)
-                Solvers.load(solver, model)
+        starts = map((T[1, 4], T[1, 2])) do b
+            (c, A, h) = (zeros(T, 2), T[1 0; 0 2], ones(T, 2))
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
+            solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, syssolver)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
+            if b != T[1, 4]
+                Solvers.modify_b(solver, T[1, 4])
                 Solvers.solve(solver)
-                @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
-                if b != T[1, 4]
-                    Solvers.modify_b(solver, T[1, 4])
-                    Solvers.solve(solver)
-                end
-                return Solvers.get_x(solver)
             end
-            @test starts[1] ≈ starts[2]
+            return Solvers.get_x(solver)
         end
+        @test starts[1] ≈ starts[2]
+    end
+
+    @testset "modifying entries of vectors that are shared" begin
+        # minimize x subject to x = 1 and x ≥ 1
+        T = Float64
+        (v, w) = (T[1], T[-1])
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(v, T[1;;], v, T[-1;;], w, cones)
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.modify_b(solver, [1], T[2])
+        Solvers.modify_h(solver, [1], T[0])
+        Solvers.modify_obj_offset(solver, T(1))
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 3
+        for modify in (Solvers.modify_c, Solvers.modify_b)
+            modify(solver, v)
+            modify(solver, [1], T[4])
+        end
+        Solvers.modify_h(solver, w)
+        Solvers.modify_h(solver, [1], T[0])
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 17
+        @test (v, w) == (T[1], T[-1])
+        @test (model.c, model.b, model.h, model.obj_offset) == (T[1], T[1], T[-1], 0)
+    end
+
+    @testset "modify and solve after an interrupted setup" begin
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], T[-1;;], T[0], cones)
+        solver = Solvers.Solver{T}(verbose = false, syssolver = FailingSystemSolver{T}())
+        Solvers.load(solver, model)
+        @test_throws "load failed" Solvers.solve(solver)
+        # the setup is repeated, not reused
+        Solvers.modify_h(solver, T[-1])
+        @test_throws "load failed" Solvers.solve(solver)
     end
 
     @testset "consistency check with large data" begin
@@ -333,39 +368,58 @@ end
         T = Float64
         (c, b, h) = (T[2, 1], T[1], zeros(T, 2))
         cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        (A_op, G_op) = LinearMaps.LinearMap.((T[1 1], Matrix{T}(-I, 2, 2)))
+        syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
+        indirect = (; syssolver, init_use_indirect = true, preprocess = false)
         for (A, b, G, opt_val) in (
                 (I, T[1, 2], -I, 4),
                 (T[1 1], T[1], -I, 1),
-                (T[1 1], T[1], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)), 1),
+                (T[1 1], T[1], G_op, 1),
+                (A_op, T[1], T[-1 0; 0 -1], 1),
+                (A_op, T[1], G_op, 1),
+                (zeros(T, 0, 2), T[], G_op, 0),
             ),
-            rescale in (false, true)
+            rescale in (false, true),
+            options in ((;), indirect)
 
             model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
-            solver = Solvers.Solver{T}(; verbose = false, rescale = rescale)
+            solver = Solvers.Solver{T}(; verbose = false, rescale, options...)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6
-            @test solver.config.reduce == (G isa UniformScaling)
+            isempty(options) && @test solver.used_rescaling == rescale
+
+            # solve again after modifying the model
+            Solvers.modify_h(solver, T[1, 1])
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            shift = (A === I ? 0 : isempty(b) ? 3 : 1)
+            @test Solvers.get_primal_obj(solver) ≈ opt_val - shift atol = 1e-6
         end
 
-        # dependent equalities with an operator G, which cannot be used with reduction
-        (A, G) = (T[1 1; 2 2], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)))
+        # options that need matrices, which an operator is converted to by use_dense_model
+        for (A, G, options) in (
+            (A_op, -I, (; syssolver)),
+            (T[1 1], G_op, (; syssolver, reduce = true)),
+            (T[1 1], G_op, (; syssolver = Solvers.SymIndefDenseSystemSolver{T}())),
+            (T[1 1], G_op, (; use_dense_model = false)),
+        )
+            solver = Solvers.Solver{T}(; verbose = false, options...)
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            @test_throws "requires `use_dense_model = true`" Solvers.solve(solver)
+            # the option can be corrected without loading the model again
+            solver.use_dense_model = true
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+        end
+
+        # dependent equalities with an operator G
         for (b, status) in
             ((T[1, 2], Solvers.Optimal), (T[1, 3], Solvers.PrimalInconsistent))
-            solver = Solvers.Solver{T}(; verbose = false)
-            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            solver = Solvers.Solver{T}(; verbose = false, syssolver)
+            model = Hypatia.Models.Model{T}(c, T[1 1; 2 2], b, G_op, h, cones)
             Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test Solvers.get_status(solver) == status
-
-            # the option can be corrected without loading the model again
-            solver.reduce = true
-            Solvers.load(solver, model)
-            @test_throws "`reduce = true` requires that `G` is a matrix" Solvers.solve(
-                solver,
-            )
-            solver.reduce = false
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
         end

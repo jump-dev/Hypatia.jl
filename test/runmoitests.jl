@@ -305,6 +305,42 @@ end
         @test Hypatia.Cones.dimension(cone) == 1
     end
 
+    @testset "epigraph of the norm of an empty matrix, use_dual = $use_dual" for use_dual in
+                                                                                 (
+        false,
+        true,
+    )
+        set = Hypatia.EpiNormSpectralCone{Float64, Float64}(0, 3, use_dual)
+        cone = Hypatia.cone_from_moi(Float64, set)
+        @test Hypatia.Cones.dimension(cone) == 1
+    end
+
+    # minimize x subject to x = 1 or x ≥ 1, and a constraint without rows
+    @testset "set of dimension zero $S, $set" for S in [
+            MOI.Nonnegatives,
+            MOI.PositiveSemidefiniteConeTriangle,
+            MOI.HermitianPositiveSemidefiniteConeTriangle,
+        ],
+        set in (MOI.EqualTo(1.0), MOI.GreaterThan(1.0))
+
+        T = Float64
+        model = MOI.instantiate(Hypatia.Optimizer, with_bridge_type = T)
+        MOI.set(model, MOI.Silent(), true)
+        src = MOI.Utilities.Model{T}()
+        x = MOI.add_variable(src)
+        func = MOI.VectorAffineFunction(MOI.VectorAffineTerm{T}[], T[])
+        ci = MOI.add_constraint(src, func, S(0))
+        MOI.add_constraint(src, x, set)
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), x)
+        index_map = MOI.copy_to(model, src)
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.ObjectiveValue()) ≈ 1 rtol = 1e-6
+        @test MOI.get(model, MOI.ConstraintPrimal(), index_map[ci]) == T[]
+        @test MOI.get(model, MOI.ConstraintDual(), index_map[ci]) == T[]
+    end
+
     @testset "optimize again after changing an attribute" begin
         (src, x, _) = lp_src()
         model = MOI.instantiate(Hypatia.Optimizer, with_bridge_type = Float64)
