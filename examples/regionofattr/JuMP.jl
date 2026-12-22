@@ -38,16 +38,16 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
     dvdt = DP.differentiate(v, t) + DP.differentiate(v, x) * f
     diffwv = w - DP.subs(v, t => 0.0) - 1.0
     vT = DP.subs(v, t => 1.0)
+    halfdeg = div(deg + 1, 2)
+    halfdeg_dvdt = halfdeg + 1 # f is cubic, so the degree of dvdt is deg + 2
 
     if inst.use_wsos
         dom1 = PolyUtils.BoxDomain{T}([-1.0], [1.0]) # just state
         dom2 = PolyUtils.BoxDomain{T}([-1.0, 0.0], [1.0, 1.0]) # state and time
         dom3 = PolyUtils.BoxDomain{T}([-0.01], [0.01]) # state at the end
-        halfdeg = div(deg + 1, 2)
         (U1, pts1, Ps1, _, quad_weights) =
             PolyUtils.interpolate(dom1, halfdeg, get_quadr = true)
-        # f is cubic, so the degree of dvdt is deg + 2
-        (U2, pts2, Ps2) = PolyUtils.interpolate(dom2, halfdeg + 1)
+        (U2, pts2, Ps2) = PolyUtils.interpolate(dom2, halfdeg_dvdt)
         (U3, pts3, Ps3) = PolyUtils.interpolate(dom3, halfdeg)
         wsos_cone1 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U1, Ps1)
         wsos_cone2 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U2, Ps2)
@@ -66,18 +66,34 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
         end
         int_box(pol) = sum(DP.coefficient(t) * int_box_mon(t) for t in DP.terms(pol))
 
-        # the domains have the weights that BoxDomain uses, for the same relaxation
+        # use the weights and degrees of the interpolation, for the same relaxation
         PolyJuMP.setpolymodule!(model, SumOfSquares)
         JuMP.@objective(model, Min, int_box(w))
 
         JuMP.@constraint(
             model,
             -dvdt >= 0,
-            domain = (SAS.@set 1 - x^2 >= 0 && t * (1 - t) >= 0)
+            domain = (SAS.@set 1 - x^2 >= 0 && t * (1 - t) >= 0),
+            maxdegree = 2 * halfdeg_dvdt
         )
-        JuMP.@constraint(model, diffwv >= 0, domain = (SAS.@set 1 - x^2 >= 0))
-        JuMP.@constraint(model, vT >= 0, domain = (SAS.@set 0.01^2 - x^2 >= 0))
-        JuMP.@constraint(model, w >= 0, domain = (SAS.@set 1 - x^2 >= 0))
+        JuMP.@constraint(
+            model,
+            diffwv >= 0,
+            domain = (SAS.@set 1 - x^2 >= 0),
+            maxdegree = 2 * halfdeg
+        )
+        JuMP.@constraint(
+            model,
+            vT >= 0,
+            domain = (SAS.@set 0.01^2 - x^2 >= 0),
+            maxdegree = 2 * halfdeg
+        )
+        JuMP.@constraint(
+            model,
+            w >= 0,
+            domain = (SAS.@set 1 - x^2 >= 0),
+            maxdegree = 2 * halfdeg
+        )
     end
 
     return model

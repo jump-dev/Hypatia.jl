@@ -7,7 +7,13 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 insts = OrderedDict()
 insts["minimal"] = [((4, true),), ((4, false), :SOCExpPSD)]
-insts["fast"] = [((6, true),), ((6, false), :SOCExpPSD), ((8, true),)]
+insts["fast"] = [
+    ((5, true),),
+    ((5, false), :SOCExpPSD),
+    ((6, true),),
+    ((6, false), :SOCExpPSD),
+    ((8, true),),
+]
 insts["various"] = vcat(
     insts["fast"],
     [
