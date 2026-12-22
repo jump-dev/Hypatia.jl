@@ -47,9 +47,12 @@ function build(inst::CovarianceSelectionJuMP{T}) where {T <: Float64}
 
     model = JuMP.Model()
     JuMP.@variable(model, t[1:length(row_idxs)])
-    trST = sum(
-        S[i, j] * t[k] * (i == j ? 1 : 2) for
-        (k, (i, j)) in enumerate(zip(row_idxs, col_idxs))
+    trST = JuMP.@expression(
+        model,
+        sum(
+            S[i, j] * t[k] * (i == j ? 1 : 2) for
+            (k, (i, j)) in enumerate(zip(row_idxs, col_idxs))
+        )
     )
 
     if inst.use_sparsepsd
