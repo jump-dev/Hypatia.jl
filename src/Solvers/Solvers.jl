@@ -122,7 +122,7 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     the QR factorizations used in preprocessing and finding the initial point.
   - `tol_inconsistent::Real = init_tol_qr`: tolerance for detecting inconsistent
     equality constraints, on each residual relative to the sum of the magnitudes
-    of its terms if that exceeds 1.
+    of its terms, between 1 and one plus the largest magnitude in `b` or `c`.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system

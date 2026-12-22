@@ -46,10 +46,19 @@ get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
     end
 end
 
-# largest residual of an equality system, each relative to the sum of the magnitudes of its
-# terms if that exceeds 1, so that one large entry does not hide an inconsistent equality
-function max_rel_residual(residual::Vector{T}, magnitude::Vector{T}) where {T <: Real}
-    return maximum(abs(r) / max(one(T), m) for (r, m) in zip(residual, magnitude))
+# largest relative residual of the equalities Σₖ Mₖ xₖ = rhs, for checking their consistency
+# each residual is relative to the magnitudes of its own terms, so that large entries in other
+# equalities do not hide it, but at most to 1 + norm(rhs, Inf) as in the convergence checks,
+# so that large terms that cancel do not hide it either
+function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
+    residual = -rhs
+    magnitude = abs.(rhs)
+    for (M, x) in zip(Ms, xs)
+        mul!(residual, M, x, true, true)
+        mul!(magnitude, abs.(M), abs.(x), true, true)
+    end
+    max_scale = 1 + norm(rhs, Inf)
+    return maximum(abs(r) / clamp(m, 1, max_scale) for (r, m) in zip(residual, magnitude))
 end
 
 # rescale the rows and columns of the conic data to get an equivalent conic problem
@@ -185,12 +194,8 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     ldiv!(AG_R', yz_sub1)
     lmul!(AG_Q, yz_sub)
 
-    # residual = A' * yz_sub[1:p] + G' * yz_sub[(p + 1):end] - model.c
     @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
-    residual = A' * y_sub + G' * z_sub - model.c
-    magnitude = abs.(A)' * abs.(y_sub) + abs.(G)' * abs.(z_sub) + abs.(model.c)
-    residual_max = max_rel_residual(residual, magnitude)
-
+    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c)
     if residual_max > solver.tol_inconsistent
         if solver.verbose
             println(
@@ -308,10 +313,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         @views copyto!(x_sub1, model.b[y_keep_idxs])
         ldiv!(Ap_R', x_sub1)
         lmul!(Ap_Q, x_sub)
-        residual = A * x_sub - model.b
-        magnitude = abs.(A) * abs.(x_sub) + abs.(model.b)
-        residual_max = max_rel_residual(residual, magnitude)
-
+        residual_max = max_rel_residual((A,), (x_sub,), model.b)
         if residual_max > solver.tol_inconsistent
             if solver.verbose
                 println(
