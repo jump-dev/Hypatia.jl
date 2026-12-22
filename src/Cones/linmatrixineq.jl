@@ -124,7 +124,8 @@ function has_independent_cols!(K::Matrix{T}) where {T <: Real}
     (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return false
     foreach(normalize!, eachcol(K))
     R_diag = diag(qr!(K, ColumnNorm()).R)
-    # rounding errors grow like the square root of the number of rows
+    # the rounding errors in the last entry for dependent columns were found to grow like
+    # the square root of the number of rows
     return abs(last(R_diag)) > 2 * sqrt(T(num_rows)) * eps(T)
 end
 

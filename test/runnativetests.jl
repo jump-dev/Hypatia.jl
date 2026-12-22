@@ -70,11 +70,12 @@ end
     @testset "rescaling with wider entries" begin
         # the square root of an entry beyond floatmax(Float32) is representable
         T = Float32
-        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)))
+        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)), -1e40 * I)
             solver = Solvers.Solver{T}(verbose = false)
             cones = [Cones.Nonnegative{T}(1)]
             solver.model =
                 Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
+            Hypatia.Models.size_uniform_scalings!(solver.model)
             @test Solvers.rescale_data(solver)
             @test solver.c_scale == solver.h_scale == T[1e20]
         end
@@ -202,6 +203,15 @@ end
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 1e6
         end
+        # but a small cost next to a large one is not a rounding error
+        T = Float32
+        (c, A, G) = (T[1e6, -1e-3], T[1 0], T[0 -1])
+        model =
+            Hypatia.Models.Model{T}(c, A, T[0], G, T[0], Cone{T}[Cones.Nonnegative{T}(1)])
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.DualInfeasible
     end
 
     @testset "UniformScaling and LinearMap data" begin
@@ -506,7 +516,7 @@ end
             "forward elimination",
         )
 
-        # With rescaling off, G remains a UniformScaling.
+        # with rescaling off, a UniformScaling G becomes a multiple of the identity
         test_instance_solver(
             "epipersquare2",
             T,

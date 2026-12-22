@@ -148,7 +148,6 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
         if attr == MOI.Name() || attr == MOI.ObjectiveSense()
             continue
         elseif attr isa MOI.ObjectiveFunction
-            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue
             F = MOI.get(src, MOI.ObjectiveFunctionType())
             if !(F <: Union{VI, SAF{T}})
                 error("objective function type $F not supported")
@@ -162,10 +161,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
             throw(MOI.UnsupportedAttribute(attr))
         end
     end
-    if opt.obj_sense == MOI.MAX_SENSE
-        model_c .*= -1
-        obj_offset *= -1
-    end
+    model_c .*= _sense_val(opt.obj_sense)
+    obj_offset *= _sense_val(opt.obj_sense)
 
     # constraints
     get_src_cons(F, S) = MOI.get(src, MOI.ListOfConstraintIndices{F, S}())
@@ -272,11 +269,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarConstantChange{T},
 ) where {T}
-    opt.obj_sense == MOI.FEASIBILITY_SENSE && return
-    obj_offset = chg.new_constant
-    if opt.obj_sense == MOI.MAX_SENSE
-        obj_offset = -obj_offset
-    end
+    obj_offset = _sense_val(opt.obj_sense) * chg.new_constant
     Solvers.modify_obj_offset(opt.solver, obj_offset)
     return
 end
@@ -286,11 +279,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarCoefficientChange{T},
 ) where {T}
-    opt.obj_sense == MOI.FEASIBILITY_SENSE && return
-    new_c = chg.new_coefficient
-    if opt.obj_sense == MOI.MAX_SENSE
-        new_c = -new_c
-    end
+    new_c = _sense_val(opt.obj_sense) * chg.new_coefficient
     Solvers.modify_c(opt.solver, [chg.variable.value], [new_c])
     return
 end
@@ -391,7 +380,11 @@ function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
     end
 end
 
-_sense_val(sense::MOI.OptimizationSense) = (sense == MOI.MAX_SENSE ? -1 : 1)
+# factor to convert between the objective function and Hypatia's minimization objective
+function _sense_val(sense::MOI.OptimizationSense)
+    sense == MOI.FEASIBILITY_SENSE && return 0 # no objective
+    return (sense == MOI.MAX_SENSE ? -1 : 1)
+end
 
 function MOI.get(opt::Optimizer, attr::MOI.ObjectiveValue)
     MOI.check_result_index_bounds(opt, attr)

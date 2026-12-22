@@ -46,11 +46,17 @@ end
 
 # largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
 # own right-hand side if that exceeds 1, for checking the consistency of the equalities
-function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
+function max_rel_residual(
+    Ms::Tuple,
+    xs::Tuple,
+    rhs::Vector{T},
+    unreduce = identity,
+) where {T <: Real}
     lhs = zero(rhs)
     for (M, x) in zip(Ms, xs)
         mul!(lhs, M, x, true, true)
     end
+    (lhs, rhs) = (unreduce(lhs), unreduce(rhs))
     return maximum(abs(l - r) / max(one(T), abs(r)) for (l, r) in zip(lhs, rhs))
 end
 
@@ -73,6 +79,7 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
     # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
     # O(nnz + rows + columns) time for a SparseMatrixCSC
+    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(abs.(v.diag), minval)
     function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
         # keep any wider entry type until the square root
         R = promote_type(T, eltype(v))
@@ -187,7 +194,15 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     lmul!(AG_Q, yz_sub)
 
     @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
-    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c)
+    # after a reduction, c can have rounding errors that are only small relative to the
+    # costs of the original variables, so compare those
+    unreduce(c) =
+        if uses_reduction(solver) && !iszero(solver.orig_model.p)
+            lmul!(solver.reduce_Ap_Q, vcat(solver.reduce_cQ1, c))
+        else
+            c
+        end
+    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c, unreduce)
     if residual_max > solver.tol_inconsistent
         if solver.verbose
             println(
@@ -248,7 +263,7 @@ end
 
 # whether the primal equalities are used to reduce the number of variables
 function uses_reduction(solver::Solver)
-    return solver.reduce && !solver.init_use_indirect && isa(solver.model.G, AbstractMatrix)
+    return solver.reduce && isa(solver.model.G, AbstractMatrix)
 end
 
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
@@ -398,9 +413,6 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     cQ = lmul!(solver.reduce_Ap_Q', copy(model.c))
     cQ1 = solver.reduce_cQ1 = cQ[1:Ap_rank]
     model.c = cQ[(Ap_rank + 1):end]
-    # rounding errors in place of zeros could make the dual equalities inconsistent
-    tol_c = 10 * eps(T) * norm(cQ)
-    model.c[abs.(model.c) .<= tol_c] .= 0
 
     Rpib0 = solver.reduce_Rpib0 = model.b[solver.reduce_y_keep_idxs]
     ldiv!(solver.reduce_Ap_R', Rpib0)

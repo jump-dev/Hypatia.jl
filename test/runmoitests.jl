@@ -284,6 +284,7 @@ end
         @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(model, MOI.VariablePrimal(), x) > 1 - 1e-6
         MOI.modify(model, MOI.ObjectiveFunction{F}(), MOI.ScalarCoefficientChange(x, -2.0))
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
         MOI.optimize!(model)
         @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
