@@ -81,10 +81,10 @@ end
         end
         # the absolute value of typemin(Int32) is not an Int32
         for G in (sparse(fill(typemin(Int32), 1, 1)), fill(typemin(Int32), 1, 1))
-            cones = Cone{T}[Cones.Nonnegative{T}(1)]
-            model = Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], G, T[-1], cones)
             solver = Solvers.Solver{T}(verbose = false)
-            Solvers.load(solver, model)
+            cones = [Cones.Nonnegative{T}(1)]
+            solver.model =
+                Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], G, T[-1], cones)
             @test Solvers.rescale_data(solver)
             @test solver.c_scale == solver.h_scale == T[sqrt(T(2)^31)]
         end
