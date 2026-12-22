@@ -95,6 +95,7 @@ function MOI.set(opt::Optimizer, param::MOI.RawOptimizerAttribute, value)
         throw(MOI.UnsupportedAttribute(param))
     end
     setproperty!(opt.solver, Symbol(param.name), value)
+    opt.solver.reuse_setup = false # the setup may depend on the option
     return
 end
 
@@ -342,7 +343,7 @@ function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.PrimalStatus)
-    if attr.result_index > MOI.get(opt, MOI.ResultCount())
+    if !(1 <= attr.result_index <= MOI.get(opt, MOI.ResultCount()))
         return MOI.NO_SOLUTION
     end
     status = opt.solver.status
@@ -364,7 +365,7 @@ function MOI.get(opt::Optimizer, attr::MOI.PrimalStatus)
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
-    if attr.result_index > MOI.get(opt, MOI.ResultCount())
+    if !(1 <= attr.result_index <= MOI.get(opt, MOI.ResultCount()))
         return MOI.NO_SOLUTION
     end
     status = opt.solver.status
@@ -402,6 +403,7 @@ const _no_result_statuses = (
     Solvers.NotLoaded,
     Solvers.Loaded,
     Solvers.Modified,
+    Solvers.SolveCalled, # the solve stopped with an error
     Solvers.PrimalInconsistent,
     Solvers.DualInconsistent,
 )

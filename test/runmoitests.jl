@@ -165,6 +165,10 @@ include(joinpath(@__DIR__, "moicones.jl"))
         index_map = MOI.copy_to(opt, src)
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.ResultCount()) == 1
+        for i in (0, 2)
+            @test MOI.get(opt, MOI.PrimalStatus(i)) == MOI.NO_SOLUTION
+            @test MOI.get(opt, MOI.DualStatus(i)) == MOI.NO_SOLUTION
+        end
         MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-2.0]))
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
         @test MOI.get(opt, MOI.ResultCount()) == 0
@@ -173,6 +177,18 @@ include(joinpath(@__DIR__, "moicones.jl"))
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 2 rtol = 1e-6
+
+        # a new system solver after a modify needs the full setup
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-3.0]))
+        syssolver = Hypatia.Solvers.QRCholDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 3 rtol = 1e-6
+
+        # a solve that stopped with an error has no result
+        opt.solver.status = Hypatia.Solvers.SolveCalled
+        @test MOI.get(opt, MOI.ResultCount()) == 0
     end
 
     @testset "no result for inconsistent equalities" begin
