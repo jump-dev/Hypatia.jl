@@ -51,3 +51,36 @@ As MathOptInterface requires, a set that is not a bits type, for example because
 Hypatia predefines many proper cones that are practically useful; see [Predefined cone types](@ref).
 These cones are used in Hypatia's [Examples](@ref) and [native instances](https://github.com/jump-dev/Hypatia.jl/blob/master/test/nativeinstances.jl).
 These cones are also wrapped as `MathOptInterface.AbstractVectorSet` types and exported from Hypatia; see [MathOptInterface cones](@ref).
+
+### Chordal extension of sparsity patterns
+
+```@meta
+CurrentModule = Hypatia.Cones
+```
+
+A sparse cone [`PosSemidefTriSparse`](@ref) has several implementations, compared in [Helpers for PosSemidefTriSparse](@ref).
+[`PSDSparseChordal`](@ref) needs a chordal sparsity pattern.
+A pattern that is not chordal can be extended to a chordal one with [`chordal_extension`](@ref), which requires loading [CliqueTrees.jl](https://github.com/AlgebraicJulia/CliqueTrees.jl).
+The constraint on the extended pattern is equivalent to the original one if, at the added elements:
+
+  - for the sparse PSD cone, the point is zero,
+  - for the PSD-completable cone (`use_dual = true`), the point is free, so these elements need new variables. Fixing them to zero instead cuts off feasible points, so the solver may converge to a wrong optimal value without any warning.
+
+For example, a cycle of four vertices is not chordal, and its extension has one added element:
+
+```julia
+import CliqueTrees
+
+row_idxs = [1, 2, 3, 4, 2, 3, 4, 4]
+col_idxs = [1, 2, 3, 4, 1, 2, 3, 1]
+(rows, cols) = Hypatia.Cones.chordal_extension(4, row_idxs, col_idxs)
+num_new = length(rows) - length(row_idxs)
+
+cone = Hypatia.PosSemidefTriSparseCone{Hypatia.Cones.PSDSparseChordal, Float64, Float64}
+# x is in svec format on the original pattern
+@constraint(model, vcat(x, zeros(num_new)) in cone(4, rows, cols)) # sparse PSD
+@variable(model, w[1:num_new])
+@constraint(model, vcat(x, w) in cone(4, rows, cols, true)) # PSD-completable
+```
+
+The `alg` keyword selects another elimination ordering of CliqueTrees.jl, which may add fewer elements to a large pattern.

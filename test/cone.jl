@@ -15,6 +15,7 @@ import Random.randn
 using LinearAlgebra
 using SparseArrays
 import ForwardDiff
+import CliqueTrees
 import Hypatia
 import Hypatia.PolyUtils
 import Hypatia.Cones
@@ -412,6 +413,54 @@ function new_herm(w::Vector, dW::Int, R::Type{Complex{T}}) where {T <: Real}
     W = zeros(Complex{eltype(w)}, dW, dW)
     Cones.svec_to_smat!(W, w, sqrt(T(2)))
     return Hermitian(W, :U)
+end
+
+# eliminate vertices whose neighbors are all adjacent, which succeeds only if chordal
+function is_chordal(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
+    adj = falses(side, side)
+    for (i, j) in zip(row_idxs, col_idxs)
+        adj[i, j] = adj[j, i] = (i != j)
+    end
+    remaining = collect(1:side)
+    while !isempty(remaining)
+        idx = findfirst(remaining) do v
+            nbrs = filter(k -> adj[k, v], remaining)
+            return all(adj[i, j] for i in nbrs for j in nbrs if i != j)
+        end
+        isnothing(idx) && return false
+        deleteat!(remaining, idx)
+    end
+    return true
+end
+
+function test_chordal_extension()
+    # a cycle of k vertices gains k - 3 elements
+    for k in 3:8
+        row_idxs = vcat(1:k, 2:k, k)
+        col_idxs = vcat(1:k, 1:(k - 1), 1)
+        (rows, cols) = Cones.chordal_extension(k, row_idxs, col_idxs)
+        @test length(rows) == length(row_idxs) + max(k - 3, 0)
+        @test is_chordal(k, rows, cols)
+    end
+
+    for side in [1, 2, 5, 10, 25], density in [0.1, 0.3, 0.6], _ in 1:5
+        pattern = tril!(sprand(Bool, side, side, density) + I)
+        (row_idxs, col_idxs, _) = findnz(pattern)
+        (rows_in, cols_in) = (copy(row_idxs), copy(col_idxs))
+        (rows, cols) = Cones.chordal_extension(side, row_idxs, col_idxs)
+        num_nz = length(row_idxs)
+        @test (row_idxs, col_idxs) == (rows_in, cols_in)
+        @test (rows[1:num_nz], cols[1:num_nz]) == (row_idxs, col_idxs)
+        @test all(rows .>= cols) && allunique(zip(rows, cols))
+        @test is_chordal(side, rows, cols)
+        @test (length(rows) == num_nz) == is_chordal(side, row_idxs, col_idxs)
+        # another elimination ordering also gives a chordal pattern
+        alg = CliqueTrees.AMF()
+        @test is_chordal(side, Cones.chordal_extension(side, row_idxs, col_idxs; alg)...)
+        # the extended pattern gains no more elements
+        @test Cones.chordal_extension(side, rows, cols) == (rows, cols)
+    end
+    return
 end
 
 function rand_sppsd_pattern(dW::Int)

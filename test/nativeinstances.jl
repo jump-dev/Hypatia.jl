@@ -15,6 +15,7 @@ using LinearAlgebra
 import LinearAlgebra.BlasReal
 using SparseArrays
 import LinearMaps
+import CliqueTrees
 import GenericLinearAlgebra.svdvals
 import DynamicPolynomials
 import Hypatia
@@ -831,6 +832,73 @@ function possemideftrisparse5(T; options...)
         @test r.z ≈
               [1, inv2, inv2, inv2, inv2, inv2, -inv2, -inv2, 0, -invrt6, invrt6, -invrt6] atol =
             tol rtol = tol
+    end
+end
+
+function possemideftrisparse6(T; options...)
+    tol = test_tol(T)
+    rt2 = sqrt(T(2))
+    # a cycle of four vertices, which is not chordal
+    side = 4
+    row_idxs = [1, 2, 3, 4, 2, 3, 4, 4]
+    col_idxs = [1, 2, 3, 4, 1, 2, 3, 1]
+    vals = T[1, 0, -1, 2, 2, 1, 3, -1]
+    (ext_rows, ext_cols) = Cones.chordal_extension(side, row_idxs, col_idxs)
+    num_new = length(ext_rows) - length(row_idxs)
+    @test num_new == 1
+
+    # maximize <C, X> with tr(X) = 1, where x is the svec of X on the pattern
+    dim = length(row_idxs)
+    is_diag = (row_idxs .== col_idxs)
+    c = -vals .* ifelse.(is_diag, one(T), rt2)
+    A = Matrix{T}(reshape(is_diag, 1, dim))
+    b = T[1]
+    # the columns of the identity for the elements of the dense triangle in the pattern
+    dense_dim = Cones.svec_length(side)
+    idxs = [Cones.svec_idx(i, j) for (i, j) in zip(row_idxs, col_idxs)]
+    I_dense = Matrix{T}(I, dense_dim, dense_dim)
+    P = I_dense[:, idxs]
+    Q = I_dense[:, setdiff(1:dense_dim, idxs)]
+
+    for use_dual in (false, true)
+        # solve with the dense PSD cone, with free variables off the pattern if completable
+        F = (use_dual ? Q : zeros(T, dense_dim, 0))
+        n = dim + size(F, 2)
+        cones = Cone{T}[Cones.PosSemidefTri{T, T}(dense_dim)]
+        c_n = vcat(c, zeros(T, n - dim))
+        A_n = hcat(A, zeros(T, 1, n - dim))
+        r = build_solve_check(
+            c_n,
+            A_n,
+            b,
+            -hcat(P, F),
+            zeros(T, dense_dim),
+            cones,
+            tol;
+            options...,
+        )
+        @test r.status == Solvers.Optimal
+        dense_obj = r.primal_obj
+
+        # on the extended pattern, the added elements are zero, or free if completable
+        n = dim + (use_dual ? num_new : 0)
+        G = zeros(T, dim + num_new, n)
+        G[1:n, 1:n] = -Matrix{T}(I, n, n)
+        c_n = vcat(c, zeros(T, n - dim))
+        A_n = hcat(A, zeros(T, 1, n - dim))
+        h = zeros(T, dim + num_new)
+        for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
+            (T <: realtypes) || continue
+            cones = Cone{T}[Cones.PosSemidefTriSparse{psdsparseimpl, T, T}(
+                side,
+                ext_rows,
+                ext_cols,
+                use_dual = use_dual,
+            )]
+            r = build_solve_check(c_n, A_n, b, G, h, cones, tol; options...)
+            @test r.status == Solvers.Optimal
+            @test r.primal_obj ≈ dense_obj atol = tol rtol = tol
+        end
     end
 end
 

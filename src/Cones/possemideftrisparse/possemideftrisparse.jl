@@ -254,3 +254,5 @@ function pretty_name(cone::PosSemidefTriSparse)
     dualorprimal = use_dual_barrier(cone) ? "dual " : ""
     return realorcomplex * dualorprimal * "sparse positive semidefinite"
 end
+
+include("chordalextension.jl")

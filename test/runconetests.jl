@@ -90,6 +90,11 @@ sep_spectral_funs = [
         end
     end
 
+    @testset "chordal extension" begin
+        Random.seed!(1)
+        test_chordal_extension()
+    end
+
     @testset "check_numerics" begin
         test_check_numerics()
     end
