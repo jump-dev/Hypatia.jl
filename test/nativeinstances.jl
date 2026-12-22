@@ -74,17 +74,15 @@ function build_solve_check(
         @test dot(s, z) ≈ zero(T) atol = rt_tol rtol = rt_tol
     elseif status == Solvers.PrimalInfeasible
         cert_obj = -dot(b, y) - dot(h, z)
-        @test cert_obj ≈ dual_obj atol = tol rtol = tol
-        @test cert_obj > 0
-        # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
-        @test norm(G' * z + A' * y, Inf) <= rt_tol * cert_obj
+        @test cert_obj ≈ dual_obj rtol = tol
+        @test 0 < cert_obj < Inf
+        @test norm(G' * z + A' * y, Inf) <= tol * cert_obj
     elseif status == Solvers.DualInfeasible
         cert_obj = dot(c, x)
-        @test cert_obj ≈ primal_obj atol = tol rtol = tol
-        @test cert_obj < 0
-        # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
-        @test norm(G * x + s, Inf) <= rt_tol * -cert_obj
-        @test norm(A * x, Inf) <= rt_tol * -cert_obj
+        @test cert_obj ≈ primal_obj rtol = tol
+        @test -Inf < cert_obj < 0
+        @test norm(G * x + s, Inf) <= tol * -cert_obj
+        @test norm(A * x, Inf) <= tol * -cert_obj
     elseif status == Solvers.IllPosed
         # TODO primal vs dual ill-posed statuses and conditions
     end

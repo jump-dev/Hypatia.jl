@@ -17,6 +17,6 @@ insts["fast"] = [
     ((1, 30, 2, 30, true),),
     ((1, 30, 2, 30, false),),
     ((10, 1, 3, 1, true),),
-    ((10, 1, 3, 1, false), (default_tol_relax = 100,)),
+    ((10, 1, 3, 1, false), (default_tol_relax = 10,)),
 ]
 return (PolyEnvelopeNative, insts)
