@@ -403,7 +403,7 @@ end
         MOI.copy_to(opt, first(lp_src()))
         MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)
         @test_throws AssertionError MOI.optimize!(opt)
-        MOI.set(opt, MOI.RawOptimizerAttribute("reduce"), false)
+        # the default of `reduce`, which requires `preprocess`, changes with the system solver
         syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
         MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
         MOI.set(opt, MOI.Silent(), true)

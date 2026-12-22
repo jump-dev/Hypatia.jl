@@ -166,9 +166,13 @@ end
 
     @testset "setup defaults and repeated setup" begin
         T = Float64
-        @test Solvers.Solver{T}().reduce
-        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-        @test !Solvers.Solver{T}(syssolver = syssolver).reduce
+        solver = Solvers.Solver{T}()
+        @test Solvers.resolve_options(solver) == (; reduce = true, use_dense_model = true)
+        # the defaults depend on the current system solver, and given values are kept
+        solver.syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        @test Solvers.resolve_options(solver) == (; reduce = false, use_dense_model = false)
+        (solver.reduce, solver.use_dense_model) = (true, true)
+        @test Solvers.resolve_options(solver) == (; reduce = true, use_dense_model = true)
 
         # a solve that reuses the setup starts from the same state as the first solve
         cones = Cone{T}[Cones.EpiNormEucl{T}(3)]

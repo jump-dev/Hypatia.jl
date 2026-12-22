@@ -138,7 +138,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         # A is empty
         if issparse(G)
             G
-        elseif G isa Diagonal && !solver.use_dense_model && use_sparse_fact
+        elseif G isa Diagonal && use_sparse_fact
             sparse(G)
         elseif G isa Matrix{T}
             copy(G)
@@ -252,7 +252,7 @@ end
 
 # whether the primal equalities are used to reduce the number of variables
 function uses_reduction(solver::Solver)
-    return solver.reduce && isa(solver.model.G, AbstractMatrix)
+    return solver.config.reduce && isa(solver.model.G, AbstractMatrix)
 end
 
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
