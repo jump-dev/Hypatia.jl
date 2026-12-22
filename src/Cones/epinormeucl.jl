@@ -161,9 +161,7 @@ function sqrt_hess_prod!(
         dotwwj = dot(w, wj)
         prod[1, j] = (u * uj - dotwwj) / distrt2
         wmulj = (dotwwj / urtdist - uj) / distrt2
-        for i in eachindex(w)
-            prod[i + 1, j] = w[i] * wmulj + wj[i] / rtdist
-        end
+        @. @views prod[2:end, j] = w * wmulj + wj / rtdist
     end
 
     return prod
@@ -187,9 +185,7 @@ function inv_sqrt_hess_prod!(
         dotwwj = dot(w, wj)
         prod[1, j] = (u * uj + dotwwj) / rt2
         wmulj = (dotwwj / urtdist + uj) / rt2
-        for i in eachindex(w)
-            prod[i + 1, j] = w[i] * wmulj + wj[i] * rtdist
-        end
+        @. @views prod[2:end, j] = w * wmulj + wj * rtdist
     end
 
     return prod

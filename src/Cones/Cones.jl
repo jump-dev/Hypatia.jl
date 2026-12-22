@@ -409,13 +409,7 @@ end
 # value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
 # indexed by idxs, so h - a x grows none of those entries
 function radial_multiple(x::AbstractVector{T}, h::AbstractVector{T}, idxs) where {T <: Real}
-    (lo, hi) = (T(Inf), T(-Inf))
-    @inbounds for i in idxs
-        iszero(x[i]) && continue
-        ratio = h[i] / x[i]
-        (lo, hi) = (min(lo, ratio), max(hi, ratio))
-        lo <= 0 <= hi && return zero(T)
-    end
+    (lo, hi) = extrema(i -> h[i] / x[i], Iterators.filter(i -> !iszero(x[i]), idxs))
     return clamp(zero(T), lo, hi)
 end
 

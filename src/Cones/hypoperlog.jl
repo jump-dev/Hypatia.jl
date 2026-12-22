@@ -272,14 +272,10 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Hy
 
     @inbounds for j in 1:size(arr, 2)
         q = arr[2, j]
-        for i in eachindex(w)
-            rwi[i] = arr[i + 2, j] / w[i]
-        end
+        @. @views rwi = arr[3:end, j] / w
         prod[1, j] = (v * sum(rwi) + σ * q - arr[1, j]) / ζ
         prod[2, j] = rtk * q
-        for i in eachindex(w)
-            prod[i + 2, j] = fma(-q, ζvi, rwi[i]) / rta
-        end
+        @. prod[3:end, j] = fma(-q, ζvi, rwi) / rta
     end
 
     return prod
