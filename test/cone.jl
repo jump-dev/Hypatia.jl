@@ -1118,7 +1118,7 @@ show_time_alloc(C::Type{<:Cones.EpiNormInf}) = show_time_alloc(C(9))
 
 # EpiNormEucl
 function test_oracles(C::Type{<:Cones.EpiNormEucl})
-    for dw in [1, 2, 5]
+    for dw in [0, 1, 2, 5]
         test_oracles(C(1 + dw))
     end
 end
@@ -1135,7 +1135,7 @@ show_time_alloc(C::Type{<:Cones.EpiNormEucl}) = show_time_alloc(C(9))
 
 # EpiPerSquare
 function test_oracles(C::Type{<:Cones.EpiPerSquare})
-    for dw in [1, 2, 5]
+    for dw in [0, 1, 2, 5]
         test_oracles(C(2 + dw))
     end
 end
