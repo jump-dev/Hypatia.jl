@@ -173,15 +173,10 @@ function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T
 
     syssolver.use_sqrt_hess_cones = falses(length(cone_idxs))
 
-    # very inefficient method used for sparse G * QRSparseQ
-    # see https://github.com/JuliaLang/julia/issues/31124#issuecomment-501540818
-    GQ = if solver.Ap_Q == I
-        model.G
-    else
-        model.G * solver.Ap_Q
-    end
+    G = model.G isa UniformScaling ? Matrix{T}(model.G, q, n) : model.G
+    GQ = (solver.Ap_Q == I ? G : mul_G_Q(G, solver.Ap_Q))
 
-    syssolver.GQ2 = GQ[:, (p + 1):end]
+    syssolver.GQ2 = (iszero(p) ? GQ : GQ[:, (p + 1):end])
     syssolver.HGQ2 = zeros(T, q, nmp)
     syssolver.QpbxGHbz = zeros(T, n)
     syssolver.Q2div = view(syssolver.QpbxGHbz, (p + 1):n)

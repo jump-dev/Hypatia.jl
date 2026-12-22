@@ -114,12 +114,12 @@ function outer_prod!(
     return mul!(B, A', A, alpha, beta)
 end
 
-# ensure diagonal terms in square matrix are not too small
+# ensure diagonal terms in square matrix are not too small in magnitude
 function increase_diag!(A::Matrix{T}) where {T <: Real}
     diag_pert = 1 + T(1e-5)
     diag_min = 1000 * eps(T)
     @inbounds for j in 1:size(A, 1)
-        A[j, j] = diag_pert * max(A[j, j], diag_min)
+        A[j, j] = copysign(diag_pert * max(abs(A[j, j]), diag_min), A[j, j])
     end
     return A
 end

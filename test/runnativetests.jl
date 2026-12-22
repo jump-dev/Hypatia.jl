@@ -80,6 +80,201 @@ end
         end
     end
 
+    if Hypatia.USE_GPL_LIBS
+        # the sparse QR factorization also permutes the rows
+        @testset "least squares initial x, sparse data" begin
+            T = Float64
+            Random.seed!(1)
+            (n, p) = (8, 3)
+            A1 = sprandn(T, p, n, 0.5) + sparse(one(T) * I, p, n)
+            G1 = sparse(-one(T) * I, n, n)
+            for dep in (0, 2), # number of dependent dual equalities
+                syssolver in
+                (Solvers.SymIndefSparseSystemSolver, Solvers.QRCholDenseSystemSolver),
+                modified in (false, true)
+
+                (A, G) = (hcat(A1, A1[:, 1:dep]), hcat(G1, G1[:, 1:dep]))
+                b = A * T.(1:(n + dep))
+                c = A' * ones(T, p) - G' * ones(T, n)
+                cones = Cone{T}[Cones.Nonnegative{T}(n)]
+                model = Hypatia.Models.Model{T}(c, A, b, G, zeros(T, n), cones)
+                solver = Solvers.Solver{T}(;
+                    verbose = false,
+                    iter_limit = 0,
+                    reduce = false,
+                    rescale = false,
+                    use_dense_model = false,
+                    syssolver = syssolver{T}(),
+                )
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                if modified
+                    Solvers.modify_b(solver, 2 * b)
+                    Solvers.solve(solver)
+                end
+                (point, model) = (solver.point, solver.model)
+                AG = Matrix(vcat(model.A, model.G))
+                @test point.x ≈ AG \ vcat(model.b, model.h - point.s)
+            end
+        end
+    end
+
+    @testset "setup defaults and repeated setup" begin
+        T = Float64
+        @test Solvers.Solver{T}().reduce
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        @test !Solvers.Solver{T}(syssolver = syssolver).reduce
+
+        # a solve that reuses the setup starts from the same state as the first solve
+        cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
+        (A, b) = (T[1 1 1], T[4])
+        model = Hypatia.Models.Model{T}(T[4, 2, 1], A, b, -one(T) * I, zeros(T, 3), cones)
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test solver.reuse_setup
+        (iters, obj) = (Solvers.get_num_iters(solver), Solvers.get_primal_obj(solver))
+        Solvers.modify_b(solver, b)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_num_iters(solver) == iters
+        @test Solvers.get_primal_obj(solver) == obj
+    end
+
+    @testset "consistency check with large data" begin
+        # x₁ is fixed to 1 and x₂ is free with zero cost
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        (A, b, c) = (T[2401 0], T[2401], T[2.0 ^ 28, 0])
+        model = Hypatia.Models.Model{T}(c, A, b, zeros(T, 1, 2), T[1], cones)
+        for reduce in (false, true)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 2.0^28
+        end
+    end
+
+    @testset "inconsistent equalities with large data" begin
+        # after rescaling, the inconsistent entries are small relative to the largest in b or c
+        T = Float32
+        M = T(2)^22
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        unbounded = (T[16, 0, 1], T[1 0 0; 0 M M], T[256, 0])
+        infeasible = (T[256, 0], T[1 0; 0 M; 0 M], T[16, 0, 1])
+        for ((c, A, b), status) in (
+                (unbounded, Solvers.DualInconsistent),
+                (infeasible, Solvers.PrimalInconsistent),
+            ),
+            reduce in (false, true)
+
+            G = zeros(T, 1, length(c))
+            model = Hypatia.Models.Model{T}(c, A, b, G, T[1], cones)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+        end
+
+        # a contradiction in equalities with large terms that cancel, or with huge entries
+        A = T[1 1 0; 1 1 0; 0 1/1024 0]
+        (b, c) = (T[0, 1 / 8, 1], T[0, 0, 1])
+        # a contradiction that is lost if b is added before terms that cancel
+        A5 = sparse(T[2 0 0; 0 2 0; 1 -1 0; 1 -1 0])
+        b5 = T[2.0 ^ 27, 2.0 ^ 27, 0, 1]
+        # the same contradiction next to an unrelated large entry
+        A4 = T[1 1 0 0; 1 1 0 0; 0 1/64 0 0; 0 0 1 0]
+        b4 = T[0, 1 / 2048, 1 / 16, 4]
+        M = floatmax(T)
+        for (c, A, b, G, h, status) in (
+                (c, A, b, T[0 0 -1], T[-4096], Solvers.PrimalInconsistent),
+                (T[0, 0, 1], A5, b5, T[0 0 -1], T[0], Solvers.PrimalInconsistent),
+                (T[0, 0, 0, 1], A4, b4, T[0 0 0 -1], T[0], Solvers.PrimalInconsistent),
+                (b, zeros(T, 0, 3), T[], Matrix(A'), ones(T, 3), Solvers.DualInconsistent),
+                (
+                    T[1],
+                    ones(T, 2, 1),
+                    T[3 * (M / 4), 5 * (M / 8)],
+                    T[0;;],
+                    T[1],
+                    Solvers.PrimalInconsistent,
+                ),
+            ),
+            reduce in (false, true)
+
+            cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = reduce,
+                rescale = false,
+                use_dense_model = false,
+            )
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+        end
+    end
+
+    @testset "dependent dual equalities, types of G" begin
+        # minimize x₂ subject to x₂ ≥ 0, where x₁ is free with zero cost
+        T = Float64
+        for G in (T[0 -1], sparse(T[0 -1]), T[0, -1]')
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                rescale = false,
+                use_dense_model = false,
+            )
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            model = Hypatia.Models.Model{T}(T[0, 1], zeros(T, 0, 2), T[], G, T[0], cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
+        end
+    end
+
+    @testset "dependent dual equalities, G a multiple of I" begin
+        # minimize x₁ subject to x₁ = 1, where x₂ is free with zero cost
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        solver =
+            Solvers.Solver{T}(; verbose = false, rescale = false, syssolver = syssolver)
+        model =
+            Hypatia.Models.Model{T}(T[1, 0], T[1 0], T[1], zero(T) * I, ones(T, 2), cones)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ 1
+    end
+
+    @testset "QRChol without rescaling, types of A and G" begin
+        # minimize x₂ subject to x₂ ≥ 0, and x₁ = 1 unless A is empty
+        T = Float64
+        As = [T[1 0], sparse(T[1 0]), sparse(Int32[1], Int32[1], T[1], 1, 2)]
+        Gs = [T[0 -1], sparse(T[0 -1]), T[0, -1]', -one(T) * I]
+        for A in vcat(As, [zeros(T, 0, 2)]), G in Gs, reduce in (false, true)
+            q = (G isa UniformScaling ? 2 : 1)
+            iszero(size(A, 1)) && q == 1 && continue
+            b = ones(T, size(A, 1))
+            cones = Cone{T}[Cones.Nonnegative{T}(q)]
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = reduce,
+                rescale = false,
+                use_dense_model = false,
+            )
+            model = Hypatia.Models.Model{T}(T[0, 1], A, b, G, zeros(T, q), cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
+        end
+    end
+
     @testset "default options tests" begin
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
@@ -100,6 +295,37 @@ end
                 syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
             )
             test_instance_solver(inst_name, T, options)
+        end
+    end
+
+    @testset "singular LHS, dependent equalities" begin
+        T = Float64
+        for syssolver in (
+            Solvers.NaiveDenseSystemSolver,
+            Solvers.NaiveElimDenseSystemSolver,
+            Solvers.SymIndefDenseSystemSolver,
+        )
+            n = 6
+            model = Hypatia.Models.Model{T}(
+                T.(1:n),
+                ones(T, 2, n),
+                fill(T(n), 2),
+                Matrix{T}(-I, n, n),
+                zeros(T, n),
+                Cone{T}[Cones.Nonnegative{T}(n)],
+            )
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                iter_limit = 30,
+                preprocess = false,
+                reduce = false,
+                rescale = false,
+                syssolver = syssolver{T}(),
+            )
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ n atol = 1e-5
         end
     end
 
