@@ -41,16 +41,22 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
     hess_fact_mat::Symmetric{T, Matrix{T}}
+    is_independent::Bool
     hess_fact::Factorization{T}
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
 
-    densesumA::Matrix{R}
-    sparsesumA::SparseMatrixCSC{R, Int}
+    # factorization of S = Σᵢ xᵢ Aᵢ = L Lᴴ; densefact is stored in mat2, until dder3
     densefact::Cholesky{R, Matrix{R}}
     sparsefact::SparseCholFactor{R}
-    densesumAinvAs::Vector{Matrix{R}}
-    sparsesumAinvAs::Vector{SparseMatrixCSC{R, Int}}
+    # column i has the entries of the scaled matrix L⁻¹ Aᵢ L⁻ᴴ, so that the Hessian is K' K
+    K::Matrix{T}
+    # for sparse data, the linear indices of the entries in K
+    K_idxs::Vector{Int}
+    K_qr::Matrix{T}
+    scaled_dir::Vector{T}
+    mat::Matrix{R}
+    mat2::Matrix{R}
 
     function LinMatrixIneq{T, R}(
         As::Vector{<:Union{Matrix{R}, SparseMatrixCSC{R, Int}}};
@@ -95,13 +101,30 @@ end
 
 get_nu(cone::LinMatrixIneq) = cone.side
 
-# Σᵢ xᵢ Aᵢ for dense Aᵢ, accumulated in one matrix rather than one per term
-function dense_lin_comb(x::AbstractVector, As::Vector{<:Matrix})
-    S = first(x) * first(As)
-    for (xᵢ, Aᵢ) in Iterators.drop(zip(x, As), 1)
-        @. S += xᵢ * Aᵢ
+function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
+    # pack the matrices into the columns of K to check their independence
+    if cone.is_sparse
+        pack_sparse!(cone, cone.sparseAs)
+    else
+        cone.mat = zeros(R, cone.side, cone.side)
+        cone.mat2 = zeros(R, cone.side, cone.side)
+        cone.K = zeros(T, svec_length(R, cone.side), cone.dim)
+        cone.scaled_dir = zeros(T, size(cone.K, 1))
+        for (K_i, A_i) in zip(eachcol(cone.K), cone.denseAs)
+            smat_to_svec!(K_i, A_i, sqrt(T(2)))
+        end
     end
-    return S
+    cone.is_independent = has_independent_cols!(cone.K)
+    return
+end
+
+# whether the columns of a matrix are numerically linearly independent; overwrites the matrix
+function has_independent_cols!(K::Matrix{T}) where {T <: Real}
+    num_rows = count(!iszero, eachrow(K)) # do not count structural zeros in the tolerance
+    (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return false
+    foreach(normalize!, eachcol(K))
+    R_diag = diag(qr!(K, ColumnNorm()).R)
+    return abs(last(R_diag)) > num_rows * eps(T)
 end
 
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
@@ -114,12 +137,15 @@ function update_feas(cone::LinMatrixIneq)
     @assert !cone.feas_updated
 
     if cone.is_sparse
-        cone.sparsesumA = sum(wᵢ * Aᵢ for (wᵢ, Aᵢ) in zip(cone.point, cone.sparseAs))
-        cone.sparsefact = cholesky(Hermitian(cone.sparsesumA); shift = false, check = false)
+        S = sum(xᵢ * Aᵢ for (xᵢ, Aᵢ) in zip(cone.point, cone.sparseAs))
+        cone.sparsefact = cholesky(Hermitian(S); shift = false, check = false)
         cone.is_feas = isposdef(cone.sparsefact)
     else
-        cone.densesumA = dense_lin_comb(cone.point, cone.denseAs)
-        cone.densefact = cholesky!(Hermitian(cone.densesumA); check = false)
+        S = fill!(cone.mat2, 0)
+        for (xᵢ, Aᵢ) in zip(cone.point, cone.denseAs)
+            axpy!(xᵢ, Aᵢ, S)
+        end
+        cone.densefact = cholesky!(Hermitian(S); check = false)
         cone.is_feas = isposdef(cone.densefact)
     end
 
@@ -127,22 +153,21 @@ function update_feas(cone::LinMatrixIneq)
     return cone.is_feas
 end
 
-function update_grad(cone::LinMatrixIneq)
+function update_grad(cone::LinMatrixIneq{T, R}) where {T, R}
     @assert cone.is_feas
 
     if cone.is_sparse
-        sL = cone.sparsefact.PtL
-        cone.sparsesumAinvAs =
-            [sparse(Hermitian(sL \ (sL \ A_i)', :U)) for A_i in cone.sparseAs]
-        @inbounds for (i, mat_i) in enumerate(cone.sparsesumAinvAs)
-            cone.grad[i] = -real(tr(mat_i))
-        end
+        L = cone.sparsefact.PtL
+        mats = [sparse(Hermitian(L \ (L \ A_i)', :U)) for A_i in cone.sparseAs]
+        @. cone.grad = -real(tr(mats))
+        pack_sparse!(cone, mats)
     else
-        dL = cone.densefact.L
-        cone.densesumAinvAs =
-            [copytri!(dL \ (dL \ A_i)', 'U', true) for A_i in cone.denseAs]
-        @inbounds for (i, mat_i) in enumerate(cone.densesumAinvAs)
-            cone.grad[i] = -real(tr(mat_i))
+        U = cone.densefact.U
+        mat = cone.mat
+        @inbounds for (i, A_i) in enumerate(cone.denseAs)
+            rdiv!(ldiv!(U', copyto!(mat, A_i)), U)
+            cone.grad[i] = -real(tr(mat))
+            @views smat_to_svec!(cone.K[:, i], mat, sqrt(T(2)))
         end
     end
 
@@ -150,25 +175,73 @@ function update_grad(cone::LinMatrixIneq)
     return cone.grad
 end
 
+# set K to the entries stored in some of the sparse matrices, from both triangles
+function pack_sparse!(
+    cone::LinMatrixIneq{T, R},
+    mats::Vector{SparseMatrixCSC{R, Int}},
+) where {T, R}
+    entries = findnz.(mats)
+    idxs = [@. i + (j - 1) * cone.side for (i, j, _) in entries]
+    K_idxs = cone.K_idxs = sort!(reduce(union!, idxs; init = Int[]))
+    m = length(K_idxs)
+    cone.K = zeros(T, (R <: Complex ? 2 : 1) * m, cone.dim)
+    cone.scaled_dir = zeros(T, size(cone.K, 1))
+    @inbounds for (col, (_, _, vals)) in enumerate(entries),
+        (idx, val) in zip(idxs[col], vals)
+
+        k = searchsortedfirst(K_idxs, idx)
+        cone.K[k, col] = real(val)
+        if R <: Complex
+            cone.K[m + k, col] = imag(val)
+        end
+    end
+    return
+end
+
+# replace the entries of a Hermitian matrix, in the format of the columns of K, by those of
+# its square
+function square_packed!(vec::Vector{T}, cone::LinMatrixIneq{T, R}) where {T, R}
+    if cone.is_sparse
+        (idxs, side) = (cone.K_idxs, cone.side)
+        vals = (R <: Complex ? complex.(eachcol(reshape(vec, :, 2))...) : vec)
+        mat = sparse(mod1.(idxs, side), fld1.(idxs, side), vals, side, side)
+        sqr_vals = Vector((mat * mat')[idxs])
+        copyto!(vec, R <: Complex ? vcat(real(sqr_vals), imag(sqr_vals)) : sqr_vals)
+    else
+        svec_to_smat!(cone.mat, vec, sqrt(T(2)))
+        copytri!(cone.mat, 'U', true)
+        smat_to_svec!(vec, mul!(cone.mat2, cone.mat, cone.mat'), sqrt(T(2)))
+    end
+    return vec
+end
+
 function update_hess(cone::LinMatrixIneq)
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
-    H = cone.hess.data
-
-    if cone.is_sparse
-        sumAinvAs = cone.sparsesumAinvAs
-        @inbounds for i in 1:(cone.dim), j in i:(cone.dim)
-            H[i, j] = real(dot(Hermitian(sumAinvAs[i]), Hermitian(sumAinvAs[j])))
-        end
-    else
-        sumAinvAs = cone.densesumAinvAs
-        @inbounds for i in 1:(cone.dim), j in i:(cone.dim)
-            H[i, j] = real(dot(Hermitian(sumAinvAs[i]), Hermitian(sumAinvAs[j])))
-        end
-    end
-
+    outer_prod!(cone.K, cone.hess.data, true, false)
     cone.hess_updated = true
     return cone.hess
+end
+
+# if the matrices are linearly independent, the R factor of K is a Cholesky factor of K' K up
+# to row signs, without the squared condition number of K' K; otherwise K' K is singular, so
+# use the generic factorization, which does not need it to be positive definite
+function update_hess_fact(cone::LinMatrixIneq)
+    cone.hess_fact_updated && return issuccess(cone.hess_fact)
+    # entries of a sparse K can underflow, so it can still have too few rows
+    if cone.is_independent && size(cone.K, 1) >= cone.dim
+        @assert cone.grad_updated
+        if !isdefined(cone, :K_qr) || size(cone.K_qr) != size(cone.K)
+            cone.K_qr = zero(cone.K)
+        end
+        fact_R = qr!(copyto!(cone.K_qr, cone.K)).R
+        if all(i -> isfinite(fact_R[i, i]) && !iszero(fact_R[i, i]), 1:(cone.dim))
+            cone.hess_fact = Cholesky(fact_R, 'U', 0)
+            cone.hess_fact_updated = true
+            return true
+        end
+    end
+    return invoke(update_hess_fact, Tuple{Cone}, cone)
 end
 
 function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::LinMatrixIneq)
@@ -176,23 +249,9 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Li
     @assert cone.hess_updated
     cone.use_hess_prod_slow || return hess_prod!(prod, arr, cone)
 
-    @assert cone.grad_updated
-    if cone.is_sparse
-        sumAinvAs = cone.sparsesumAinvAs
-        @inbounds for j in 1:size(arr, 2)
-            j_mat = Hermitian(sum(arr[i, j] * sumAinvAs[i] for i in 1:(cone.dim)))
-            for i in 1:(cone.dim)
-                prod[i, j] = real(dot(j_mat, Hermitian(sumAinvAs[i])))
-            end
-        end
-    else
-        sumAinvAs = cone.densesumAinvAs
-        @inbounds for j in 1:size(arr, 2)
-            j_mat = @views Hermitian(dense_lin_comb(arr[:, j], sumAinvAs))
-            for i in 1:(cone.dim)
-                prod[i, j] = real(dot(j_mat, Hermitian(sumAinvAs[i])))
-            end
-        end
+    @views for j in 1:size(arr, 2)
+        mul!(cone.scaled_dir, cone.K, arr[:, j])
+        mul!(prod[:, j], cone.K', cone.scaled_dir)
     end
 
     return prod
@@ -200,25 +259,9 @@ end
 
 function dder3(cone::LinMatrixIneq, dir::AbstractVector)
     @assert cone.grad_updated
-    dder3 = cone.dder3
-
-    if cone.is_sparse
-        sumAinvAs = cone.sparsesumAinvAs
-        dir_mat = sum(d_i * mat_i for (d_i, mat_i) in zip(dir, sumAinvAs))
-        Z = Hermitian(dir_mat * dir_mat')
-        @inbounds for i in 1:(cone.dim)
-            dder3[i] = real(dot(Z, Hermitian(sumAinvAs[i])))
-        end
-    else
-        sumAinvAs = cone.densesumAinvAs
-        dir_mat = dense_lin_comb(dir, sumAinvAs)
-        Z = Hermitian(dir_mat * dir_mat')
-        @inbounds for i in 1:(cone.dim)
-            dder3[i] = real(dot(Z, Hermitian(sumAinvAs[i])))
-        end
-    end
-
-    return dder3
+    mul!(cone.scaled_dir, cone.K, dir)
+    square_packed!(cone.scaled_dir, cone)
+    return mul!(cone.dder3, cone.K', cone.scaled_dir)
 end
 
 function pretty_name(cone::LinMatrixIneq)

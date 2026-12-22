@@ -32,12 +32,9 @@ mutable struct MatrixEpiPerSquare{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     U_idxs::UnitRange{Int}
     v_idx::Int
@@ -93,6 +90,8 @@ function setup_extra_data!(
     cone.tempd1d2c = zeros(R, d1, d2)
     return cone
 end
+
+use_sqrt_hess_oracles(::Int, cone::MatrixEpiPerSquare) = true
 
 get_nu(cone::MatrixEpiPerSquare) = cone.d1 + 1
 
@@ -317,7 +316,7 @@ are the adjoint of the map to X applied to K S Kᴴ and to (K S)(K S)ᴴ. This a
 cancellation in the derivatives of Z near the boundary.
 =#
 
-# computes S11, Y and E = Y - S11 L⁻¹ W for the direction, and returns v_rel
+# computes S11 and Y for the direction, and returns v_rel
 function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
     v = cone.point[cone.v_idx]
     W = cone.W
@@ -325,7 +324,6 @@ function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
     S11 = cone.tempd1d1
     temp_d1d1 = cone.tempd1d1c
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
 
     @views svec_to_smat!(S11, dir[cone.U_idxs], cone.rt2)
     v_rel = dir[cone.v_idx] / v
@@ -340,9 +338,14 @@ function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
 
     ldiv_tri!(fact_U', Y)
     axpy!(-v_rel / 2, cone.LiW, Y)
-    mul!(E, Hermitian(S11, :U), cone.LiW)
-    axpby!(true, Y, -1, E)
     return v_rel
+end
+
+# computes E = Y - S11 L⁻¹ W from S11 and Y
+function update_whiten_E!(cone::MatrixEpiPerSquare)
+    E = cone.tempd1d2b
+    mul!(E, Hermitian(cone.tempd1d1, :U), cone.LiW)
+    return axpby!(true, cone.tempd1d2, -1, E)
 end
 
 # U: 2v L⁻ᴴ S11 L⁻¹, v: (v_rel - Re⟨L⁻¹ W, E⟩ - Re⟨L⁻¹ W, Y⟩) / v, W: 2 L⁻ᴴ E
@@ -353,10 +356,10 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::MatrixE
     fact_U = cone.fact_Z.U
     S11 = cone.tempd1d1
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
 
     @inbounds for i in 1:size(arr, 2)
         v_rel = @views whiten_dir!(cone, arr[:, i])
+        E = update_whiten_E!(cone)
         prod[cone.v_idx, i] = (v_rel - real(dot(LiW, E)) - real(dot(LiW, Y))) / v
         rdiv!(ldiv_tri!(fact_U, S11), fact_U')
         @views smat_to_svec!(prod[cone.U_idxs, i], S11, cone.rt2)
@@ -364,6 +367,57 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::MatrixE
         ldiv_tri!(fact_U, E)
         @views vec_copyto!(prod[cone.W_idxs, i], E)
         @views prod[cone.W_idxs, i] .*= 2
+    end
+
+    return prod
+end
+
+# the Hessian's quadratic form is ‖S11‖² + 2 ‖Y‖² + v_rel², so H = S' S for the map S from
+# the direction to U: S11, v: v_rel, W: √2 Y
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::MatrixEpiPerSquare,
+)
+    @assert cone.grad_updated
+    @inbounds for i in 1:size(arr, 2)
+        prod[cone.v_idx, i] = @views whiten_dir!(cone, arr[:, i])
+        @views smat_to_svec!(prod[cone.U_idxs, i], cone.tempd1d1, cone.rt2)
+        @views vec_copyto!(prod[cone.W_idxs, i], cone.tempd1d2)
+        @views prod[cone.W_idxs, i] .*= cone.rt2
+    end
+    return prod
+end
+
+# S⁻ᵀ, the adjoint of W_dir = L Y + v_rel W, U_dir = (L S11 Lᴴ + H Wᴴ + W Hᴴ) / (2v)
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::MatrixEpiPerSquare,
+)
+    @assert cone.is_feas
+    v = cone.point[cone.v_idx]
+    W = cone.W
+    fact_U = cone.fact_Z.U
+    arr_U = cone.tempd1d1
+    arr_W = cone.tempd1d2
+    UW = cone.tempd1d2b
+
+    @inbounds for i in 1:size(arr, 2)
+        @views svec_to_smat!(arr_U, arr[cone.U_idxs, i], cone.rt2)
+        copytri!(arr_U, 'U', true)
+        @views vec_copyto!(arr_W, arr[cone.W_idxs, i])
+        mul!(UW, arr_U, W)
+        prod[cone.v_idx, i] =
+            v * arr[cone.v_idx, i] + real(dot(W, arr_W)) + real(dot(W, UW)) / (2 * v)
+
+        axpy!(inv(v), UW, arr_W)
+        @views vec_copyto!(prod[cone.W_idxs, i], lmul!(fact_U, arr_W))
+        @views prod[cone.W_idxs, i] ./= cone.rt2
+
+        rmul!(lmul!(fact_U, arr_U), fact_U')
+        @views smat_to_svec!(prod[cone.U_idxs, i], arr_U, cone.rt2)
+        @views prod[cone.U_idxs, i] ./= 2 * v
     end
 
     return prod
@@ -378,11 +432,11 @@ function dder3(cone::MatrixEpiPerSquare, dir::AbstractVector)
     A11 = cone.tempd1d1b
     temp_d1d1 = cone.tempd1d1c
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
     A12 = cone.tempd1d2c
     dder3 = cone.dder3
 
     v_rel = whiten_dir!(cone, dir)
+    E = update_whiten_E!(cone)
     ldiv_tri!(fact_U, copyto!(A11, S11))
     ldiv_tri!(fact_U, copyto!(A12, Y))
 
