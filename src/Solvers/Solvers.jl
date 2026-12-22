@@ -944,7 +944,13 @@ include("systemsolvers/common.jl")
 
 # release memory used by sparse system solvers
 free_memory(::SystemSolver) = nothing
-function free_memory(syssolver::Union{NaiveSparseSystemSolver, SymIndefSparseSystemSolver})
+function free_memory(
+    syssolver::Union{
+        NaiveSparseSystemSolver,
+        NaiveElimSparseSystemSolver,
+        SymIndefSparseSystemSolver,
+    },
+)
     return free_memory(syssolver.fact_cache)
 end
 
