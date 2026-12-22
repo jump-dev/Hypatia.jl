@@ -31,8 +31,8 @@ sum-of-squares examples (in the examples folder) is adapted from the
 
 The case files in `examples/optimalpowerflow/data` are from the
 **[Power Grid Library](https://github.com/power-grid-lib/pglib-opf)**, under
-**[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**, and one of them is modified;
-their headers name the copyright holders.
+**[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**. `case5_pjm_modified.m` is modified, as
+its header describes. The headers name the copyright holders.
 
 **[Alfonso](https://github.com/dpapp-github/alfonso)**:
 

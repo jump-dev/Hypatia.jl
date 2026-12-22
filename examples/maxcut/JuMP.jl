@@ -16,8 +16,8 @@ semidefinite relaxation of the maximum cut problem on a graph with Laplacian L
 where E is a chordal extension of the sparsity pattern of L
 
 the graph is a square grid on a torus, with unit weights and odd side; since it looks the
-same from every vertex, a multiple of the all-ones vector is optimal for y, and the optimal
-value is n / 4 times the largest eigenvalue of L, which is n (1 + cos(pi / side))
+same from every vertex, a multiple of the all-ones vector is optimal for y, so the optimal
+value is n / 4 times the largest eigenvalue of L, 4 (1 + cos(pi / side))
 =#
 
 using SparseArrays

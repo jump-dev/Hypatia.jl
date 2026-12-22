@@ -4,7 +4,8 @@
 %   (https://github.com/power-grid-lib/pglib-opf), modified for Hypatia.jl to have
 %     a shunt at bus 2
 %     a transformer with a phase shift on branch 1-4
-%     tight angle difference limits on branch 4-5
+%     branch 4-5 given from bus 5 to bus 4, with tight angle difference limits
+%     a tight lower angle difference limit on branch 1-5
 %
 %   Based on data from ...
 %     F.Li and R.Bo, "Small Test Systems for Power System Economic Studies",
@@ -64,8 +65,8 @@ mpc.gencost = [
 mpc.branch = [
 	1	 2	 0.00281	 0.0281	 0.00712	 400.0	 400.0	 400.0	 0.0	 0.0	 1	 -30.0	 30.0;
 	1	 4	 0.00304	 0.0304	 0.00658	 426	 426	 426	 0.98	 2.0	 1	 -30.0	 30.0;
-	1	 5	 0.00064	 0.0064	 0.03126	 426	 426	 426	 0.0	 0.0	 1	 -30.0	 30.0;
+	1	 5	 0.00064	 0.0064	 0.03126	 426	 426	 426	 0.0	 0.0	 1	 -0.3	 30.0;
 	2	 3	 0.00108	 0.0108	 0.01852	 426	 426	 426	 0.0	 0.0	 1	 -30.0	 30.0;
 	3	 4	 0.00297	 0.0297	 0.00674	 426	 426	 426	 0.0	 0.0	 1	 -30.0	 30.0;
-	4	 5	 0.00297	 0.0297	 0.00674	 240.0	 240.0	 240.0	 0.0	 0.0	 1	 -3.0	 1.0;
+	5	 4	 0.00297	 0.0297	 0.00674	 240.0	 240.0	 240.0	 0.0	 0.0	 1	 -1.0	 3.0;
 ];

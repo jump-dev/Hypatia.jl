@@ -34,7 +34,7 @@ struct OptimalPowerFlowJuMP{T <: Real} <: ExampleInstanceJuMP{T}
     use_sparsepsd::Bool # use sparse PSD cone formulation, else dense PSD cone
 end
 
-# read the matrix assigned to a field of a MATPOWER case
+# read the matrix assigned to a field of a MATPOWER case, with one row on each line
 function read_matpower(text::String, field::String)
     block = match(Regex("mpc\\.$field\\s*=\\s*\\[(.*?)\\];", "s"), text).captures[1]
     rows = IOBuffer(replace(block, ';' => ""))
@@ -50,7 +50,8 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     # a linear cost for each generator, as a polynomial with three coefficients
     @assert size(gencost, 1) == ng && all(gencost[:, 1] .== 2) && all(gencost[:, 4] .== 3)
     @assert all(iszero, gencost[:, [5, 7]])
-    # a rate of zero, and angles that are zero or outside (-90, 90), would mean no limit
+    # a rate of zero would mean no limit, and the constraints on the angles below need
+    # limits between -90 and 90 degrees
     @assert all(branch[:, 6] .> 0)
     @assert all(-90 .< branch[:, 12] .< branch[:, 13] .< 90)
     bus_idx = Dict(bus[i, 1] => i for i in 1:n)
@@ -135,17 +136,15 @@ function test_extra(inst::OptimalPowerFlowJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    # optimal values of the relaxation in dollars per hour, from separate models; the AC
-    # optimal values from the library are 17552 and 2178.1 for the first two cases
+    # optimal values of the relaxation in dollars per hour, from separate models
     opt_vals = Dict(
-        "pglib_opf_case5_pjm" => 16635.780,
-        "pglib_opf_case14_ieee" => 2178.080,
-        "case5_pjm_modified" => 20189.653,
+        "pglib_opf_case5_pjm" => 16635.78,
+        "pglib_opf_case14_ieee" => 2178.08,
+        "case5_pjm_modified" => 21332.33,
     )
     if haskey(opt_vals, inst.case)
-        tol = eps(T)^0.2
         obj = model.ext[:base] * JuMP.objective_value(model)
-        @test obj ≈ opt_vals[inst.case] rtol = tol
+        @test obj ≈ opt_vals[inst.case] rtol = 1e-5
     end
     return
 end
