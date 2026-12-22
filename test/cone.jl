@@ -453,6 +453,7 @@ function test_chordal_extension()
         (([1, 2, 1], [1, 2, 2]), ([1, 2, 2, 2], [1, 2, 1, 1]), ([1, 2], [1, 1]))
         @test_throws AssertionError Cones.chordal_extension(2, row_idxs, col_idxs)
     end
+    @test_throws AssertionError Cones.chordal_extension(0, Int[], Int[])
 
     for side in [1, 2, 5, 10, 25], density in [0.1, 0.3, 0.6], _ in 1:5
         pattern = tril!(sprand(Bool, side, side, density) + I)

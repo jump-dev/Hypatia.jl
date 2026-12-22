@@ -74,7 +74,6 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
             cone.dim = 2 * num_nz - side
             cone.is_complex = true
         end
-        @assert cone.dim >= 1
         cone.use_dual_barrier = use_dual
         cone.side = side # side dimension of sparse matrix
         cone.row_idxs = copy(row_idxs)
@@ -86,6 +85,7 @@ end
 
 # check that the elements are in the lower triangle, not repeated, and include the diagonal
 function check_pattern(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
+    @assert side >= 1
     @assert length(row_idxs) == length(col_idxs)
     @assert allunique(zip(row_idxs, col_idxs))
     diag_present = falses(side)
