@@ -227,12 +227,17 @@ include(joinpath(@__DIR__, "moicones.jl"))
         G = opt.solver.orig_model.G
         MOI.optimize!(opt)
         @test opt.solver.orig_model.G === G # the original model is not modified
+        @test opt.solver.model.G isa Matrix
         MOI.set(opt, MOI.RawOptimizerAttribute("use_dense_model"), false)
         MOI.optimize!(opt)
+        @test !(opt.solver.model.G isa Matrix)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
 
     @testset "options are checked before solving" begin
+        for name in (:tol_tau_infeas, :init_tol_qr, :tol_inconsistent)
+            @test_throws AssertionError Hypatia.Optimizer(; name => -1)
+        end
         opt = Hypatia.Optimizer()
         MOI.copy_to(opt, first(lp_src()))
         MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)

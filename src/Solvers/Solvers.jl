@@ -81,9 +81,10 @@ Hypatia's interior point solver type.
 
 The options are keyword arguments of the constructor `Solver{T}(; options...)`.
 Except for `default_tol_power` and `default_tol_relax`, each option is also a
-field of the solver that can be changed after construction; with JuMP or
-MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
-arguments or set as raw optimizer attributes.
+field of the solver that can be changed after construction; load the model again
+after changing an option that affects the setup, such as `syssolver`. With JuMP
+or MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
+arguments or set as raw optimizer attributes, and no reload is needed.
 
   - `verbose::Bool = true`: print the iteration log and status messages.
   - `iter_limit::Int = 1000`: maximum number of iterations.
@@ -313,6 +314,7 @@ mutable struct Solver{T <: Real}
         solver.stepper = stepper
         solver.syssolver = syssolver
         solver.status = NotLoaded
+        solver.has_result = false
         solver.use_dense_model = use_dense_model
         check_options(solver)
 
