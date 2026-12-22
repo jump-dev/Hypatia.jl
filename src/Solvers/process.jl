@@ -73,12 +73,14 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
     # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
     # O(nnz + rows + columns) time for a SparseMatrixCSC
-    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(abs.(v.diag), minval)
+    # float first since abs(typemin(Int)) is negative
+    absfloat(x) = abs(float(x))
+    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(absfloat.(v.diag), minval)
     function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
         # keep any wider entry type until the square root
         R = promote_type(T, eltype(v))
         r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
-        return vec(maximum!(abs, r, v; init = false))
+        return vec(maximum!(absfloat, r, v; init = false))
     end
     A_cols = maxabsmin(A, 1, model.n)
     A_rows = maxabsmin(A, 2, model.p)
@@ -131,11 +133,12 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # direct method
+    use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = if iszero(model.p)
         # A is empty
         if issparse(G)
             G
-        elseif G isa Diagonal && !solver.use_dense_model
+        elseif G isa Diagonal && !solver.use_dense_model && use_sparse_fact
             sparse(G)
         elseif G isa Matrix{T}
             copy(G)
@@ -147,7 +150,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
     AG_fact =
         solver.AG_fact = if issparse(AG)
-            if !(USE_GPL_LIBS && T <: Float64)
+            if !use_sparse_fact
                 @warn(
                     "using dense factorization of [A; G] in preprocessing and " *
                     "initial point finding because sparse factorization for number " *
