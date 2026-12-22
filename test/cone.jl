@@ -113,6 +113,9 @@ function test_oracles(
     Cones.reset_data(cone)
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
+    # near an infeasibility certificate, the dual point is interior but close to zero
+    Cones.load_dual_point(cone, eps(T)^T(0.75) * dual_point)
+    @test Cones.is_dual_feas(cone)
     Cones.load_dual_point(cone, dual_point)
     @test Cones.is_dual_feas(cone)
 

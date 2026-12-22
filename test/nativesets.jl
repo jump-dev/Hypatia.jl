@@ -18,6 +18,7 @@ inst_infeas = [
     "dualinfeas1",
     "dualinfeas2",
     "dualinfeas3",
+    "dualinfeas4",
 ]
 
 inst_minimal = ["primalinfeas3", "dualinfeas3", "epinorminf4", "hyporootdettri4"]

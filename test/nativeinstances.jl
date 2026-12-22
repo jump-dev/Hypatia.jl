@@ -262,6 +262,26 @@ function dualinfeas3(T; options...)
     @test r.status == Solvers.DualInfeasible
 end
 
+# the ray is in the interior of the cone, so the dual point converges to zero
+function dualinfeas4(T; options...)
+    tol = test_tol(T)
+    # the rays are [3, 1, 1] for the first cone and [2, 2, 1] for the others
+    for cone in (
+        Cones.EpiNormEucl{T}(3),
+        Cones.EpiPerSquare{T}(3),
+        Cones.GeneralizedPower{T}(T[1, 1] / 2, 1),
+    )
+        c = T[-1, 0, 0]
+        A = T[1 1 -4]
+        b = T[1]
+        G = Matrix{T}(-I, 3, 3)
+        h = zeros(T, 3)
+
+        r = build_solve_check(c, A, b, G, h, Cone{T}[cone], tol; options...)
+        @test r.status == Solvers.DualInfeasible
+    end
+end
+
 function nonnegative1(T; options...)
     tol = test_tol(T)
     Random.seed!(1)
