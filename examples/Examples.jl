@@ -77,6 +77,7 @@ const JuMP_examples = [
     "nearestpsd",
     "nonparametricdistr",
     "normconepoly",
+    "optimalpowerflow",
     "polyenvelope",
     "polymin",
     "polynorm",
