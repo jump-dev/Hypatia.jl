@@ -110,14 +110,13 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     proxsqr_bound = abs2(searcher.prox_bound)
 
     taukap = cand.tau[] * cand.kap[]
-    (min(cand.tau[], cand.kap[], taukap) < eps(T)) && return false
+    (min(cand.tau[], cand.kap[], taukap) <= 0) && return false
 
     for k in eachindex(cones)
         szk[k] = dot(cand.primal_views[k], cand.dual_views[k])
-        (szk[k] < eps(T)) && return false
+        (szk[k] <= 0) && return false
     end
     mu = (sum(szk) + taukap) / searcher.nup1
-    (mu < eps(T)) && return false
 
     taukap_rel = taukap / mu
     (taukap_rel < min_prox) && return false

@@ -122,6 +122,7 @@ function MOI.supports_constraint(
 end
 
 function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
+    MOI.empty!(opt)
     idx_map = MOI.Utilities.IndexMap()
 
     # variables
@@ -140,15 +141,14 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
     end
 
     # objective
-    opt.obj_sense = MOI.MIN_SENSE
+    opt.obj_sense = MOI.get(src, MOI.ObjectiveSense())
     model_c = zeros(T, n)
     obj_offset = zero(T)
     for attr in MOI.get(src, MOI.ListOfModelAttributesSet())
-        if attr == MOI.Name()
+        if attr == MOI.Name() || attr == MOI.ObjectiveSense()
             continue
-        elseif attr == MOI.ObjectiveSense()
-            opt.obj_sense = MOI.get(src, MOI.ObjectiveSense())
         elseif attr isa MOI.ObjectiveFunction
+            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue
             F = MOI.get(src, MOI.ObjectiveFunctionType())
             if !(F <: Union{VI, SAF{T}})
                 error("objective function type $F not supported")
@@ -272,6 +272,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarConstantChange{T},
 ) where {T}
+    opt.obj_sense == MOI.FEASIBILITY_SENSE && return
     obj_offset = chg.new_constant
     if opt.obj_sense == MOI.MAX_SENSE
         obj_offset = -obj_offset
@@ -285,6 +286,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarCoefficientChange{T},
 ) where {T}
+    opt.obj_sense == MOI.FEASIBILITY_SENSE && return
     new_c = chg.new_coefficient
     if opt.obj_sense == MOI.MAX_SENSE
         new_c = -new_c

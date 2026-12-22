@@ -11,6 +11,7 @@ Conic models and utilities.
 module Models
 
 using DocStringExtensions
+using LinearAlgebra
 import Hypatia.Cones
 
 """
@@ -52,12 +53,18 @@ mutable struct Model{T <: Real}
         model.b = b
         model.G = G
         model.h = h
-        model.cones = cones
+        model.cones = copy_repeated(cones)
         model.cone_idxs = build_cone_idxs(model.q, model.cones)
         model.nu = isempty(cones) ? zero(T) : sum(Cones.get_nu, cones)
 
         return model
     end
+end
+
+# cones store the state of their oracles, so each block needs its own cone object
+function copy_repeated(cones::Vector{<:Cones.Cone{T}}) where {T <: Real}
+    seen = Base.IdSet{Cones.Cone{T}}()
+    return Cones.Cone{T}[k in seen ? deepcopy(k) : (push!(seen, k); k) for k in cones]
 end
 
 function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
@@ -73,6 +80,15 @@ function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
 end
 
 get_cone_idxs(model::Model) = model.cone_idxs
+
+# convert UniformScaling A and G to diagonal matrices, which have a size
+function size_uniform_scalings!(model::Model{T}) where {T <: Real}
+    diagonal(M::UniformScaling) = Diagonal(fill(T(M.λ), model.n))
+    diagonal(M) = M
+    model.A = diagonal(model.A)
+    model.G = diagonal(model.G)
+    return model
+end
 
 # convert sparse A and G matrices to dense
 function densify!(model::Model{T}) where {T <: Real}

@@ -157,6 +157,73 @@ end
         end
     end
 
+    @testset "absolute gap of the solution, not of the scaled point" begin
+        T = Float64
+        for scale in (1e4, 1e8)
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            model = Hypatia.Models.Model{T}(
+                [scale],
+                zeros(T, 0, 1),
+                T[],
+                T[-1;;],
+                [-inv(scale)],
+                cones,
+            )
+            solver = Solvers.Solver{T}(verbose = false)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
+        end
+    end
+
+    @testset "repeated cone object" begin
+        T = Float64
+        cones = fill(Cones.Nonnegative{T}(1), 2)
+        model =
+            Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], T[-1; 1;;], T[-1, 2], cones)
+        @test model.cones[1] !== model.cones[2]
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
+    end
+
+    @testset "objective constant on the equalities" begin
+        # reduction leaves rounding errors in place of a zero objective
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[1e6, 1e6], T[1 1], T[1], T[-1 -1], T[0], cones)
+        for reduce in (false, true)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1e6
+        end
+    end
+
+    @testset "UniformScaling and LinearMap data" begin
+        T = Float64
+        (c, b, h) = (T[2, 1], T[1], zeros(T, 2))
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        for (A, b, G, opt_val) in (
+                (I, T[1, 2], -I, 4),
+                (T[1 1], T[1], -I, 1),
+                (T[1 1], T[1], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)), 1),
+            ),
+            rescale in (false, true)
+
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = rescale)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6
+        end
+    end
+
     @testset "inconsistent equalities with large data" begin
         # after rescaling, the inconsistent entries are small relative to the largest in b or c
         T = Float32

@@ -120,11 +120,12 @@ end
 
 # whether the columns of a matrix are numerically linearly independent; overwrites the matrix
 function has_independent_cols!(K::Matrix{T}) where {T <: Real}
-    num_rows = count(!iszero, eachrow(K)) # do not count structural zeros in the tolerance
+    num_rows = count(!iszero, eachrow(K))
     (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return false
     foreach(normalize!, eachcol(K))
     R_diag = diag(qr!(K, ColumnNorm()).R)
-    return abs(last(R_diag)) > num_rows * eps(T)
+    # rounding errors grow like the square root of the number of rows
+    return abs(last(R_diag)) > 2 * sqrt(T(num_rows)) * eps(T)
 end
 
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
