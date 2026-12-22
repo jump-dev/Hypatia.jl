@@ -28,7 +28,7 @@ end
 
 relaxed_tols = (default_tol_relax = 1000,)
 insts = OrderedDict()
-insts["minimal"] = [(("expdesign_D_8_4",), nothing, relaxed_tols)]
+insts["minimal"] = [(("expdesign_D_8_4",),)]
 insts["fast"] = [((inst,), nothing, relaxed_tols) for inst in cblib_diverse]
 insts["various"] = insts["fast"]
 return (CBLIBJuMP, insts)

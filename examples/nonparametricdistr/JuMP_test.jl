@@ -36,11 +36,10 @@ insts["minimal"] = [
 insts["fast"] = [
     ((1000, VecNegLog()),),
     ((500, VecLogCone()),),
-    ((200, VecNegLogEF()), nothing, relaxed_tols),
+    ((200, VecNegLogEF()),),
     ((1000, VecNegEntropy()),),
-    ((200, VecNegLogEF()), nothing, relaxed_tols),
-    ((1000, VecNegPower01(0.3)), nothing, relaxed_tols),
-    ((1000, VecPower12(1.5)), nothing, relaxed_tols),
+    ((1000, VecNegPower01(0.3)),),
+    ((1000, VecPower12(1.5)),),
 ]
 insts["various"] = [
     ((1000, VecNegLog()),),

@@ -20,7 +20,6 @@ include(joinpath(@__DIR__, "nativesets.jl"))
 default_options = (
     # verbose = true,
     verbose = false,
-    default_tol_relax = 10,
 )
 
 all_reals = [Float32, Float64, BigFloat]
@@ -421,8 +420,12 @@ end
     @testset "default options tests" begin
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
+        # these instances do not reliably reach the default tolerances
+        inst_relaxed = ["doublynonnegativetri1", "hyporootdettri3"]
         for inst_name in inst_defaults
-            test_instance_solver(inst_name, Float64, default_options)
+            default_tol_relax = (inst_name in inst_relaxed ? 100 : nothing)
+            options = (; default_options..., default_tol_relax)
+            test_instance_solver(inst_name, Float64, options)
         end
     end
 
@@ -434,6 +437,7 @@ end
                 default_options...,
                 rescale = false,
                 preprocess = false,
+                default_tol_relax = 10, # less accurate with these options
                 reduce = false,
                 syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
             )

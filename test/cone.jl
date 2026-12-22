@@ -684,10 +684,19 @@ end
 # cones
 
 # Nonnegative
-function test_oracles(C::Type{<:Cones.Nonnegative})
+function test_oracles(C::Type{Cones.Nonnegative{T}}) where {T}
     for d in [1, 2, 6]
         test_oracles(C(d))
     end
+    # max and sum proximity
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, ones(T, 3))
+    Cones.load_dual_point(cone, T[1.75, 0.75, 0.5])
+    @test Cones.is_feas(cone)
+    @test Cones.get_proxsqr(cone, one(T), true) ≈ 0.75^2
+    @test Cones.get_proxsqr(cone, one(T), false) ≈ 0.75^2 + 0.25^2 + 0.5^2
+    return
 end
 
 function test_barrier(C::Type{<:Cones.Nonnegative})
@@ -1162,10 +1171,18 @@ end
 show_time_alloc(C::Type{<:Cones.EpiNormInf}) = show_time_alloc(C(9))
 
 # EpiNormEucl
-function test_oracles(C::Type{<:Cones.EpiNormEucl})
+function test_oracles(C::Type{Cones.EpiNormEucl{T}}) where {T}
     for dw in [0, 1, 2, 5]
         test_oracles(C(1 + dw))
     end
+    # dual points on both sides of the boundary
+    cone = C(3)
+    Cones.setup_data!(cone)
+    for u in (4.5, 5.5)
+        Cones.load_dual_point(cone, T[u, 3, 4])
+        @test Cones.is_dual_feas(cone) == (u > 5)
+    end
+    return
 end
 
 function test_barrier(C::Type{<:Cones.EpiNormEucl})
@@ -2273,8 +2290,9 @@ function test_oracles(C::Type{Cones.WSOSInterpNonnegative{T, R}}) where {T, R}
     end
     # only the range of each matrix matters, and linearly dependent columns are an error
     (d, Ps) = rand_interp(1, 2, R)
-    scaled_Ps = [P .* T(10) .^ (-20 .* (0:(size(P, 2) - 1)))' for P in Ps]
+    scaled_Ps = [P .* (eps(T) / 16) .^ (0:(size(P, 2) - 1))' for P in Ps]
     for (Q, scaled_Q) in zip(C(d, Ps).Ps, C(d, scaled_Ps).Ps)
+        @test Q' * Q ≈ I
         @test Q * Q' ≈ scaled_Q * scaled_Q'
     end
     for P in (

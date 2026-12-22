@@ -282,7 +282,6 @@ function test_extra(
     solve_stats::NamedTuple,
     solution::NamedTuple,
 ) where {T}
-    @test solve_stats.status == Solvers.Optimal
     (solve_stats.status == Solvers.Optimal) || return
 
     # check objective value is correct

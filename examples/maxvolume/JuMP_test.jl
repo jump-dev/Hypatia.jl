@@ -8,14 +8,14 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] =
-    [((2, true, false),), ((2, false, true),), ((2, false, true), :SOCExpPSD, relaxed_tols)]
+    [((2, true, false),), ((2, false, true),), ((2, false, true), :SOCExpPSD)]
 insts["fast"] = [
     ((10, true, false),),
-    ((10, false, true), nothing, relaxed_tols),
+    ((10, false, true),),
     ((10, false, true), :SOCExpPSD),
     ((100, true, false),),
-    ((100, false, true), nothing, relaxed_tols),
-    ((100, false, true), :SOCExpPSD, relaxed_tols),
+    ((100, false, true),),
+    ((100, false, true), :SOCExpPSD),
     ((1000, true, false),),
 ]
 insts["various"] = [

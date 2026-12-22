@@ -1,6 +1,7 @@
 import Dualization
 
 function run_duality_test(conetype::Type{<:Hypatia.HypatiaCones{T}}) where {T}
+    Random.seed!(1)
     model = JuMP.GenericModel{T}(Hypatia.Optimizer{T})
     JuMP.@variable(model, t)
     conepars, x = initialize_cone(conetype)
@@ -8,12 +9,14 @@ function run_duality_test(conetype::Type{<:Hypatia.HypatiaCones{T}}) where {T}
     JuMP.@objective(model, Min, t)
     JuMP.set_silent(model)
     JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
     primal_objective = JuMP.objective_value(model)
     JuMP.set_optimizer(
         model,
         Dualization.dual_optimizer(Hypatia.Optimizer{T}; coefficient_type = T),
     )
     JuMP.optimize!(model)
+    @test JuMP.termination_status(model) == MOI.OPTIMAL
     dual_objective = JuMP.objective_value(model)
     @test primal_objective ≈ dual_objective rtol = cbrt(eps(T))
     return nothing

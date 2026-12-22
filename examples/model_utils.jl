@@ -36,12 +36,12 @@ function certificate_violations(
     (c, A, b, G, h, obj_offset) =
         (model.c, model.A, model.b, model.G, model.h, model.obj_offset)
 
-    if status == Solvers.PrimalInfeasible
+    if status in (Solvers.PrimalInfeasible, Solvers.NearPrimalInfeasible)
         x_res = G' * z + A' * y
         x_viol = relative_residual(x_res, c)
         y_viol = T(NaN)
         z_viol = T(NaN)
-    elseif status == Solvers.DualInfeasible
+    elseif status in (Solvers.DualInfeasible, Solvers.NearDualInfeasible)
         y_res = A * x
         z_res = G * x + s
         y_viol = relative_residual(y_res, b)

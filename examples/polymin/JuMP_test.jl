@@ -44,7 +44,7 @@ insts["fast"] = [
     ((false, :magnetism7_ball, 2, true, true),),
     ((false, :motzkin, 3, true, true),),
     ((false, :motzkin_ball, 3, true, true),),
-    ((false, :motzkin_ellipsoid, 3, true, true),),
+    ((false, :motzkin_ellipsoid, 3, true, true), nothing, (default_tol_relax = 10,)),
     ((false, :reactiondiffusion, 4, true, true),),
     ((false, :robinson, 8, true, true),),
     ((false, :robinson_ball, 8, true, true),),

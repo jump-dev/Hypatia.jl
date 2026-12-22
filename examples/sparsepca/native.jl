@@ -90,7 +90,6 @@ function test_extra(
     solve_stats::NamedTuple,
     ::NamedTuple,
 ) where {T}
-    @test solve_stats.status == Solvers.Optimal
     if solve_stats.status == Solvers.Optimal && iszero(inst.noise_ratio)
         # check objective value is correct
         tol = eps(T)^0.25

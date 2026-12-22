@@ -22,6 +22,8 @@ import Hypatia.Cones
 same_range(Q, P) = size(Q) == size(P) && Q' * Q ≈ I && Q * (Q' * P) ≈ P
 
 function test_moi_cones(T::Type{<:Real})
+    Random.seed!(1)
+
     # MOI predefined cones
 
     @testset "PositiveSemidefiniteConeTriangle" begin
@@ -185,13 +187,11 @@ function test_moi_cones(T::Type{<:Real})
     end
 
     @testset "PosSemidefTriSparse" begin
+        side = 5
+        (row_idxs, col_idxs, _) =
+            SparseArrays.findnz(tril!(SparseArrays.sprand(Bool, side, side, 0.3)) + I)
         for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
             (T <: realtypes) || continue
-
-            Random.seed!(1)
-            side = 5
-            (row_idxs, col_idxs, _) =
-                SparseArrays.findnz(tril!(SparseArrays.sprand(Bool, side, side, 0.3)) + I)
 
             moi_cone = Hypatia.PosSemidefTriSparseCone{psdsparseimpl, T, T}(
                 side,
