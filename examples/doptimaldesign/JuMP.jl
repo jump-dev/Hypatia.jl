@@ -15,8 +15,12 @@ where np is a vector of variables representing the number of experiment to run,
 and the columns of V are the vectors representing each experiment
 
 if logdet_obj or rootdet_obj is true, F is the logdet or rootdet function
-if geomean_obj is true, we use a formulation from
-https://picos-api.gitlab.io/picos/optdes.html that finds an equivalent minimizer
+if geomean_obj is true, we use a formulation with second order cones,
+maximize    geomean(diag(L))
+subject to  V × W = L is lower triangular
+            ∑ₖ ‖Wₖ‖² / npₖ <= q, where Wₖ is the kth row of W
+whose optimal value is the square root of the optimal value for rootdet, since
+det(L)² <= det(V × Diagonal(np) × V') × det(∑ₖ Wₖ × Wₖ' / npₖ)
 =#
 
 struct DOptimalDesignJuMP{T <: Real} <: ExampleInstanceJuMP{T}
@@ -55,9 +59,11 @@ function build(inst::DOptimalDesignJuMP{T}) where {T <: Float64}
             JuMP.@constraint(model, vcat(hypo, v1) in MOI.RootDetConeTriangle(q))
         end
     else
-        # hypogeomean + epinormeucl formulation
+        # hypogeomean + epipersquare formulation
         JuMP.@variable(model, L[i in 1:q, j in 1:i])
         JuMP.@variable(model, W[1:p, 1:q])
+        JuMP.@variable(model, u[1:p]) # u[k] >= ‖Wₖ‖² / npₖ
+        JuMP.@constraint(model, sum(u) <= q)
         VW = V * W
         JuMP.@constraints(
             model,
@@ -65,10 +71,33 @@ function build(inst::DOptimalDesignJuMP{T}) where {T <: Float64}
                 [i in 1:q, j in 1:i], VW[i, j] == L[i, j]
                 [i in 1:q, j in (i + 1):q], VW[i, j] == 0
                 vcat(hypo, [L[i, i] for i in 1:q]) in MOI.GeometricMeanCone(1 + q)
-                [i in 1:p], vcat(sqrt(q) * np[i], W[i, :]) in JuMP.SecondOrderCone()
+                [k in 1:p], vcat(np[k] / 2, u[k], W[k, :]) in JuMP.RotatedSecondOrderCone()
             end
         )
     end
 
+    # save for use in tests
+    model.ext[:V] = V
+    model.ext[:np_var] = np
+
     return model
+end
+
+function test_extra(inst::DOptimalDesignJuMP{T}, model::JuMP.Model) where {T}
+    stat = JuMP.termination_status(model)
+    @test stat == MOI.OPTIMAL
+    (stat == MOI.OPTIMAL) || return
+
+    # check objective
+    tol = eps(T)^0.2
+    V = model.ext[:V]
+    np_opt = JuMP.value.(model.ext[:np_var])
+    logdet_val = logdet(Symmetric(V * Diagonal(np_opt) * V'))
+    if inst.logdet_obj
+        obj_result = logdet_val
+    else
+        obj_result = exp(logdet_val / inst.q / (inst.geomean_obj ? 2 : 1))
+    end
+    @test JuMP.objective_value(model) ≈ obj_result atol = tol rtol = tol
+    return
 end

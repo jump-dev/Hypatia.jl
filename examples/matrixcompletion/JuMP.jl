@@ -102,7 +102,7 @@ function test_extra(inst::MatrixCompletionJuMP{T}, model::JuMP.Model) where {T}
     tol = eps(T)^0.2
     x_opt = JuMP.value.(model.ext[:x_var])
     x_geom = exp(sum(log, x_opt) / length(x_opt))
-    @test x_geom <= 1 + tol
+    @test x_geom >= 1 - tol
     X_opt = JuMP.value.(model.ext[:X_var])
     s = (inst.symmetric ? abs.(eigvals(Symmetric(X_opt, :U))) : svdvals(X_opt))
     snorm = (inst.nuclear_obj ? sum(s) : maximum(s))

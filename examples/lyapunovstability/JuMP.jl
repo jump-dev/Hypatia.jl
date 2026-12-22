@@ -12,7 +12,7 @@ eigenvalue problem related to Lyapunov stability example from sec 2.2.2, 6.3.2
 S. Boyd, L. El Ghaoui, E. Feron, and V. Balakrishnan:
 minimize    t
 subject to  P in S_+
-            [-A'*P - P*A - C'C, P*B;
+            [-A'*P - P*A - C'*C/100, P*B;
             B'*P, tI] in S_+
 for the system with linear dynamics x_dot = A*x
 
@@ -29,13 +29,14 @@ Lyapunov function for the system x_dot = A*x+g(x), norm(g(x)) <= gamma*norm(x)
 
 struct LyapunovStabilityJuMP{T <: Real} <: ExampleInstanceJuMP{T}
     num_rows::Int
-    num_cols::Int # ignored if linear_dynamics
+    num_cols::Int # ignored if not linear_dynamics
     linear_dynamics::Bool # solve problem 1 in the description, else problem 2
     use_matrixepipersquare::Bool # use matrixepipersquare cone, else PSD cone
 end
 
 function build(inst::LyapunovStabilityJuMP{T}) where {T <: Float64}
-    (num_rows, num_cols) = (inst.num_rows, inst.num_cols)
+    num_rows = inst.num_rows
+    num_cols = (inst.linear_dynamics ? inst.num_cols : num_rows)
 
     model = JuMP.Model()
     JuMP.@variable(model, t)
@@ -67,7 +68,7 @@ function build(inst::LyapunovStabilityJuMP{T}) where {T <: Float64}
     else
         JuMP.@constraint(
             model,
-            Symmetric([t.*Matrix(I, num_cols, num_cols) W'; W U]) in JuMP.PSDCone()
+            Symmetric([t .* Matrix(I, num_cols, num_cols) W'; W U]) in JuMP.PSDCone()
         )
     end
 

@@ -58,12 +58,13 @@ function build(inst::SparseLMIJuMP{T}) where {T <: Float64}
     JuMP.@objective(model, Min, y)
     JuMP.@variable(model, x[1:num_Ps])
     JuMP.@constraint(model, sum(x) == 1)
-    Ss = [Qs[k] + y * matI + sum(x[i] * Ps[k, i] for i in 1:num_Ps) for k in 1:num_lmis]
-    model.ext[:S_vars] = Ss
+    S(k) =
+        JuMP.@expression(model, Qs[k] + y * matI + sum(x[i] * Ps[k, i] for i in 1:num_Ps))
+    model.ext[:S_vars] = (S(k) for k in 1:num_lmis) # lazy, only used in tests
 
     if inst.use_psd || inst.use_sparsepsd
         for k in 1:num_lmis
-            Sk = Symmetric(Ss[k])
+            Sk = Symmetric(S(k))
             if inst.use_psd
                 JuMP.@constraint(model, Sk in JuMP.PSDCone())
             else

@@ -96,7 +96,8 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
         pq = p * q
         qq = q^2
         num_trivars = Cones.svec_length(q)
-        c = vcat(-one(T), zeros(T, p + pq + num_trivars))
+        # variables are the hypograph variable, np, u, W, L
+        c = vcat(-one(T), zeros(T, 2p + pq + num_trivars))
 
         A_VW = zeros(T, qq, pq)
         A_lowertri = zeros(T, qq, num_trivars)
@@ -116,37 +117,41 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
             end
         end
         A = [
-            zero(T) A zeros(T, 1, pq + num_trivars)
-            zeros(T, qq, 1 + p) A_VW A_lowertri
+            zero(T) A zeros(T, 1, p + pq + num_trivars)
+            zeros(T, 1, 1 + p) ones(T, 1, p) zeros(T, 1, pq + num_trivars) # sum(u) == q
+            zeros(T, qq, 1 + 2p) A_VW A_lowertri
         ]
-        b = vcat(b, zeros(T, qq))
+        b = vcat(b, T(q), zeros(T, qq))
 
         G_geo = zeros(T, q, num_trivars)
         for i in 1:q
             G_geo[i, sum(1:i)] = -1
         end
         push!(cones, Cones.HypoGeoMean{T}(1 + q))
-        G_soc_epi = zeros(T, pq + p, p)
-        G_soc = zeros(T, pq + p, pq)
-        epi_idx = 1
+        # np[i] * u[i] >= ||W[i, :]||^2
+        G_soc_np = zeros(T, pq + 2p, p)
+        G_soc_u = zeros(T, pq + 2p, p)
+        G_soc_W = zeros(T, pq + 2p, pq)
+        row_idx = 1
         col_idx = 1
         for i in 1:p
-            push!(cones, Cones.EpiNormEucl{T}(q + 1))
-            G_soc_epi[epi_idx, i] = -sqrt(T(q))
-            G_soc[(epi_idx + 1):(epi_idx + q), col_idx:(col_idx + q - 1)] =
+            push!(cones, Cones.EpiPerSquare{T}(q + 2))
+            G_soc_np[row_idx, i] = -inv(T(2))
+            G_soc_u[row_idx + 1, i] = -1
+            G_soc_W[(row_idx + 2):(row_idx + q + 1), col_idx:(col_idx + q - 1)] =
                 Matrix{T}(-I, q, q)
-            epi_idx += q + 1
+            row_idx += q + 2
             col_idx += q
         end
-        zero1 = zeros(T, size(G_norminf, 1), pq + num_trivars)
-        zero2 = zeros(T, pq + p, num_trivars)
+        zero1 = zeros(T, size(G_norminf, 1), p + pq + num_trivars)
+        zero2 = zeros(T, pq + 2p, num_trivars)
         G = [
             zeros(T, size(G_norminf, 1)) G_norminf zero1
-            -one(T) zeros(T, 1, p + pq + num_trivars) # geomean
-            zeros(T, q, 1 + p + pq) G_geo # geomean
-            zeros(T, pq + p) G_soc_epi G_soc zero2 # epinormeucl
+            -one(T) zeros(T, 1, 2p + pq + num_trivars) # geomean
+            zeros(T, q, 1 + 2p + pq) G_geo # geomean
+            zeros(T, pq + 2p) G_soc_np G_soc_u G_soc_W zero2 # epipersquare
         ]
-        h = vcat(h_norminf, zeros(T, p + 1 + q + pq))
+        h = vcat(h_norminf, zeros(T, 1 + q + pq + 2p))
     end
 
     if (inst.rootdet_obj && !inst.use_rootdet) || (inst.logdet_obj && !inst.use_logdet)
