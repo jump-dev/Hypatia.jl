@@ -114,19 +114,21 @@ function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
             smat_to_svec!(K_i, A_i, sqrt(T(2)))
         end
     end
-    cone.is_independent = has_independent_cols!(cone.K)
+    cone.is_independent = !isnothing(independent_cols_qr!(cone.K))
     return
 end
 
-# whether the columns of a matrix are numerically linearly independent; overwrites the matrix
-function has_independent_cols!(K::Matrix{T}) where {T <: Real}
+# pivoted QR factorization of a matrix after normalizing its columns, or nothing if the
+# columns are numerically linearly dependent; overwrites the matrix
+function independent_cols_qr!(K::Matrix{<:RealOrComplex{T}}) where {T <: Real}
     num_rows = count(!iszero, eachrow(K))
-    (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return false
+    (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return nothing
     foreach(normalize!, eachcol(K))
-    R_diag = diag(qr!(K, ColumnNorm()).R)
+    F = qr!(K, ColumnNorm())
     # the rounding errors in the last entry for dependent columns were found to grow like
     # the square root of the number of rows
-    return abs(last(R_diag)) > 2 * sqrt(T(num_rows)) * eps(T)
+    tol = 2 * sqrt(T(num_rows)) * eps(T)
+    return all(r -> abs(r) > tol, diag(F.R)) ? F : nothing
 end
 
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
