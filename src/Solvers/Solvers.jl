@@ -404,7 +404,16 @@ end
 const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Solver)) - 1)]
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
-    solver.orig_model = model
+    # copy the data that can be modified, so that modifying it only changes the solver
+    solver.orig_model = Models.Model{T}(
+        copy(model.c),
+        model.A,
+        copy(model.b),
+        model.G,
+        copy(model.h),
+        model.cones,
+        obj_offset = model.obj_offset,
+    )
     solver.reuse_setup = false
     solver.status = Loaded
     return
@@ -418,7 +427,7 @@ end
 
 function modify_c(solver::Solver{T}, c_new::AbstractVector{T}) where {T <: Real}
     @assert length(c_new) == solver.orig_model.n
-    solver.orig_model.c = c_new
+    copyto!(solver.orig_model.c, c_new)
     solver.status = Modified
     return
 end
@@ -436,7 +445,7 @@ end
 
 function modify_b(solver::Solver{T}, b_new::AbstractVector{T}) where {T <: Real}
     @assert length(b_new) == solver.orig_model.p
-    solver.orig_model.b = b_new
+    copyto!(solver.orig_model.b, b_new)
     solver.status = Modified
     return
 end
@@ -454,7 +463,7 @@ end
 
 function modify_h(solver::Solver{T}, h_new::AbstractVector{T}) where {T <: Real}
     @assert length(h_new) == solver.orig_model.q
-    solver.orig_model.h = h_new
+    copyto!(solver.orig_model.h, h_new)
     solver.status = Modified
     return
 end

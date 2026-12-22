@@ -234,6 +234,31 @@ end
         end
     end
 
+    @testset "modifying entries of vectors that are shared" begin
+        # minimize x subject to x = 1 and x ≥ 1
+        T = Float64
+        (v, w) = (T[1], T[-1])
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(v, T[1;;], v, T[-1;;], w, cones)
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.modify_b(solver, [1], T[2])
+        Solvers.modify_h(solver, [1], T[0])
+        Solvers.modify_obj_offset(solver, T(1))
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 3
+        for modify in (Solvers.modify_c, Solvers.modify_b)
+            modify(solver, v)
+            modify(solver, [1], T[4])
+        end
+        Solvers.modify_h(solver, w)
+        Solvers.modify_h(solver, [1], T[0])
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 17
+        @test (v, w) == (T[1], T[-1])
+        @test (model.c, model.b, model.h, model.obj_offset) == (T[1], T[1], T[-1], 0)
+    end
+
     @testset "consistency check with large data" begin
         # x₁ is fixed to 1 and x₂ is free with zero cost
         T = Float64
