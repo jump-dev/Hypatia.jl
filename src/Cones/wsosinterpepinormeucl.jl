@@ -77,7 +77,7 @@ mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
         cone.dim = U * R
         cone.R = R
         cone.U = U
-        cone.Ps = Ps
+        cone.Ps = orthonormal_basis.(Ps)
         cone.nu = 2 * sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
