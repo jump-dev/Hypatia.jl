@@ -139,33 +139,26 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     return true
 end
 
-# A and G for preprocessing, with a diagonal matrix made sparse, since its submatrices and a
-# stack of two are dense; if the other matrix is dense, it is kept, so that [A; G] is dense
-function sparse_diagonals(model::Models.Model)
-    is_dense(M) = isa(M, AbstractMatrix) && !(M isa Diagonal || issparse(M) || isempty(M))
-    convert_diagonal(M, other) = (M isa Diagonal && !is_dense(other)) ? sparse(M) : M
-    (A, G) = (model.A, model.G)
-    return (convert_diagonal(A, G), convert_diagonal(G, A))
-end
-
 function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     n = model.n
     solver.x_keep_idxs = 1:n
     iszero(n) && return
 
-    if solver.init_use_indirect ||
-       !isa(model.A, AbstractMatrix) ||
-       !isa(model.G, AbstractMatrix)
+    A = model.A
+    G = model.G
+    if solver.init_use_indirect || !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
         return
     end
 
     # direct method
-    (A, G) = sparse_diagonals(model)
+    use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = if iszero(model.p)
         # A is empty
         if issparse(G)
             G
+        elseif G isa Diagonal && use_sparse_fact
+            sparse(G)
         elseif G isa Matrix{T}
             copy(G)
         else
@@ -176,9 +169,8 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
     AG_fact =
         solver.AG_fact = if issparse(AG)
-            if !(USE_GPL_LIBS && T <: Float64)
-                has_sparse = issparse(model.G) || (!iszero(model.p) && issparse(model.A))
-                has_sparse && @warn(
+            if !use_sparse_fact
+                @warn(
                     "using dense factorization of [A; G] in preprocessing and " *
                     "initial point finding because sparse factorization for number " *
                     "type $T is not supported by SparseArrays (or GPL libs are absent)",
@@ -271,11 +263,11 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     (iszero(p) || solver.init_use_indirect) && return
 
     # factorize A'
-    A = (model.A isa Diagonal ? sparse(model.A) : model.A) # its submatrices are dense
+    A = model.A
     Ap_fact =
         solver.Ap_fact = if issparse(A)
             if !(USE_GPL_LIBS && T <: Float64)
-                issparse(model.A) && @warn(
+                @warn(
                     "using dense factorization of A' in preprocessing and initial " *
                     "point finding because sparse factorization for number type $T " *
                     "is not supported by SparseArrays (or GPL libs are absent)",
@@ -331,8 +323,8 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 
     solver.y_keep_idxs = y_keep_idxs
 
-    if !solver.config.reduce || iszero(Ap_rank)
-        # not reducing, or nothing to eliminate
+    if !solver.config.reduce
+        # not reducing
         # modify model to remove/reorder some dual variables y
         model.A = A[y_keep_idxs, :]
         model.p = Ap_rank

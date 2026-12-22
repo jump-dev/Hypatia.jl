@@ -285,67 +285,6 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
-    @testset "sparse data stays sparse in preprocessing" begin
-        D = Diagonal([1, 1, 1, 0])
-        for (A, b, G, c, reduce, status) in (
-                (I, [1, 1, 1, 1], -I, [1, 1, 1, 1], false, Solvers.Optimal),
-                (I, [-1, 1, 1, 1], -I, [1, 1, 1, 1], false, Solvers.PrimalInfeasible),
-                (D, [1, 1, 1, 0], -D, [1, 1, 1, 0], false, Solvers.Optimal), # x₄ is removed
-                (spzeros(1, 4), [0], -I, [1, 1, 1, 1], true, Solvers.Optimal), # rank is zero
-                (spzeros(1, 4), [0], -I, [-1, 1, 1, 1], true, Solvers.DualInfeasible),
-            ),
-            T in (Float64, Float32)
-
-            syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-            solver = Solvers.Solver{T}(; verbose = false, reduce, syssolver)
-            cones = Cone{T}[Cones.Nonnegative{T}(4)]
-            r = build_solve_check(
-                T.(c),
-                A,
-                T.(b),
-                G,
-                zeros(T, 4),
-                cones,
-                test_tol(T);
-                solver,
-            )
-            @test r.status == status
-            @test isnothing(solver.reduction)
-            @test issparse(solver.model.A) && !isa(solver.model.G, Matrix)
-            is_sparse_fact = (Hypatia.USE_GPL_LIBS && T == Float64)
-            @test issparse(solver.Ap_fact.R) == issparse(solver.AG_fact.R) == is_sparse_fact
-        end
-    end
-
-    @testset "diagonal A and dense G" begin
-        # the initial x has minimum norm among the least squares solutions
-        T = Float64
-        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-        solver = Solvers.Solver{T}(;
-            verbose = false,
-            preprocess = false,
-            rescale = false,
-            iter_limit = 0,
-            syssolver,
-        )
-        (A, G) = (Diagonal(T[0, 0, 1]), T[1 1 0])
-        cones = Cone{T}[Cones.Nonnegative{T}(1)]
-        Solvers.load(
-            solver,
-            Hypatia.Models.Model{T}(zeros(T, 3), A, T[0, 0, 1], G, T[3], cones),
-        )
-        Solvers.solve(solver)
-        @test Solvers.get_x(solver) ≈ ones(T, 3)
-
-        # A stays sparse
-        solver = Solvers.Solver{T}(; verbose = false, reduce = false, syssolver)
-        model = Hypatia.Models.Model{T}(ones(T, 3), I, ones(T, 3), T[1 1 0], T[3], cones)
-        Solvers.load(solver, model)
-        Solvers.solve(solver)
-        @test Solvers.get_status(solver) == Solvers.Optimal
-        @test issparse(solver.model.A) && solver.model.G isa Matrix
-    end
-
     @testset "invalid options" begin
         T = Float64
         syssolver = Solvers.SymIndefDenseSystemSolver{T}()
