@@ -12,7 +12,6 @@ interpolant-basis nonnegativity cones
 
 module LowRankOptExt
 
-using LinearAlgebra
 import Hypatia
 import Hypatia: MOI, VAF
 import LowRankOpt as LRO
@@ -29,14 +28,6 @@ const _DualRankOnePSD{T <: Real, F <: AbstractVector{T}} = LRO.LinearCombination
     LRO.TriangleVectorization{T, LRO.Factorization{T, F, LRO.One{T}}},
 }
 
-# the matrix with the vectors of the set as rows; if there are fewer vectors than the side
-# dimension, P' * Diagonal(y) * P is always singular, so use the coordinates of the rows in an
-# orthonormal basis of their span, which define the same set
-function _factor_matrix(vectors::Vector, ::Type{T}) where {T <: Real}
-    P = Matrix{T}(reduce(vcat, [v.matrix.factor' for v in vectors]))
-    return size(P, 1) < size(P, 2) ? Matrix(qr!(Matrix(P')).R') : P
-end
-
 function Hypatia.cone_from_moi(
     ::Type{T},
     cone::Union{_PrimalRankOnePSD, _DualRankOnePSD},
@@ -45,7 +36,7 @@ function Hypatia.cone_from_moi(
         T,
         Hypatia.WSOSInterpNonnegativeCone{T, T}(
             length(cone.vectors),
-            [_factor_matrix(cone.vectors, T)],
+            [reduce(vcat, [v.matrix.factor' for v in cone.vectors])],
             cone isa _DualRankOnePSD,
         ),
     )
