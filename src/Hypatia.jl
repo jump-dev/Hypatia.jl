@@ -36,7 +36,6 @@ import MathOptInterface
 const MOI = MathOptInterface
 const VI = MOI.VariableIndex
 const SAF = MOI.ScalarAffineFunction
-const VV = MOI.VectorOfVariables
 const VAF = MOI.VectorAffineFunction
 include("MathOptInterface/cones.jl")
 include("MathOptInterface/bridges.jl")

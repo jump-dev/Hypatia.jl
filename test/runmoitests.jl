@@ -94,6 +94,38 @@ end
         end
     end
 
+    # with independent vectors, both sets are the nonnegative orthant
+    @testset "LowRankOpt fewer vectors than the side $S" for S in [
+        LRO.SetDotProducts{LRO.WITHOUT_SET},
+        LRO.LinearCombinationInSet{LRO.WITHOUT_SET},
+    ]
+        T = Float64
+        set = S(
+            MOI.PositiveSemidefiniteConeTriangle(3),
+            LRO.TriangleVectorization.([
+                LRO.positive_semidefinite_factorization(a) for
+                a in (T[1, 2, 0], T[1, 0, -1])
+            ]),
+        )
+        opt = Hypatia.Optimizer{T}(verbose = false)
+        model = MOI.Bridges.full_bridge_optimizer(
+            MOI.Utilities.CachingOptimizer(
+                MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}()),
+                opt,
+            ),
+            T,
+        )
+        y = MOI.add_variables(model, 2)
+        MOI.add_constraint(model, MOI.Utilities.vectorize(one(T) .* y), set)
+        MOI.add_constraint(model, one(T) * y[1] + one(T) * y[2], MOI.EqualTo(one(T)))
+        obj = one(T) * y[1] + T(2) * y[2]
+        MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(model, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.VariablePrimal(), y) ≈ [1, 0] atol = 1e-6
+    end
+
     @testset "Supports $T" for T in [Float64, BigFloat]
         model = Hypatia.Optimizer{T}()
         F = MOI.VectorAffineFunction{T}
