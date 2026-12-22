@@ -94,7 +94,7 @@ end
                 modified in (false, true)
 
                 (A, G) = (hcat(A1, A1[:, 1:dep]), hcat(G1, G1[:, 1:dep]))
-                b = A * ones(T, n + dep)
+                b = A * T.(1:(n + dep))
                 c = A' * ones(T, p) - G' * ones(T, n)
                 cones = Cone{T}[Cones.Nonnegative{T}(n)]
                 model = Hypatia.Models.Model{T}(c, A, b, G, zeros(T, n), cones)
@@ -116,6 +116,45 @@ end
                 AG = Matrix(vcat(model.A, model.G))
                 @test point.x ≈ AG \ vcat(model.b, model.h - point.s)
             end
+        end
+    end
+
+    @testset "consistency check with large data" begin
+        # x₁ is fixed to 1 and x₂ is free with zero cost
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        (A, b, c) = (T[2401 0], T[2401], T[2.0 ^ 28, 0])
+        model = Hypatia.Models.Model{T}(c, A, b, zeros(T, 1, 2), T[1], cones)
+        for reduce in (false, true)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 2.0^28
+        end
+    end
+
+    @testset "QRChol without rescaling, types of A and G" begin
+        # minimize x₂ subject to x₁ = 1 and x₂ ≥ 0
+        T = Float64
+        As = [T[1 0], sparse(T[1 0]), sparse(Int32[1], Int32[1], T[1], 1, 2)]
+        Gs = [T[0 -1], sparse(T[0 -1]), T[0, -1]', -one(T) * I]
+        for A in vcat(As, [zeros(T, 0, 2)]), G in Gs, reduce in (false, true)
+            q = (G isa UniformScaling ? 2 : 1)
+            iszero(size(A, 1)) && q == 1 && continue
+            b = ones(T, size(A, 1))
+            cones = Cone{T}[Cones.Nonnegative{T}(q)]
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = reduce,
+                rescale = false,
+                use_dense_model = false,
+            )
+            model = Hypatia.Models.Model{T}(T[0, 1], A, b, G, zeros(T, q), cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
         end
     end
 

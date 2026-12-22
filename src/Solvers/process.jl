@@ -13,13 +13,13 @@ const MatrixyAG = Union{AbstractMatrix, UniformScaling}
 
 # Q factor of a sparse QR factorization A[prow, pcol] = Q R, with the row permutation
 # included so that it is used like the Q factor of a dense A[:, p] = Q R
-struct RowPermutedQ{T <: Real, F <: LinearAlgebra.AbstractQ{T}} <:
+struct RowPermutedQ{T <: Real, F <: LinearAlgebra.AbstractQ{T}, I <: Integer} <:
        LinearAlgebra.AbstractQ{T}
     Q::F
-    prow::Vector{Int}
+    prow::Vector{I}
 end
 
-Base.size(Q::RowPermutedQ, dim::Integer...) = size(Q.Q, dim...)
+Base.size(Q::RowPermutedQ) = size(Q.Q)
 
 function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVector)
     x[Q.prow] = lmul!(Q.Q, copy(x))
@@ -33,9 +33,10 @@ function LinearAlgebra.lmul!(
     return copyto!(x, lmul!(Qt.Q.Q', x[Qt.Q.prow]))
 end
 
-# very inefficient method used for sparse A * QRSparseQ
+# G Q, where a very inefficient method is used for sparse G and sparse QR
 # see https://github.com/JuliaLang/julia/issues/31124#issuecomment-501540818
-Base.:*(A::AbstractMatrix, Q::RowPermutedQ) = A[:, Q.prow] * Q.Q
+mul_G_Q(G, Q) = G * Q
+mul_G_Q(G::AbstractMatrix, Q::RowPermutedQ) = G[:, Q.prow] * Q.Q
 
 # Q factor and column permutation of a pivoted QR factorization
 get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
@@ -184,11 +185,12 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     @views mul!(residual, A', yz_sub[1:p], true, true)
     res_norm = norm(residual, Inf)
 
-    if res_norm > solver.tol_inconsistent
+    tol = solver.tol_inconsistent * (1 + norm(model.c, Inf))
+    if res_norm > tol
         if solver.verbose
             println(
                 "some dual equality constraints are inconsistent " *
-                "(residual norm $res_norm, tolerance $(solver.tol_inconsistent))",
+                "(residual norm $res_norm, tolerance $tol)",
             )
         end
         solver.status = DualInconsistent
@@ -303,11 +305,12 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         lmul!(Ap_Q, x_sub)
         residual = norm(model.A * x_sub - model.b, Inf)
 
-        if residual > solver.tol_inconsistent
+        tol = solver.tol_inconsistent * (1 + norm(model.b, Inf))
+        if residual > tol
             if solver.verbose
                 println(
                     "some primal equality constraints are inconsistent " *
-                    "(residual $residual, tolerance $(solver.tol_inconsistent))",
+                    "(residual $residual, tolerance $tol)",
                 )
             end
             solver.status = PrimalInconsistent
@@ -342,7 +345,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     else
         model.G
     end
-    GQ = G_mul * Ap_Q
+    GQ = mul_G_Q(G_mul, Ap_Q)
     solver.reduce_GQ1 = GQ[:, 1:Ap_rank]
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
