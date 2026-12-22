@@ -32,7 +32,7 @@ mutable struct EpiNormEucl{T <: Real} <: Cone{T}
     dist::T
 
     function EpiNormEucl{T}(dim::Int) where {T <: Real}
-        @assert dim >= 2
+        @assert dim >= 1
         cone = new{T}()
         cone.dim = dim
         return cone
