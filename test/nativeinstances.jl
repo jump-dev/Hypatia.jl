@@ -262,6 +262,49 @@ function dualinfeas3(T; options...)
     @test r.status == Solvers.DualInfeasible
 end
 
+# the ray is in the interior of the cone, so the dual point converges to zero
+function dualinfeas4(T; options...)
+    tol = test_tol(T)
+    # the rays are [3, 1, 1] for the first cone and [2, 2, 1] for the others
+    for cone in (
+        Cones.EpiNormEucl{T}(3),
+        Cones.EpiPerSquare{T}(3),
+        Cones.GeneralizedPower{T}(T[1, 1] / 2, 1),
+    )
+        c = T[-1, 0, 0]
+        A = T[1 1 -4]
+        b = T[1]
+        G = Matrix{T}(-I, 3, 3)
+        h = zeros(T, 3)
+
+        r = build_solve_check(c, A, b, G, h, Cone{T}[cone], tol; options...)
+        @test r.status == Solvers.DualInfeasible
+    end
+end
+
+# the cone constraint is strictly slack at the optimum, so its dual point converges to zero
+function slackcone1(T; options...)
+    tol = test_tol(T)
+    for cone in (
+        Cones.EpiNormEucl{T}(3),
+        Cones.EpiPerSquare{T}(3),
+        Cones.GeneralizedPower{T}(T[1, 1] / 2, 1),
+    )
+        c = T[-1]
+        A = zeros(T, 0, 1)
+        b = T[]
+        G = T[1; 0; 0; -1;;]
+        h = T[1, 1000, 100, 0]
+        cones = Cone{T}[Cones.Nonnegative{T}(1), cone]
+
+        r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+        @test r.status == Solvers.Optimal
+        @test r.primal_obj ≈ -1 atol = tol rtol = tol
+        @test r.s ≈ [0, 1000, 100, 1] atol = tol rtol = tol
+        @test norm(r.z[2:4]) ≈ 0 atol = tol
+    end
+end
+
 function nonnegative1(T; options...)
     tol = test_tol(T)
     Random.seed!(1)

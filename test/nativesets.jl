@@ -18,12 +18,14 @@ inst_infeas = [
     "dualinfeas1",
     "dualinfeas2",
     "dualinfeas3",
+    "dualinfeas4",
 ]
 
 inst_minimal = ["primalinfeas3", "dualinfeas3", "epinorminf4", "hyporootdettri4"]
 
 inst_cones_few = [
     "nonnegative1",
+    "slackcone1",
     "possemideftri1",
     "possemideftri5",
     "doublynonnegativetri1",
@@ -57,6 +59,7 @@ inst_cones_few = [
 # superset of inst_cones_few
 inst_cones_many = [
     "nonnegative1",
+    "slackcone1",
     "nonnegative2",
     "nonnegative3",
     "nonnegative4",

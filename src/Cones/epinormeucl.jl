@@ -69,14 +69,8 @@ function update_feas(cone::EpiNormEucl{T}) where {T}
 end
 
 function is_dual_feas(cone::EpiNormEucl{T}) where {T}
-    u = cone.dual_point[1]
-
-    if u > eps(T)
-        @views dual_dist = abs2(u) - sum(abs2, cone.dual_point[2:end])
-        return (dual_dist > 2 * eps(T))
-    end
-
-    return false
+    # not squared, since the dual point can be near zero
+    @views return (cone.dual_point[1] - norm(cone.dual_point[2:end]) > eps(T))
 end
 
 function update_grad(cone::EpiNormEucl)
