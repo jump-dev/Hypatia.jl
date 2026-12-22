@@ -195,6 +195,7 @@ mutable struct Solver{T <: Real}
 
     # result (solution) point
     result::Point{T}
+    has_result::Bool # last solve finished with a solution or certificate in result
 
     # residuals
     x_residual::Vector{T}
@@ -319,8 +320,7 @@ mutable struct Solver{T <: Real}
     end
 end
 
-# check that the options are consistent, when constructing and before solving since
-# options can be changed after construction
+# check that the options are consistent; they can be changed after construction
 function check_options(solver::Solver{T}) where {T <: Real}
     if solver.syssolver isa QRCholSystemSolver{T}
         @assert solver.preprocess # require preprocessing for QRCholSystemSolver # TODO only need primal eq preprocessing or reduction
@@ -335,8 +335,11 @@ function check_options(solver::Solver{T}) where {T <: Real}
         solver.tol_abs_opt,
         solver.tol_feas,
         solver.tol_infeas,
+        solver.tol_tau_infeas,
         solver.tol_illposed,
         solver.tol_slow,
+        solver.init_tol_qr,
+        solver.tol_inconsistent,
     ) >= 0
     return
 end
@@ -457,9 +460,6 @@ end
 
 function setup_loaded(solver::Solver{T}) where {T <: Real}
     orig_model = solver.orig_model
-    if solver.use_dense_model
-        Models.densify!(orig_model)
-    end
     solver.result = Point(orig_model)
 
     # copy original model to solver.model, which may be modified
@@ -473,6 +473,9 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
             orig_model.cones,
             obj_offset = orig_model.obj_offset,
         )
+    if solver.use_dense_model
+        Models.densify!(model)
+    end
 
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
 
@@ -593,6 +596,7 @@ end
 
 function setup_solver(solver::Solver{T}) where {T <: Real}
     solver.status = SolveCalled
+    solver.has_result = false
     solver.num_iters = 0
     solver.solve_time = time()
 

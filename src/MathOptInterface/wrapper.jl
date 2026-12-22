@@ -401,19 +401,9 @@ function MOI.get(opt::Optimizer, attr::MOI.DualObjectiveValue)
     return _sense_val(opt.obj_sense) * opt.solver.dual_obj
 end
 
-# the solver has no solution or certificate before a solve of the current model, after
-# detecting inconsistent equalities, if the solve stopped with an error, or if
-# postprocessing discarded the final iterate and filled the result with NaN
 function MOI.get(opt::Optimizer, ::MOI.ResultCount)
     solver = opt.solver
-    status = solver.status
-    if status in _unsolved_statuses ||
-       status in
-       (Solvers.PrimalInconsistent, Solvers.DualInconsistent, Solvers.SolveCalled) ||
-       any(isnan, solver.result.vec)
-        return 0
-    end
-    return 1
+    return (solver.status in _unsolved_statuses || !solver.has_result) ? 0 : 1
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.VariablePrimal, vi::VI)

@@ -479,6 +479,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         result.y ./= solver.b_scale
         result.x ./= solver.c_scale
     end
+    solver.has_result = true
 
     return
 end

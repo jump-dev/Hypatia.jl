@@ -194,12 +194,42 @@ include(joinpath(@__DIR__, "moicones.jl"))
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 4 rtol = 1e-6
+    end
 
-        # no result if the final iterate was discarded, or the solve stopped with an error
-        opt.solver.result.vec .= NaN
+    @testset "discarded iterate then modify and solve" begin
+        (src, x, ci) = lp_src()
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        index_map = MOI.copy_to(opt, src)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+
+        # postprocessing discards an iterate with nonpositive tau
+        Hypatia.Solvers.setup_solver(opt.solver)
         @test MOI.get(opt, MOI.ResultCount()) == 0
-        opt.solver.status = Hypatia.Solvers.SolveCalled
+        opt.solver.point.tau[] = -1
+        Hypatia.Solvers.postprocess(opt.solver)
+        opt.solver.status = Hypatia.Solvers.NumericalFailure
         @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
+
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-2.0]))
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 2 rtol = 1e-6
+    end
+
+    @testset "optimize again without the dense model option" begin
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.copy_to(opt, first(lp_src()))
+        G = opt.solver.orig_model.G
+        MOI.optimize!(opt)
+        @test opt.solver.orig_model.G === G # the original model is not modified
+        MOI.set(opt, MOI.RawOptimizerAttribute("use_dense_model"), false)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
 
     @testset "options are checked before solving" begin
