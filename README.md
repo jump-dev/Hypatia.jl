@@ -98,7 +98,7 @@ If you find Hypatia solver useful, please cite our [solver paper](https://pubson
     volume={34},
     number={5},
     pages={2686--2699},
-    doi={https://doi.org/10.1287/ijoc.2022.1202}
+    doi={10.1287/ijoc.2022.1202}
 }
 ```
 
@@ -112,6 +112,6 @@ If you find aspects of Hypatia's IPM implementation useful, please cite our [alg
     publisher={Springer},
     volume={15},
     pages={53--101},
-    doi={https://doi.org/10.1007/s12532-022-00226-0}
+    doi={10.1007/s12532-022-00226-0}
 }
 ```

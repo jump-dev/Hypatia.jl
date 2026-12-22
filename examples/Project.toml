@@ -21,7 +21,7 @@ SumOfSquares = "4b9e565b-77fc-50a5-a571-1244f986bda1"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [compat]
-CSV = "0.10, 1"
+CSV = "0.10"
 Combinatorics = "1"
 DataFrames = "1.6"
 DataStructures = "0.18 - 0.19"
