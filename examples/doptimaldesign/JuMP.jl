@@ -17,10 +17,12 @@ and the columns of V are the vectors representing each experiment
 if logdet_obj or rootdet_obj is true, F is the logdet or rootdet function
 if geomean_obj is true, we use a formulation with second order cones,
 maximize    geomean(diag(L))
-subject to  V × W = L is lower triangular
+subject to  L = V × W is lower triangular
             ∑ₖ ‖Wₖ‖² / npₖ <= q, where Wₖ is the kth row of W
 whose optimal value is the square root of the optimal value for rootdet, since
-det(L)² <= det(V × Diagonal(np) × V') × det(∑ₖ Wₖ × Wₖ' / npₖ)
+det(L)² <= det(V × Diagonal(np) × V') × det(∑ₖ Wₖ' × Wₖ / npₖ), where the last
+factor is at most 1, and both are equalities if L is the Cholesky factor of
+V × Diagonal(np) × V' and W = Diagonal(np) × V' × inv(L')
 =#
 
 struct DOptimalDesignJuMP{T <: Real} <: ExampleInstanceJuMP{T}
@@ -60,16 +62,14 @@ function build(inst::DOptimalDesignJuMP{T}) where {T <: Float64}
         end
     else
         # hypogeomean + epipersquare formulation
-        JuMP.@variable(model, L[i in 1:q, j in 1:i])
         JuMP.@variable(model, W[1:p, 1:q])
         JuMP.@variable(model, u[1:p]) # u[k] >= ‖Wₖ‖² / npₖ
         JuMP.@constraint(model, sum(u) <= q)
-        VW = V * W
+        L = V * W
         JuMP.@constraints(
             model,
             begin
-                [i in 1:q, j in 1:i], VW[i, j] == L[i, j]
-                [i in 1:q, j in (i + 1):q], VW[i, j] == 0
+                [i in 1:q, j in (i + 1):q], L[i, j] == 0
                 vcat(hypo, [L[i, i] for i in 1:q]) in MOI.GeometricMeanCone(1 + q)
                 [k in 1:p], vcat(np[k] / 2, u[k], W[k, :]) in JuMP.RotatedSecondOrderCone()
             end

@@ -91,42 +91,27 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
     end
 
     if inst.geomean_obj
-        # auxiliary matrix variable has pq elements stored row-major, auxiliary
-        # lower tri variable has svec_length(q) elements, also stored row-major
+        # variables are the hypograph variable, np, u, and the pq elements of W, stored
+        # row-major; L = V * W is lower triangular
         pq = p * q
-        qq = q^2
-        num_trivars = Cones.svec_length(q)
-        # variables are the hypograph variable, np, u, W, L
-        c = vcat(-one(T), zeros(T, 2p + pq + num_trivars))
+        c = vcat(-one(T), zeros(T, 2p + pq))
 
-        A_VW = zeros(T, qq, pq)
-        A_lowertri = zeros(T, qq, num_trivars)
-        # rows index (i, j)
-        row_idx = 1
-        for i in 1:q
-            col_offset = sum(1:(i - 1)) + 1
-            A_lowertri[row_idx:(row_idx + i - 1), col_offset:(col_offset + i - 1)] =
-                -Matrix{T}(-I, i, i)
-            for j in 1:q
-                for k in 1:p
-                    # columns index (k, j)
-                    col_idx = (k - 1) * q + j
-                    A_VW[row_idx, col_idx] = V[i, k]
-                end
-                row_idx += 1
-            end
-        end
+        # L[i, j] as a function of W
+        L_coefs(i, j) = vec([(l == j ? V[i, k] : zero(T)) for l in 1:q, k in 1:p])'
+        A_L = reduce(
+            vcat,
+            L_coefs(i, j) for i in 1:q for j in (i + 1):q;
+            init = zeros(T, 0, pq),
+        )
+        num_zeros = size(A_L, 1)
         A = [
-            zero(T) A zeros(T, 1, p + pq + num_trivars)
-            zeros(T, 1, 1 + p) ones(T, 1, p) zeros(T, 1, pq + num_trivars) # sum(u) == q
-            zeros(T, qq, 1 + 2p) A_VW A_lowertri
+            zero(T) A zeros(T, 1, p + pq)
+            zeros(T, 1, 1 + p) ones(T, 1, p) zeros(T, 1, pq) # sum(u) == q
+            zeros(T, num_zeros, 1 + 2p) A_L
         ]
-        b = vcat(b, T(q), zeros(T, qq))
+        b = vcat(b, T(q), zeros(T, num_zeros))
 
-        G_geo = zeros(T, q, num_trivars)
-        for i in 1:q
-            G_geo[i, sum(1:i)] = -1
-        end
+        G_geo = -reduce(vcat, L_coefs(i, i) for i in 1:q)
         push!(cones, Cones.HypoGeoMean{T}(1 + q))
         # np[i] * u[i] >= ||W[i, :]||^2
         G_soc_np = zeros(T, pq + 2p, p)
@@ -143,13 +128,11 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
             row_idx += q + 2
             col_idx += q
         end
-        zero1 = zeros(T, size(G_norminf, 1), p + pq + num_trivars)
-        zero2 = zeros(T, pq + 2p, num_trivars)
         G = [
-            zeros(T, size(G_norminf, 1)) G_norminf zero1
-            -one(T) zeros(T, 1, 2p + pq + num_trivars) # geomean
-            zeros(T, q, 1 + 2p + pq) G_geo # geomean
-            zeros(T, pq + 2p) G_soc_np G_soc_u G_soc_W zero2 # epipersquare
+            zeros(T, size(G_norminf, 1)) G_norminf zeros(T, size(G_norminf, 1), p + pq)
+            -one(T) zeros(T, 1, 2p + pq) # geomean
+            zeros(T, q, 1 + 2p) G_geo # geomean
+            zeros(T, pq + 2p) G_soc_np G_soc_u G_soc_W # epipersquare
         ]
         h = vcat(h_norminf, zeros(T, 1 + q + pq + 2p))
     end

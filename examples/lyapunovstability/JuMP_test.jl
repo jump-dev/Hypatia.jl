@@ -12,6 +12,7 @@ insts["minimal"] = [
     ((2, 4, true, false),),
     ((2, 2, false, true),),
     ((2, 2, false, false),),
+    ((2, 4, false, true),), # num_cols is ignored
 ]
 insts["fast"] = [
     ((3, 6, true, true),),
