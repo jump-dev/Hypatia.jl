@@ -9,8 +9,6 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 preprocessing and initial point finding functions for interior point algorithms
 =#
 
-const MatrixyAG = Union{AbstractMatrix, UniformScaling}
-
 # Q factor of a sparse QR factorization A[prow, pcol] = Q R, with the row permutation
 # included so that it is used like the Q factor of a dense A[:, p] = Q R
 struct RowPermutedQ{T <: Real, F <: LinearAlgebra.AbstractQ{T}, I <: Integer} <:
@@ -60,7 +58,7 @@ end
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
     (A, G) = (solver.model.A, solver.model.G)
-    if !isa(A, MatrixyAG) || !isa(G, MatrixyAG)
+    if !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
         return false
     end
     return rescale_data(solver, A, G)
@@ -75,12 +73,14 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
     # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
     # O(nnz + rows + columns) time for a SparseMatrixCSC
-    maxabsmin(v::UniformScaling, ::Int, len::Int) = fill(max(abs(v.λ), minval), len)
+    # float first since abs(typemin(Int)) is negative
+    absfloat(x) = abs(float(x))
+    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(absfloat.(v.diag), minval)
     function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
         # keep any wider entry type until the square root
         R = promote_type(T, eltype(v))
         r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
-        return vec(maximum!(abs, r, v; init = false))
+        return vec(maximum!(absfloat, r, v; init = false))
     end
     A_cols = maxabsmin(A, 1, model.n)
     A_rows = maxabsmin(A, 2, model.p)
@@ -128,17 +128,18 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 
     A = model.A
     G = model.G
-    if solver.init_use_indirect || !isa(A, MatrixyAG) || !isa(G, MatrixyAG)
+    if solver.init_use_indirect || !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
         return
     end
 
     # direct method
+    use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = if iszero(model.p)
         # A is empty
-        if G isa UniformScaling
-            sparse(G, n, n)
-        elseif issparse(G)
+        if issparse(G)
             G
+        elseif G isa Diagonal && !solver.use_dense_model && use_sparse_fact
+            sparse(G)
         elseif G isa Matrix{T}
             copy(G)
         else
@@ -149,7 +150,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
     AG_fact =
         solver.AG_fact = if issparse(AG)
-            if !(USE_GPL_LIBS && T <: Float64)
+            if !use_sparse_fact
                 @warn(
                     "using dense factorization of [A; G] in preprocessing and " *
                     "initial point finding because sparse factorization for number " *
@@ -207,7 +208,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 
     # modify model to remove/reorder some primal variables x
     model.A = A[:, x_keep_idxs]
-    model.G = G[1:(model.q), x_keep_idxs] # a UniformScaling does not support colons
+    model.G = G[:, x_keep_idxs]
     model.n = AG_rank
     solver.x_keep_idxs = x_keep_idxs
     return
@@ -223,14 +224,14 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
 
     rhs_x = vcat(model.b, model.h - init_s)
 
-    if solver.init_use_indirect || !isa(model.A, MatrixyAG) || !isa(model.G, MatrixyAG)
+    if solver.init_use_indirect ||
+       !isa(model.A, AbstractMatrix) ||
+       !isa(model.G, AbstractMatrix)
         # use indirect method TODO pick lsqr or lsmr
         if iszero(model.p)
             AG = model.G
         else
-            linmap(M::UniformScaling) = LinearMaps.LinearMap(M, model.n)
-            linmap(M) = LinearMaps.LinearMap(M)
-            AG = vcat(linmap(model.A), linmap(model.G))
+            AG = vcat(LinearMaps.LinearMap(model.A), LinearMaps.LinearMap(model.G))
         end
         return IterativeSolvers.lsqr(AG, rhs_x)
     end
@@ -247,6 +248,11 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     ldiv!(solver.AG_R, init_x)
 
     return init_x
+end
+
+# whether the primal equalities are used to reduce the number of variables
+function uses_reduction(solver::Solver)
+    return solver.reduce && isa(solver.model.G, AbstractMatrix)
 end
 
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
@@ -325,7 +331,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         end
     end
 
-    if !(solver.reduce && isa(model.G, MatrixyAG))
+    if !uses_reduction(solver)
         # not reducing
         # modify model to remove/reorder some dual variables y
         model.A = model.A[y_keep_idxs, :]
@@ -340,15 +346,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model.n -= Ap_rank
 
     # [GQ1 GQ2] = G0 * Q
-    G_mul = if model.G isa UniformScaling
-        side = size(Ap_Q, 1)
-        Matrix{T}(model.G, side, side)
-    elseif !isa(model.G, Matrix)
-        Matrix{T}(model.G)
-    else
-        model.G
-    end
-    GQ = mul_G_Q(G_mul, Ap_Q)
+    GQ = mul_G_Q(convert(Matrix{T}, model.G), Ap_Q)
     solver.reduce_GQ1 = GQ[:, 1:Ap_rank]
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
@@ -386,7 +384,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     # preprocess
     Ap_rank = solver.Ap_rank
 
-    if !(solver.reduce && isa(model.G, MatrixyAG))
+    if !uses_reduction(solver)
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
@@ -462,7 +460,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     # finalize x
     if solver.preprocess && !iszero(solver.orig_model.n)
         # unpreprocess solver's solution
-        if solver.reduce && !iszero(solver.orig_model.p)
+        if uses_reduction(solver) && !iszero(solver.orig_model.p)
             unreduce_x(solver, x)
         else
             @views copyto!(result.x[solver.x_keep_idxs], x)
@@ -474,7 +472,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     # finalize y
     if solver.preprocess && !iszero(solver.orig_model.p)
         # unpreprocess solver's solution
-        if solver.reduce
+        if uses_reduction(solver)
             unreduce_y(solver, y)
         else
             @views copyto!(result.y[solver.y_keep_idxs], y)

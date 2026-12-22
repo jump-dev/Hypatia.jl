@@ -270,7 +270,7 @@ function update_grad(
             copyto!(cache.S_blocks[k], F_aa.data) # use in Hessian calculations
         end
 
-        @views cache.temp_blocks[k] = F_block[:, idxs_n]
+        @views copyto!(cache.temp_blocks[k], F_block[:, idxs_n])
     end
 
     smat_to_svec_sparse!(cone.grad, cache.temp_blocks, cone)

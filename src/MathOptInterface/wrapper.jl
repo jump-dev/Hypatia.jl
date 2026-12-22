@@ -122,6 +122,7 @@ function MOI.supports_constraint(
 end
 
 function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
+    MOI.empty!(opt)
     idx_map = MOI.Utilities.IndexMap()
 
     # variables
@@ -140,15 +141,14 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
     end
 
     # objective
-    opt.obj_sense = MOI.MIN_SENSE
+    opt.obj_sense = MOI.get(src, MOI.ObjectiveSense())
     model_c = zeros(T, n)
     obj_offset = zero(T)
     for attr in MOI.get(src, MOI.ListOfModelAttributesSet())
-        if attr == MOI.Name()
+        if attr == MOI.Name() || attr == MOI.ObjectiveSense()
             continue
-        elseif attr == MOI.ObjectiveSense()
-            opt.obj_sense = MOI.get(src, MOI.ObjectiveSense())
         elseif attr isa MOI.ObjectiveFunction
+            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue # no objective
             F = MOI.get(src, MOI.ObjectiveFunctionType())
             if !(F <: Union{VI, SAF{T}})
                 error("objective function type $F not supported")
@@ -162,10 +162,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
             throw(MOI.UnsupportedAttribute(attr))
         end
     end
-    if opt.obj_sense == MOI.MAX_SENSE
-        model_c .*= -1
-        obj_offset *= -1
-    end
+    model_c .*= _sense_val(opt.obj_sense)
+    obj_offset *= _sense_val(opt.obj_sense)
 
     # constraints
     get_src_cons(F, S) = MOI.get(src, MOI.ListOfConstraintIndices{F, S}())
@@ -272,10 +270,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarConstantChange{T},
 ) where {T}
-    obj_offset = chg.new_constant
-    if opt.obj_sense == MOI.MAX_SENSE
-        obj_offset = -obj_offset
-    end
+    obj_offset = _obj_factor(opt.obj_sense) * chg.new_constant
     Solvers.modify_obj_offset(opt.solver, obj_offset)
     return
 end
@@ -285,10 +280,7 @@ function MOI.modify(
     ::MOI.ObjectiveFunction{SAF{T}},
     chg::MOI.ScalarCoefficientChange{T},
 ) where {T}
-    new_c = chg.new_coefficient
-    if opt.obj_sense == MOI.MAX_SENSE
-        new_c = -new_c
-    end
+    new_c = _obj_factor(opt.obj_sense) * chg.new_coefficient
     Solvers.modify_c(opt.solver, [chg.variable.value], [new_c])
     return
 end
@@ -390,6 +382,12 @@ function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
 end
 
 _sense_val(sense::MOI.OptimizationSense) = (sense == MOI.MAX_SENSE ? -1 : 1)
+
+# factor from the objective function to Hypatia's minimization objective, zero if the
+# sense says that there is no objective
+function _obj_factor(sense::MOI.OptimizationSense)
+    return (sense == MOI.FEASIBILITY_SENSE ? 0 : _sense_val(sense))
+end
 
 function MOI.get(opt::Optimizer, attr::MOI.ObjectiveValue)
     MOI.check_result_index_bounds(opt, attr)

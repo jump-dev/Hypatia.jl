@@ -70,13 +70,38 @@ end
     @testset "rescaling with wider entries" begin
         # the square root of an entry beyond floatmax(Float32) is representable
         T = Float32
-        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)))
+        for G in (sparse(fill(-1e40, 1, 1)), Matrix{Real}(fill(-1e40, 1, 1)), -1e40 * I)
             solver = Solvers.Solver{T}(verbose = false)
             cones = [Cones.Nonnegative{T}(1)]
             solver.model =
                 Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
+            Hypatia.Models.size_uniform_scalings!(solver.model)
             @test Solvers.rescale_data(solver)
             @test solver.c_scale == solver.h_scale == T[1e20]
+        end
+        # the absolute value of typemin(Int32) is not an Int32
+        for G in (sparse(fill(typemin(Int32), 1, 1)), fill(typemin(Int32), 1, 1))
+            solver = Solvers.Solver{T}(verbose = false)
+            cones = [Cones.Nonnegative{T}(1)]
+            solver.model =
+                Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], G, T[-1], cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.c_scale == solver.h_scale == T[sqrt(T(2)^31)]
+        end
+        # the entries have type T after rescaling
+        for G in (sparse(fill(-1e40, 1, 1)), fill(-1e40, 1, 1), -1e40 * I),
+            syssolver in
+            (Solvers.QRCholDenseSystemSolver{T}(), Solvers.SymIndefDenseSystemSolver{T}()),
+            use_dense_model in (false, true)
+
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            model =
+                Hypatia.Models.Model{T}(T[1e20], zeros(T, 0, 1), T[], G, T[-1e20], cones)
+            solver = Solvers.Solver{T}(; verbose = false, syssolver, use_dense_model)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1
         end
     end
 
@@ -154,6 +179,74 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 2.0^28
+        end
+    end
+
+    @testset "absolute gap of the solution, not of the scaled point" begin
+        T = Float64
+        for scale in (1e4, 1e8)
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            model = Hypatia.Models.Model{T}(
+                [scale],
+                zeros(T, 0, 1),
+                T[],
+                T[-1;;],
+                [-inv(scale)],
+                cones,
+            )
+            solver = Solvers.Solver{T}(verbose = false)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
+        end
+    end
+
+    @testset "repeated cone object" begin
+        T = Float64
+        cones = fill(Cones.Nonnegative{T}(1), 2)
+        model =
+            Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], T[-1; 1;;], T[-1, 2], cones)
+        @test model.cones[1] !== model.cones[2]
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
+    end
+
+    if Hypatia.USE_GPL_LIBS
+        @testset "singular sparse matrix" begin
+            cache = Hypatia.UMFPACKNonSymCache{Float64}()
+            matrix(d) = sparse([1, 2, 2, 3, 3], [1, 1, 2, 2, 3], [1.0, 2, 1, 1, d], 3, 3)
+            (nonsingular, singular) = (matrix(4), matrix(0))
+            b = [1.0, 3, 5]
+            for A in (singular, nonsingular, singular, singular, nonsingular)
+                Hypatia.update_fact(cache, A)
+                x = Hypatia.inv_prod(cache, zeros(3), A, b)
+                shift = (A === singular ? sqrt(eps()) : 0.0)
+                @test (A + shift * I) * x ≈ b
+            end
+        end
+    end
+
+    @testset "UniformScaling and LinearMap data" begin
+        T = Float64
+        (c, b, h) = (T[2, 1], T[1], zeros(T, 2))
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        for (A, b, G, opt_val) in (
+                (I, T[1, 2], -I, 4),
+                (T[1 1], T[1], -I, 1),
+                (T[1 1], T[1], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)), 1),
+            ),
+            rescale in (false, true)
+
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = rescale)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6
         end
     end
 
@@ -439,7 +532,7 @@ end
             "forward elimination",
         )
 
-        # With rescaling off, G remains a UniformScaling.
+        # with rescaling off, a UniformScaling G becomes a multiple of the identity
         test_instance_solver(
             "epipersquare2",
             T,

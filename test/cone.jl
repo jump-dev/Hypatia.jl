@@ -898,6 +898,12 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     Cones.setup_data!(cone)
     @test cone.is_independent
     @test size(cone.K, 1) == Cones.vec_length(R, 1000)
+    # nearly dependent matrices are independent if they differ by more than rounding errors
+    A = Matrix{R}(I, 40, 40)
+    B = A + 50 * eps(T) * (ones(R, 40, 40) - I)
+    cone = C([A, B])
+    Cones.setup_data!(cone)
+    @test cone.is_independent
     # with linearly dependent matrices, the Hessian is singular but its range is not affected
     A = R[4 1; 1 0]
     for As in ([R[1 0; 0 1], A, 2 * I + 4 * A], [R[1 0; 0 1], 2 * I + 4 * A, A])
