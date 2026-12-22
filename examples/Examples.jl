@@ -18,6 +18,7 @@ using Printf
 import DataFrames
 import CSV
 import DataStructures: OrderedDict
+import CliqueTrees
 
 import Hypatia
 import Hypatia.PolyUtils
@@ -57,22 +58,26 @@ const JuMP_examples = [
     "contraction",
     "convexityparameter",
     "covarianceest",
+    "covarianceselection",
     "densityest",
     "discretemaxlikelihood",
     "doptimaldesign",
     "entanglementassisted",
     "experimentdesign",
     "lotkavolterra",
+    "lovasztheta",
     "lyapunovstability",
     "matrixcompletion",
     "matrixquadratic",
     "matrixregression",
+    "maxcut",
     "maxvolume",
     "nearestcorrelation",
     "nearestpolymat",
     "nearestpsd",
     "nonparametricdistr",
     "normconepoly",
+    "optimalpowerflow",
     "polyenvelope",
     "polymin",
     "polynorm",
