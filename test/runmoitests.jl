@@ -186,9 +186,33 @@ include(joinpath(@__DIR__, "moicones.jl"))
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 3 rtol = 1e-6
 
-        # a solve that stopped with an error has no result
+        # modify and solve again with a system solver that cannot reuse the setup
+        syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.optimize!(opt)
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-4.0]))
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 4 rtol = 1e-6
+
+        # no result if the final iterate was discarded, or the solve stopped with an error
+        opt.solver.result.vec .= NaN
+        @test MOI.get(opt, MOI.ResultCount()) == 0
         opt.solver.status = Hypatia.Solvers.SolveCalled
         @test MOI.get(opt, MOI.ResultCount()) == 0
+    end
+
+    @testset "options are checked before solving" begin
+        opt = Hypatia.Optimizer()
+        MOI.copy_to(opt, first(lp_src()))
+        MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)
+        @test_throws AssertionError MOI.optimize!(opt)
+        MOI.set(opt, MOI.RawOptimizerAttribute("reduce"), false)
+        syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
 
     @testset "no result for inconsistent equalities" begin
@@ -254,6 +278,7 @@ include(joinpath(@__DIR__, "moicones.jl"))
         @test MOI.supports(opt, tol_feas)
         MOI.set(opt, tol_feas, 1e-5)
         @test MOI.get(opt, tol_feas) == 1e-5
+        @test opt.solver.tol_feas == 1e-5
         for name in ("not_an_option", "status", "default_tol_relax")
             attr = MOI.RawOptimizerAttribute(name)
             @test !MOI.supports(opt, attr)

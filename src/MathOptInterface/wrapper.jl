@@ -248,9 +248,12 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
     return idx_map
 end
 
+# statuses before a solve of the current model
+const _unsolved_statuses = (Solvers.NotLoaded, Solvers.Loaded, Solvers.Modified)
+
 function MOI.optimize!(opt::Optimizer)
     solver = opt.solver
-    if !in(solver.status, (Solvers.NotLoaded, Solvers.Loaded, Solvers.Modified))
+    if !in(solver.status, _unsolved_statuses)
         # solve again from the original model, for example after an option changed
         Solvers.load(solver, solver.orig_model)
     end
@@ -312,7 +315,7 @@ end
 
 function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
     status = opt.solver.status
-    if status in (Solvers.NotLoaded, Solvers.Loaded, Solvers.Modified)
+    if status in _unsolved_statuses
         return MOI.OPTIMIZE_NOT_CALLED
     elseif status == Solvers.Optimal
         return MOI.OPTIMAL
@@ -398,18 +401,19 @@ function MOI.get(opt::Optimizer, attr::MOI.DualObjectiveValue)
     return _sense_val(opt.obj_sense) * opt.solver.dual_obj
 end
 
-# statuses for which the solver has no solution or certificate
-const _no_result_statuses = (
-    Solvers.NotLoaded,
-    Solvers.Loaded,
-    Solvers.Modified,
-    Solvers.SolveCalled, # the solve stopped with an error
-    Solvers.PrimalInconsistent,
-    Solvers.DualInconsistent,
-)
-
+# the solver has no solution or certificate before a solve of the current model, after
+# detecting inconsistent equalities, if the solve stopped with an error, or if
+# postprocessing discarded the final iterate and filled the result with NaN
 function MOI.get(opt::Optimizer, ::MOI.ResultCount)
-    return (opt.solver.status in _no_result_statuses ? 0 : 1)
+    solver = opt.solver
+    status = solver.status
+    if status in _unsolved_statuses ||
+       status in
+       (Solvers.PrimalInconsistent, Solvers.DualInconsistent, Solvers.SolveCalled) ||
+       any(isnan, solver.result.vec)
+        return 0
+    end
+    return 1
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.VariablePrimal, vi::VI)
