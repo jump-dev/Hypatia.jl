@@ -2303,10 +2303,30 @@ function test_oracles(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
     Cones.grad(cone)
     prod_vec = zero(point)
     Cones.hess_prod!(prod_vec, point, cone)
-    cone.hess_diag_blocks[2] .*= -1
+    cone.hess_blocks[2] .*= -1
+    cone.hess_blocks[3] .*= -1
     Cones.inv_hess_prod!(prod_vec, point, cone)
     @test !isa(cone.hess_diag_facts[1], Cholesky)
+    @test !Cones.use_sqrt_hess_oracles(1, cone)
     @test Cones.hess_prod!(zero(point), prod_vec, cone) ≈ point
+
+    # near the boundary, where the Hessian block at x₁ - x₂ is much larger than at x₁ + x₂
+    gap = eps(T)^(T(3) / 8)
+    (d, Ps) = rand_interp(1, 1, T)
+    cone = C(2, d, Ps)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, vcat(ones(T, d), fill(1 - gap, d)))
+    @test Cones.is_feas(cone)
+    grad = Cones.grad(cone)
+    @test Cones.inv_hess_prod!(zero(grad), grad, cone) ≈ -cone.point rtol = sqrt(gap)
+    dir = T.(1:(2 * d))
+    prod = Cones.inv_hess_prod!(zero(dir), dir, cone)
+    @test dot(prod, Cones.hess_prod!(zero(dir), prod, cone)) ≈ dot(prod, dir) rtol = gap
+    Hi = Cones.inv_hess(cone)
+    @test Cones.use_sqrt_hess_oracles(2 * d, cone)
+    S_invt =
+        Cones.inv_sqrt_hess_prod!(zeros(T, 2 * d, 2 * d), Matrix{T}(I, 2 * d, 2 * d), cone)
+    @test S_invt' * S_invt ≈ Hi
 end
 
 function test_barrier(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
