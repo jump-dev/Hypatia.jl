@@ -157,6 +157,31 @@ end
         end
     end
 
+    @testset "consistency check with large flows" begin
+        # flow conservation on a network, where one equality is the negated sum of the others
+        # and most nodes have no net supply, so the residuals have only rounding errors from
+        # large flows
+        T = Float64
+        n = 30
+        A = zeros(T, n, 3 * n)
+        for i in 1:n, (k, step) in enumerate((1, 7, 11))
+            A[i, 3 * (i - 1) + k] = 1
+            A[mod1(i + step, n), 3 * (i - 1) + k] = -1
+        end
+        b = zeros(T, n)
+        b[[1, 14]] = [1e5, -1e5]
+        for A in (A, sparse(A))
+            solver = Solvers.Solver{T}(verbose = false)
+            cones = Cone{T}[Cones.Nonnegative{T}(3 * n)]
+            G = Matrix{T}(-I, 3 * n, 3 * n)
+            model = Hypatia.Models.Model{T}(ones(T, 3 * n), A, b, G, zeros(T, 3 * n), cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 3e5
+        end
+    end
+
     @testset "inconsistent equalities with large data" begin
         # after rescaling, the inconsistent entries are small relative to the largest in b or c
         T = Float32

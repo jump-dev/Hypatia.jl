@@ -120,9 +120,9 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     factorizations to find the initial point; requires `preprocess = false`.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
     the QR factorizations used in preprocessing and finding the initial point.
-  - `tol_inconsistent::Real = init_tol_qr`: tolerance for detecting inconsistent
-    equality constraints, on each residual relative to the magnitude of its entry
-    of `b` or `c` if that exceeds 1.
+  - `tol_inconsistent::Real`: tolerance for detecting inconsistent equality
+    constraints, on each residual relative to the magnitude of its entry of `b` or
+    `c` if that exceeds 1; default `tol_feas`.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system
@@ -259,7 +259,7 @@ mutable struct Solver{T <: Real}
         rescale::Bool = true,
         init_use_indirect::Bool = false,
         init_tol_qr::Real = 1000 * eps(T),
-        tol_inconsistent::Real = init_tol_qr,
+        tol_inconsistent::RealOrNothing = nothing,
         stepper::Stepper{T} = CombinedStepper{T}(),
         syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}(),
         reduce::Bool = (syssolver isa QRCholSystemSolver{T}),
@@ -283,6 +283,9 @@ mutable struct Solver{T <: Real}
         end
         if isnothing(tol_feas)
             tol_feas = default_tol_loose
+        end
+        if isnothing(tol_inconsistent)
+            tol_inconsistent = tol_feas
         end
         if isnothing(tol_infeas)
             tol_infeas = default_tol_tight
