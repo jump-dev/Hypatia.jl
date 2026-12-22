@@ -103,115 +103,41 @@ end
 
 function outer_prod_vec_sparse!(
     vec::AbstractVector{T},
-    mat::AbstractMatrix{T},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, T},
-) where {T <: Real}
-    @assert length(vec) == length(cone.row_idxs)
-    @inbounds for (idx, (i, j)) in enumerate(zip(cone.row_idxs, cone.col_idxs))
+    mat::AbstractMatrix{R},
+    cone::PosSemidefTriSparse{PSDSparseDense, T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
+    @assert length(vec) == cone.dim
+    idx = 1
+    @inbounds for (i, j) in zip(cone.row_idxs, cone.col_idxs)
         @views x = dot(mat[:, i], mat[:, j])
-        if i != j
-            x *= cone.rt2
-        end
-        vec[idx] = x
+        idx = set_svec!(vec, x, idx, i == j, cone.rt2)
     end
     return vec
 end
 
-function outer_prod_vec_sparse!(
-    vec::AbstractVector{T},
-    mat::AbstractMatrix{Complex{T}},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, Complex{T}},
-) where {T <: Real}
-    idx = 1
-    @inbounds for (i, j) in zip(cone.row_idxs, cone.col_idxs)
-        @views x = dot(mat[:, i], mat[:, j])
-        if i == j
-            vec[idx] = real(x)
-            idx += 1
-        else
-            x *= cone.rt2
-            vec[idx] = real(x)
-            vec[idx + 1] = imag(x)
-            idx += 2
-        end
-    end
-    @assert idx == length(vec) + 1
-    return vec
-end
-
 function svec_to_smat_sparse!(
-    mat::AbstractMatrix{T},
+    mat::AbstractMatrix{R},
     vec::AbstractVector{T},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, T},
-) where {T <: Real}
-    @assert length(vec) == length(cone.row_idxs)
-    fill!(mat, 0)
-    @inbounds for (idx, (i, j)) in enumerate(zip(cone.row_idxs, cone.col_idxs))
-        x = vec[idx]
-        if i != j
-            x /= cone.rt2
-        end
-        mat[i, j] = x
-    end
-    return mat
-end
-
-function svec_to_smat_sparse!(
-    mat::AbstractMatrix{Complex{T}},
-    vec::AbstractVector{T},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, Complex{T}},
-) where {T <: Real}
+    cone::PosSemidefTriSparse{PSDSparseDense, T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
+    @assert length(vec) == cone.dim
     fill!(mat, 0)
     idx = 1
     @inbounds for (i, j) in zip(cone.row_idxs, cone.col_idxs)
-        if i == j
-            mat[i, j] = vec[idx]
-            idx += 1
-        else
-            mat[i, j] = Complex(vec[idx], vec[idx + 1]) / cone.rt2
-            idx += 2
-        end
+        (mat[i, j], idx) = get_svec(R, vec, idx, i == j, cone.rt2)
     end
-    @assert idx == length(vec) + 1
     return mat
 end
 
 function smat_to_svec_sparse!(
     vec::AbstractVector{T},
-    mat::AbstractMatrix{T},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, T},
-) where {T <: Real}
-    @assert length(vec) == length(cone.row_idxs)
-    fill!(vec, 0)
-    @inbounds for (idx, (i, j)) in enumerate(zip(cone.row_idxs, cone.col_idxs))
-        x = mat[i, j]
-        if i != j
-            x *= cone.rt2
-        end
-        vec[idx] = x
-    end
-    return vec
-end
-
-function smat_to_svec_sparse!(
-    vec::AbstractVector{T},
-    mat::AbstractMatrix{Complex{T}},
-    cone::PosSemidefTriSparse{PSDSparseDense, T, Complex{T}},
-) where {T <: Real}
-    fill!(vec, 0)
+    mat::AbstractMatrix{R},
+    cone::PosSemidefTriSparse{PSDSparseDense, T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
+    @assert length(vec) == cone.dim
     idx = 1
     @inbounds for (i, j) in zip(cone.row_idxs, cone.col_idxs)
-        x = mat[i, j]
-        if i == j
-            vec[idx] = real(x)
-            idx += 1
-        else
-            x *= cone.rt2
-            vec[idx] = real(x)
-            vec[idx + 1] = imag(x)
-            idx += 2
-        end
+        idx = set_svec!(vec, mat[i, j], idx, i == j, cone.rt2)
     end
-    @assert idx == length(vec) + 1
     return vec
 end

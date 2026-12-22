@@ -208,6 +208,33 @@ function update_hess(
     return cone.hess
 end
 
+# reads the matrix element stored at an index of a svec, and returns it and the next index
+Base.@propagate_inbounds function get_svec(
+    ::Type{R},
+    vec::AbstractVector{T},
+    idx::Int,
+    is_diag::Bool,
+    rt2::T,
+) where {T <: Real, R <: RealOrComplex{T}}
+    is_diag && return (convert(R, vec[idx]), idx + 1)
+    R <: Real && return (vec[idx] / rt2, idx + 1)
+    return (Complex(vec[idx], vec[idx + 1]) / rt2, idx + 2)
+end
+
+# writes a matrix element at an index of a svec, and returns the next index
+Base.@propagate_inbounds function set_svec!(
+    vec::AbstractVector{T},
+    x::RealOrComplex{T},
+    idx::Int,
+    is_diag::Bool,
+    rt2::T,
+) where {T <: Real}
+    vec[idx] = (is_diag ? real(x) : real(x) * rt2)
+    (is_diag || x isa Real) && return idx + 1
+    vec[idx + 1] = imag(x) * rt2
+    return idx + 2
+end
+
 include("denseimpl.jl")
 @static if USE_GPL_LIBS
     include("cholmodimpl.jl")
