@@ -122,7 +122,9 @@ does not change. The values used are printed above the iteration log.
     constraints from the model during preprocessing, which makes `G` dense;
     requires `preprocess`; when `nothing`, this is done if `syssolver` is a
     `QRChol` system solver.
-  - `rescale::Bool = true`: rescale the rows and columns of the model data.
+  - `rescale::Bool = true`: rescale the rows and columns of the model data. A solve
+    after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
+    change them by many orders of magnitude, load the changed model instead.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
