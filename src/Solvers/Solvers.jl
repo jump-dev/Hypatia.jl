@@ -115,8 +115,8 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     constraints and detect inconsistent ones before solving.
   - `reduce::Union{Bool, Nothing} = nothing`: eliminate the primal equality
     constraints from the model during preprocessing, which makes `G` dense;
-    requires `preprocess`; `nothing` means only if `syssolver` is a `QRChol`
-    system solver.
+    requires `preprocess`; when `nothing`, this is done only if `syssolver` is a
+    `QRChol` system solver.
   - `rescale::Bool = true`: rescale the rows and columns of the model data.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
@@ -131,8 +131,8 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     solver for the search directions; the `QRChol` system solvers require
     `preprocess`.
   - `use_dense_model::Union{Bool, Nothing} = nothing`: convert the constraint
-    matrices `A` and `G` to dense matrices; `nothing` means only if `syssolver`
-    is a `QRCholDenseSystemSolver`.
+    matrices `A` and `G` to dense matrices; when `nothing`, this is done only if
+    `syssolver` is a `QRCholDenseSystemSolver`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
@@ -173,7 +173,7 @@ mutable struct Solver{T <: Real}
     time_getdir::Float64 # solve for directions
     time_search::Float64 # searches for alpha parameters
 
-    # loaded model, which is only used to set up `model` and shares its cones
+    # loaded model, read during setup, which shares its cones with `model`
     orig_model::Models.Model{T}
 
     # model to solve, after rescaling and preprocessing, and its preprocessing data
