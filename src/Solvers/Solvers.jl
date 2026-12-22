@@ -90,8 +90,7 @@ arguments or set as raw optimizer attributes, and no reload is needed.
 For `reduce` and `use_dense_model`, `nothing` means that the value is chosen
 automatically when the model is set up, and kept when a modified model reuses the
 setup. The choice therefore follows a change of `syssolver`, whereas a given value
-does not change. The values used are printed above the iteration log. Linear
-operators `A` and `G` are never converted to matrices.
+does not change. The values used are printed above the iteration log.
 
   - `verbose::Bool = true`: print the iteration log and status messages.
   - `iter_limit::Int = 1000`: maximum number of iterations.
@@ -137,9 +136,10 @@ operators `A` and `G` are never converted to matrices.
     solver for the search directions; the `QRChol` system solvers require
     `preprocess`.
   - `use_dense_model::Union{Bool, Nothing} = nothing`: convert the constraint
-    matrices `A` and `G` to dense matrices before preprocessing; when `nothing`,
-    this is done if `syssolver` is a `QRCholDenseSystemSolver`; if `false`, `G`
-    can still become dense because of `reduce`.
+    matrices `A` and `G`, but not linear operators, to dense matrices before
+    preprocessing; when `nothing`, this is done if `syssolver` is a
+    `QRCholDenseSystemSolver`; if `false`, `G` can still become dense because of
+    `reduce`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
@@ -185,8 +185,8 @@ mutable struct Solver{T <: Real}
 
     # model to solve, after rescaling and preprocessing, and its preprocessing data
     model::Models.Model{T}
-    # values used for the options that can be `nothing`, or `nothing` before the setup
-    config::Union{Nothing, @NamedTuple{reduce::Bool, use_dense_model::Bool}}
+    # values used for the options that can be `nothing`, kept until the next full setup
+    config::@NamedTuple{reduce::Bool, use_dense_model::Bool}
     reuse_setup::Bool # setup is still valid after modifying b, c, or h
     x_keep_idxs::AbstractVector{Int}
     y_keep_idxs::AbstractVector{Int}
@@ -330,7 +330,6 @@ mutable struct Solver{T <: Real}
         solver.syssolver = syssolver
         solver.use_dense_model = use_dense_model
         solver.status = NotLoaded
-        solver.config = nothing
         solver.has_result = false
         check_options(solver)
 
@@ -341,32 +340,30 @@ end
 # check that the options are consistent; they can be changed after construction
 function check_options(solver::Solver{T}) where {T <: Real}
     is_qrchol = solver.syssolver isa QRCholSystemSolver{T}
-    other_syssolver =
-        "a `syssolver` that is not a `QRChol` system solver, such as " *
-        "`Hypatia.Solvers.SymIndefDenseSystemSolver{$T}()`"
 
     if solver.init_use_indirect && (solver.preprocess || is_qrchol)
         throw(
             ArgumentError(
-                "`init_use_indirect = true` requires `preprocess = false` and " *
-                "$other_syssolver",
+                "`init_use_indirect = true` requires `preprocess = false` and a " *
+                "`syssolver` other than the `QRChol` ones, such as " *
+                "`Hypatia.Solvers.SymIndefIndirectSystemSolver{$T}()`",
             ),
         )
     end
     if is_qrchol && !solver.preprocess # TODO only need primal eq preprocessing or reduction
         throw(
             ArgumentError(
-                "the `QRChol` system solvers, one of which is the default `syssolver`, " *
-                "require `preprocess = true`; set `preprocess = true` or use " *
-                "$other_syssolver",
+                "the default `syssolver` and the other `QRChol` system solvers require " *
+                "`preprocess = true`; otherwise use another `syssolver`, such as " *
+                "`Hypatia.Solvers.SymIndefDenseSystemSolver{$T}()`",
             ),
         )
     end
     if solver.reduce === true && !solver.preprocess # TODO only need primal eq preprocessing
         throw(
             ArgumentError(
-                "`reduce = true` requires `preprocess = true`; set `preprocess = true` " *
-                "or `reduce = nothing`",
+                "`reduce = true` requires `preprocess = true`; otherwise set " *
+                "`reduce = false`",
             ),
         )
     end
@@ -397,14 +394,6 @@ end
 function resolve_options(solver::Solver{T}) where {T <: Real}
     syssolver = solver.syssolver
     can_reduce = solver.model.G isa AbstractMatrix
-    if solver.reduce === true && !can_reduce
-        throw(
-            ArgumentError(
-                "`reduce = true` requires a matrix `G`, but `G` is a linear operator; " *
-                "load the model again with `reduce = nothing` or with a matrix `G`",
-            ),
-        )
-    end
     reduce = something(solver.reduce, can_reduce && syssolver isa QRCholSystemSolver{T})
     use_dense_model =
         something(solver.use_dense_model, syssolver isa QRCholDenseSystemSolver{T})
@@ -416,7 +405,6 @@ const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Sol
 
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     solver.orig_model = model
-    solver.config = nothing
     solver.reuse_setup = false
     solver.status = Loaded
     return
@@ -489,6 +477,15 @@ function solve(solver::Solver{T}) where {T <: Real}
         return
     end
     check_options(solver)
+    if solver.reduce === true &&
+       !isa(solver.orig_model.G, Union{AbstractMatrix, UniformScaling})
+        throw(
+            ArgumentError(
+                "`reduce = true` requires that `G` is a matrix, but it is a linear " *
+                "operator; set `reduce = false`",
+            ),
+        )
+    end
 
     setup_solver(solver)
     if init_status == Modified && solver.reuse_setup
@@ -588,7 +585,9 @@ end
 function setup_point(solver::Solver{T}, is_loaded::Bool) where {T <: Real}
     (init_z, init_s) = initialize_cone_point(solver.model)
 
-    if solver.config.reduce
+    # the primal equalities go first if they are eliminated, which changes [A; G], and if G is
+    # an operator, for which the initial x is found from the preprocessed A and b
+    if solver.config.reduce || !isa(solver.model.G, AbstractMatrix)
         is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
         solver.status == PrimalInconsistent && return
         init_y = update_primal_eq(solver, init_z)

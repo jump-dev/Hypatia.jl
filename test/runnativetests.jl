@@ -170,7 +170,6 @@ end
         (c, A, b, G, h) = (T[0, 1], sparse(T[1 0]), T[1], sparse(T[0 -1]), T[0])
         model = Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[Cones.Nonnegative{T}(1)])
         solver = Solvers.Solver{T}(verbose = false)
-        @test isnothing(solver.config)
         symindef = Solvers.SymIndefDenseSystemSolver{T}()
         for (option, value, reduced, is_dense) in (
             (:syssolver, solver.syssolver, true, true),
@@ -184,7 +183,6 @@ end
         )
             setproperty!(solver, option, value)
             Solvers.load(solver, model)
-            @test isnothing(solver.config)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test solver.config.reduce == iszero(solver.model.p) == reduced
@@ -207,6 +205,31 @@ end
         @test Solvers.get_status(solver) == Solvers.Optimal
         @test Solvers.get_num_iters(solver) == iters
         @test Solvers.get_primal_obj(solver) == obj
+
+        # after modifying b, the start with an operator G is that of a new setup, where the
+        # preprocessing reorders the equalities
+        G = LinearMaps.LinearMap(Matrix{T}(-I, 2, 2))
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        for reduce in (nothing, false)
+            starts = map((T[1, 4], T[1, 2])) do b
+                model = Hypatia.Models.Model{T}(
+                    zeros(T, 2),
+                    T[1 0; 0 2],
+                    b,
+                    G,
+                    ones(T, 2),
+                    cones,
+                )
+                solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, reduce)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
+                Solvers.modify_b(solver, T[1, 4])
+                b == T[1, 4] || Solvers.solve(solver)
+                return Solvers.get_x(solver)
+            end
+            @test starts[1] ≈ starts[2]
+        end
     end
 
     @testset "consistency check with large data" begin
@@ -228,7 +251,7 @@ end
         T = Float64
         syssolver = Solvers.SymIndefDenseSystemSolver{T}()
         for (options, message) in (
-            ((; preprocess = false), "require `preprocess = true`"),
+            ((; preprocess = false), "system solvers require `preprocess = true`"),
             ((; preprocess = false, reduce = true, syssolver), "`reduce = true` requires"),
             ((; init_use_indirect = true), "`init_use_indirect = true` requires"),
             ((; init_use_indirect = true, preprocess = false), "QRChol"),
@@ -333,9 +356,16 @@ end
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
+
+            # the option can be corrected without loading the model again
             solver.reduce = true
             Solvers.load(solver, model)
-            @test_throws "`reduce = true` requires a matrix `G`" Solvers.solve(solver)
+            @test_throws "`reduce = true` requires that `G` is a matrix" Solvers.solve(
+                solver,
+            )
+            solver.reduce = false
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
         end
     end
 
