@@ -46,8 +46,7 @@ function update_rhs_predadj(
     return rhs
 end
 
-# per-cone part of update_rhs_predadj, in its own function so that it compiles for
-# the concrete cone type
+# per-cone part of update_rhs_predadj, a separate method so that the cone has a concrete type
 function update_rhs_predadj_k(
     cone_k::Cones.Cone{T},
     k::Int,
@@ -93,8 +92,7 @@ function update_rhs_cent(solver::Solver{T}, rhs::Point{T}) where {T <: Real}
     return rhs
 end
 
-# per-cone part of update_rhs_cent, in its own function so that it compiles for
-# the concrete cone type
+# per-cone part of update_rhs_cent, a separate method so that the cone has a concrete type
 function update_rhs_cent_k(
     cone_k::Cones.Cone{T},
     k::Int,
@@ -128,8 +126,7 @@ function update_rhs_centadj(
     return rhs
 end
 
-# per-cone part of update_rhs_centadj, in its own function so that it compiles for
-# the concrete cone type
+# per-cone part of update_rhs_centadj, a separate method so that the cone has a concrete type
 function update_rhs_centadj_k(
     cone_k::Cones.Cone{T},
     k::Int,

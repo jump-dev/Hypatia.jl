@@ -64,8 +64,7 @@ function solve_subsystem4(
     return sol
 end
 
-# per-cone part of solve_subsystem4, in its own function so that it compiles for the
-# concrete cone type
+# per-cone part of solve_subsystem4, a separate method so that the cone has a concrete type
 function setup_rhs4_k(
     syssolver::NaiveElimSystemSolver{T},
     cone_k::Cones.Cone{T},

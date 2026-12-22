@@ -20,8 +20,7 @@ TODO iterative refinement for 3x3 solution
 
 abstract type QRCholSystemSolver{T <: Real} <: SystemSolver{T} end
 
-# per-cone part of setup_rhs3, in its own function so that it compiles for the
-# concrete cone type
+# per-cone part of setup_rhs3, a separate method so that the cone has a concrete type
 function setup_rhs3_k(
     ::QRCholSystemSolver{T},
     cone_k::Cones.Cone{T},

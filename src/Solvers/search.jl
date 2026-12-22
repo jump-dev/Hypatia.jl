@@ -107,7 +107,6 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     szk = searcher.szk
     cones = model.cones
     min_prox = searcher.min_prox
-    use_max_prox = searcher.use_max_prox
     proxsqr_bound = abs2(searcher.prox_bound)
 
     taukap = cand.tau[] * cand.kap[]
@@ -153,8 +152,8 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     return true
 end
 
-# load the candidate point into cone k and add its proximity to the aggregate, in its
-# own function so that it compiles for the concrete cone type
+# load the candidate point into cone k and add its proximity to the aggregate, a
+# separate method so that the cone has a concrete type
 function check_cone_prox(
     cone_k::Cones.Cone{T},
     k::Int,
@@ -180,7 +179,7 @@ function check_cone_prox(
        ) &&
        Cones.check_numerics(cone_k)
         proxsqr_k = Cones.get_proxsqr(cone_k, irtmu, use_max_prox)
-        agg_proxsqr = aggfun(agg_proxsqr, proxsqr_k)
+        agg_proxsqr = T(aggfun(agg_proxsqr, proxsqr_k))
         in_prox_k = (agg_proxsqr < proxsqr_bound)
         # if the exact check factorized the Hessian, try the cheaper lower bound first
         # at later trials

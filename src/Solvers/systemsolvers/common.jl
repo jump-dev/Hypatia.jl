@@ -120,8 +120,7 @@ function apply_lhs(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real}
     return res
 end
 
-# per-cone part of apply_lhs, in its own function so that it compiles for the
-# concrete cone type
+# per-cone part of apply_lhs, a separate method so that the cone has a concrete type
 function apply_lhs_k(
     cone_k::Cones.Cone{T},
     k::Int,
