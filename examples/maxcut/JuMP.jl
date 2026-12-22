@@ -6,7 +6,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 #=
-semidefinite relaxation of the maximum cut problem on a graph with weighted Laplacian L
+semidefinite relaxation of the maximum cut problem on a graph with Laplacian L
 (Goemans & Williamson 1995), exploiting the sparsity of the graph:
 (1) max_X tr(L, X) / 4 :
     diag(X) = 1
@@ -15,31 +15,29 @@ semidefinite relaxation of the maximum cut problem on a graph with weighted Lapl
     Diagonal(y) - L / 4 in intersect(S_+^n, S^n(E))
 where E is a chordal extension of the sparsity pattern of L
 
-the graph is a square grid with random nonnegative weights, which is bipartite, so the
-relaxation is exact and the optimal value is the total weight
+the graph is a square grid on a torus, with unit weights and odd side; since it looks the
+same from every vertex, a multiple of the all-ones vector is optimal for y, and the optimal
+value is n / 4 times the largest eigenvalue of L, which is n (1 + cos(pi / side))
 =#
 
 using SparseArrays
 
 struct MaxCutJuMP{T <: Real} <: ExampleInstanceJuMP{T}
-    side::Int # number of vertices along each side of the grid
+    side::Int # number of vertices along each side of the grid, odd
     use_completable::Bool # solve problem (1) above, else solve problem (2)
     use_sparsepsd::Bool # use sparse PSD cone formulation, else dense PSD cone
 end
 
 function build(inst::MaxCutJuMP{T}) where {T <: Float64}
     side = inst.side
-    @assert side >= 2
+    @assert side >= 3 && isodd(side)
     n = side^2
 
-    # lower triangle of the weighted adjacency matrix of the grid
-    path = spdiagm(side, side, -1 => ones(side - 1))
+    # lower triangle of the adjacency matrix of a cycle, then Laplacian of the torus grid
+    cycle = spdiagm(side, side, -1 => ones(side - 1), 1 - side => ones(1))
     Id = sparse(1.0I, side, side)
-    (edge_rows, edge_cols, _) = findnz(kron(Id, path) + kron(path, Id))
-    weights = rand(length(edge_rows))
-    W = sparse(edge_rows, edge_cols, weights, n, n)
-    W += W'
-    L = Diagonal(vec(sum(W, dims = 2))) - W
+    A = kron(Id, cycle) + kron(cycle, Id)
+    L = 4I - A - A'
 
     model = JuMP.Model()
 
@@ -83,9 +81,6 @@ function build(inst::MaxCutJuMP{T}) where {T <: Float64}
         end
     end
 
-    # save for use in tests
-    model.ext[:total_weight] = sum(weights)
-
     return model
 end
 
@@ -95,7 +90,7 @@ function test_extra(inst::MaxCutJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     tol = eps(T)^0.2
-    total = model.ext[:total_weight]
-    @test JuMP.objective_value(model) ≈ total atol = tol rtol = tol
+    obj = inst.side^2 * (1 + cospi(inv(T(inst.side))))
+    @test JuMP.objective_value(model) ≈ obj atol = tol rtol = tol
     return
 end
