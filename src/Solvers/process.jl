@@ -260,7 +260,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     p = model.p
 
     if iszero(p)
-        # y is empty (no primal variables)
+        # y is empty (no primal equalities)
         solver.y_keep_idxs = Int[]
         solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
         solver.Ap_Q = I
@@ -351,7 +351,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
 
-    # A and b empty
+    # A is empty; b is needed until `update_primal_eq` empties it
     model.p = 0
     model.A = zeros(T, 0, model.n)
     solver.reduce_Ap_R = Ap_R
@@ -367,7 +367,7 @@ end
 # and return initial y as least squares solution to A'y = -c - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
     model = solver.model
-    isempty(model.b) && return zeros(T, 0) # b is preprocessed below
+    isempty(model.b) && return zeros(T, 0) # b is only preprocessed below
 
     if solver.init_use_indirect
         # use indirect method TODO pick lsqr or lsmr

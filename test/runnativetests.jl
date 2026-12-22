@@ -202,6 +202,21 @@ end
         end
     end
 
+    @testset "equalities without variables" begin
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        for A in (zeros(T, 2, 0), spzeros(T, 2, 0)), reduce in (false, true)
+            model =
+                Hypatia.Models.Model{T}(T[], A, zeros(T, 2), zeros(T, 1, 0), T[1], cones)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test isempty(Solvers.get_x(solver))
+            @test Solvers.get_y(solver) == zeros(T, 2)
+        end
+    end
+
     @testset "absolute gap of the solution, not of the scaled point" begin
         T = Float64
         for scale in (1e4, 1e8)
