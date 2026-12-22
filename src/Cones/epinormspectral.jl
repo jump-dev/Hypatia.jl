@@ -32,7 +32,6 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     hess_aux_updated::Bool
-    inv_hess_aux_updated::Bool
     sqrt_hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
@@ -91,8 +90,7 @@ function reset_data(cone::EpiNormSpectral)
             cone.grad_updated =
                 cone.hess_updated =
                     cone.inv_hess_updated =
-                        cone.hess_aux_updated =
-                            cone.inv_hess_aux_updated = cone.sqrt_hess_aux_updated = false
+                        cone.hess_aux_updated = cone.sqrt_hess_aux_updated = false
     )
 end
 
@@ -332,14 +330,6 @@ function hess_prod!(
     return prod
 end
 
-function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
-    @assert !cone.inv_hess_aux_updated
-    @assert cone.grad_updated
-    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
-
-    return cone.inv_hess_aux_updated = true
-end
-
 update_inv_hess(cone::EpiNormSpectral) = update_inv_hess_from_prod(cone)
 
 # with the thin SVD W = U Diagonal(σ) V', Y = Uᴴ Ẇ and X = Y V, the Hessian's quadratic form
@@ -359,8 +349,9 @@ end
 
 # the roots' scales, and the pair weights √P above and √M below the diagonal
 function update_sqrt_hess_aux(cone::EpiNormSpectral{T}) where {T}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     @assert !cone.sqrt_hess_aux_updated
+    @assert cone.grad_updated
+    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
     Ah = cone.Ah
     Bh = cone.Bh
     rt2i = inv(sqrt(T(2)))

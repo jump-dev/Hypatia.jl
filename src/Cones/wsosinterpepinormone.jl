@@ -129,7 +129,7 @@ function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}
     cone.Λfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
     cone.point_views = [view(cone.point, block_idxs(U, i)) for i in 1:R]
     # check feasibility for the smallest Ps first
-    cone.Ps_order = sortperm(cone.Ps, by = Pk -> size(Pk, 2))
+    cone.Ps_order = sortperm(Ls)
     return cone
 end
 

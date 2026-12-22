@@ -91,7 +91,7 @@ function setup_extra_data!(
     K = length(Ls)
     cone.ΛF = Vector{Cholesky{R, Matrix{R}}}(undef, K)
     # check feasibility for the smallest Ps first
-    cone.Ps_order = sortperm(cone.Ps, by = Pk -> size(Pk, 2))
+    cone.Ps_order = sortperm(Ls)
     return cone
 end
 
@@ -99,7 +99,6 @@ set_initial_point!(arr::AbstractVector, cone::WSOSInterpNonnegative) = (arr .= 1
 
 function update_feas(cone::WSOSInterpNonnegative)
     @assert !cone.feas_updated
-    D = Diagonal(cone.point)
 
     cone.is_feas = true
     @inbounds for k in cone.Ps_order
@@ -109,7 +108,7 @@ function update_feas(cone::WSOSInterpNonnegative)
 
         # Λ = Pk' * Diagonal(point) * Pk
         # TODO for complex case, can do sqrt and outer product
-        @. LUk = Pk' * cone.point' # currently faster than mul!(LUk, Pk', D)
+        @. LUk = Pk' * cone.point'
         mul!(LLk, LUk, Pk)
 
         ΛFk = cone.ΛF[k] = cholesky!(Hermitian(LLk, :L), check = false)

@@ -332,25 +332,32 @@ function relent_pair_rhs(cone::EpiRelEntropy, arr::AbstractVecOrMat, j::Int, l::
     return (a, b)
 end
 
+# z' / z along dir for the slack z = u - Σ wᵢ log(wᵢ / vᵢ), where z' sums the terms σ dv + τ dw
+# grouped so that a radial pair (dv, dw) = (v, w) cancels exactly before the single division
+# by z, with compensation since the terms cancel near the boundary; halves cannot overflow
+function relent_rel_slack_dir(cone::EpiRelEntropy, dir::AbstractVector)
+    pair_terms = cone.temp1
+    @inbounds for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
+        dw2 = dir[k] / 2
+        pair_terms[l] =
+            (cone.point[k] * (dir[i] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
+    end
+    return 2 * (relent_compensated_sum(dir[1] / 2, pair_terms) / cone.z)
+end
+
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
     @assert cone.grad_updated
-    z = cone.z
     scal = relent_diff_scales(cone)
     rt2 = sqrt(eltype(prod)(2))
-    pair_terms = cone.temp1
     @inbounds for j in axes(arr, 2)
+        dz_z = @views relent_rel_slack_dir(cone, arr[:, j])
         for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
             q = arr[i, j] / cone.point[i] / 2
             r = arr[k, j] / cone.point[k] / 2
-            w = cone.point[k]
-            # σ dv + τ dw times z / 2, grouped so that a radial pair (dv, dw) = (v, w)
-            # cancels exactly before the single division by z; halves cannot overflow
-            dw2 = arr[k, j] / 2
-            pair_terms[l] = (w * (arr[i, j] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
             prod[i, j] = rt2 * (q + r)
             prod[k, j] = 2 * scal[l] * (q - r)
         end
-        prod[1, j] = 2 * (relent_compensated_sum(arr[1, j] / 2, pair_terms) / z)
+        prod[1, j] = dz_z
     end
     return prod
 end
@@ -400,26 +407,22 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
     return prod
 end
 
-# with d_i = r_i / w_i - q_i / v_i along (p, q, r), z' = p + Σ (w_i q_i / v_i - r_i) - Σ r_i lwv_i
-# and z'' = -Σ w_i d_i²; z' is summed with compensation since its terms cancel near the boundary
-function dder3(cone::EpiRelEntropy, dir::AbstractVector)
+# with dᵢ = rᵢ / wᵢ - qᵢ / vᵢ along (p, q, r), the slack has z'' = -Σ wᵢ dᵢ²
+function dder3(cone::EpiRelEntropy{T}, dir::AbstractVector{T}) where {T <: Real}
     @assert cone.grad_updated
     z = cone.z
-    lwv = cone.lwv
     @views (v, w) = (cone.point[cone.v_idxs], cone.point[cone.w_idxs])
     @views (v_dir, w_dir) = (dir[cone.v_idxs], dir[cone.w_idxs])
     dder3 = cone.dder3
     @views (v_dder3, w_dder3) = (dder3[cone.v_idxs], dder3[cone.w_idxs])
 
-    dz_terms = cone.temp1
-    @. dz_terms = (w * (v_dir / v) - w_dir) - w_dir * lwv
-    c = relent_compensated_sum(dir[1], dz_terms) / z
+    c = relent_rel_slack_dir(cone, dir)
     vdv = @. cone.temp1 = v_dir / v
     wdw = @. cone.temp2 = w_dir / w
-    c1 = abs2(c) + sum(w[i] * abs2(wdw[i] - vdv[i]) for i in eachindex(w)) / (2 * z)
+    c1 = abs2(c) + sum(w[i] / z * abs2(wdw[i] - vdv[i]) for i in eachindex(w)) / 2
 
     dder3[1] = c1 / z
-    @. v_dder3 = (w * ((c1 - (wdw - vdv) * (c + vdv)) / z) + abs2(vdv)) / v
+    @. v_dder3 = w / v * ((c1 - (wdw - vdv) * (c + vdv)) / z) + abs2(vdv) / v
     @. w_dder3 = c1 * cone.tau + (wdw - vdv) * (c + (wdw + vdv) / 2) / z + abs2(wdw) / w
 
     return dder3

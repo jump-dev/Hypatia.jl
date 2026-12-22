@@ -42,7 +42,6 @@ mutable struct MatrixEpiPerSquare{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     U_idxs::UnitRange{Int}
     v_idx::Int
     W_idxs::UnitRange{Int}
-    U::Hermitian{R, Matrix{R}}
     W::Matrix{R}
     Z::Hermitian{R, Matrix{R}}
     fact_Z::Cholesky{R, Matrix{R}}
@@ -81,7 +80,6 @@ function setup_extra_data!(
     cone::MatrixEpiPerSquare{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
     (d1, d2) = (cone.d1, cone.d2)
-    cone.U = Hermitian(zeros(R, d1, d1), :U)
     cone.W = zeros(R, d1, d2)
     cone.Z = Hermitian(zeros(R, d1, d1), :U)
     cone.Zi = Hermitian(zeros(R, d1, d1), :U)
@@ -118,9 +116,8 @@ function update_feas(cone::MatrixEpiPerSquare{T}) where {T}
     v = cone.point[cone.v_idx]
 
     if v > eps(T)
-        @views U = svec_to_smat!(cone.U.data, cone.point[cone.U_idxs], cone.rt2)
+        @views svec_to_smat!(cone.Z.data, cone.point[cone.U_idxs], cone.rt2)
         @views W = vec_copyto!(cone.W, cone.point[cone.W_idxs])
-        copyto!(cone.Z.data, U)
         mul!(cone.Z.data, cone.W, cone.W', -1, 2 * v)
         cone.fact_Z = cholesky!(cone.Z, check = false)
         cone.is_feas = isposdef(cone.fact_Z)

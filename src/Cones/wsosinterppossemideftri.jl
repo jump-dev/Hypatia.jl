@@ -107,7 +107,7 @@ function setup_extra_data!(cone::WSOSInterpPosSemidefTri{T}) where {T <: Real}
     cone.PΛiP_blocks_U =
         [view(cone.PΛiP, block_idxs(U, r), block_idxs(U, s)) for r in 1:R, s in 1:R]
     # check feasibility for the smallest Ps first
-    cone.Ps_order = sortperm(cone.Ps, by = Pk -> size(Pk, 2))
+    cone.Ps_order = sortperm(Ls)
     return cone
 end
 

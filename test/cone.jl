@@ -709,6 +709,16 @@ function test_barrier(C::Type{Cones.PosSemidefTri{T, R}}) where {T, R}
     Random.seed!(1)
     point = rand_herm_near_boundary(dW, R)
     @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    # inv_hess does not need grad to be called first
+    invs = map((false, true)) do call_grad
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        call_grad && Cones.grad(cone)
+        return Matrix(Cones.inv_hess(cone))
+    end
+    @test invs[1] ≈ invs[2]
     return
 end
 
