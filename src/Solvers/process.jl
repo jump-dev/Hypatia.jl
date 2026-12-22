@@ -367,7 +367,7 @@ end
 # and return initial y as least squares solution to A'y = -c - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
     model = solver.model
-    isempty(model.b) && return zeros(T, 0) # b is only preprocessed below
+    isempty(model.b) && return zeros(T, 0) # model.p may already be zero
 
     if solver.init_use_indirect
         # use indirect method TODO pick lsqr or lsmr

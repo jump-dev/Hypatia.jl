@@ -178,6 +178,7 @@ end
             (:syssolver, Solvers.QRCholDenseSystemSolver{T}(), true, true),
             (:reduce, false, false, true),
             (:use_dense_model, false, false, false),
+            (:use_dense_model, nothing, false, true),
             (:reduce, nothing, true, true),
         )
             setproperty!(solver, option, value)
@@ -187,7 +188,7 @@ end
             @test iszero(solver.model.p) == reduced
             @test (solver.model.G isa Matrix) == is_dense
         end
-        @test isnothing(solver.reduce)
+        @test isnothing(solver.reduce) && isnothing(solver.use_dense_model)
 
         # a solve that reuses the setup starts from the same state as the first solve
         cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
@@ -227,7 +228,8 @@ end
         for A in (zeros(T, 2, 0), spzeros(T, 2, 0)), reduce in (false, true)
             model =
                 Hypatia.Models.Model{T}(T[], A, zeros(T, 2), zeros(T, 1, 0), T[1], cones)
-            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            use_dense_model = A isa Matrix
+            solver = Solvers.Solver{T}(; verbose = false, reduce, use_dense_model)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal

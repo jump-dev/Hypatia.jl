@@ -173,7 +173,7 @@ mutable struct Solver{T <: Real}
     time_getdir::Float64 # solve for directions
     time_search::Float64 # searches for alpha parameters
 
-    # loaded model, which a solve only reads to set up `model`
+    # loaded model, which is only used to set up `model` and shares its cones
     orig_model::Models.Model{T}
 
     # model to solve, after rescaling and preprocessing, and its preprocessing data
@@ -354,7 +354,7 @@ function check_options(solver::Solver{T}) where {T <: Real}
     return
 end
 
-# choose the options that are `nothing`
+# the options that are `nothing` get defaults that depend on the system solver
 function resolve_options(solver::Solver{T}) where {T <: Real}
     syssolver = solver.syssolver
     reduce = something(solver.reduce, syssolver isa QRCholSystemSolver{T})
