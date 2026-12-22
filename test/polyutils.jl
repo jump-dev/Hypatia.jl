@@ -65,6 +65,11 @@ function test_ball_sample(T::Type{<:Real})
     end
 end
 
+function test_box_bounds(T::Type{<:Real})
+    @test_throws AssertionError PolyUtils.BoxDomain{T}(T[1], T[1])
+    @test_throws AssertionError PolyUtils.BoxDomain{T}(T[0, 2], T[1, 1])
+end
+
 function test_complex_interp(T::Type{<:Real})
     @testset "complex interp n = $n, halfdeg = $halfdeg, use_qr = $use_qr" for (
             n,
