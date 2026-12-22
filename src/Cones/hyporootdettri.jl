@@ -359,7 +359,7 @@ function sqrt_hess_prod!(
     @assert cone.grad_updated
     x = cone.point
     d = cone.d
-    Ui = inv(cone.fact_W.U)
+    U = cone.fact_W.U
     B = cone.mat2
     D = cone.tempw
     rt2i = inv(cone.rt2)
@@ -388,8 +388,8 @@ function sqrt_hess_prod!(
             B[c, c] = fma(-D[c], x[k], h[k])
             k += 1
         end
-        rmul!(B, Ui)
-        lmul!(Ui', B)
+        rdiv!(B, U)
+        ldiv!(U', B)
         m = (real(tr(B)) + sum(D[i] - a for i in 1:d)) / d
         prod[1, j] = a + _slack_quotient(cone.ϕ, m, fma(-a, x[1], h[1]), x[1])
         @inbounds for i in 1:d

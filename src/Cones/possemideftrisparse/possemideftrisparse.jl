@@ -123,6 +123,91 @@ function set_initial_point!(arr::AbstractVector, cone::PosSemidefTriSparse)
     return arr
 end
 
+# for any implementation, which gives the dense inverse; it is no larger than the Hessian
+function update_hess(cone::PosSemidefTriSparse{<:PSDSparseImpl, T, T}) where {T <: Real}
+    @assert cone.grad_updated
+    isdefined(cone, :hess) || alloc_hess!(cone)
+    rt2 = cone.rt2
+    H = cone.hess.data
+    fill!(H, 0)
+    Λi = inv_matrix(cone)
+
+    @inbounds for (idx2, (i2, j2)) in enumerate(zip(cone.row_idxs, cone.col_idxs))
+        for idx1 in 1:idx2
+            (i1, j1) = (cone.row_idxs[idx1], cone.col_idxs[idx1])
+            H[idx1, idx2] = begin
+                if (i1 == j1) && (i2 == j2)
+                    abs2(Λi[i1, i2])
+                elseif xor(i1 == j1, i2 == j2)
+                    rt2 * Λi[i1, i2] * Λi[j1, j2]
+                else
+                    Λi[i1, i2] * Λi[j1, j2] + Λi[i1, j2] * Λi[j1, i2]
+                end
+            end
+        end
+    end
+
+    cone.hess_updated = true
+    return cone.hess
+end
+
+function update_hess(
+    cone::PosSemidefTriSparse{<:PSDSparseImpl, T, Complex{T}},
+) where {T <: Real}
+    @assert cone.grad_updated
+    isdefined(cone, :hess) || alloc_hess!(cone)
+    rt2 = cone.rt2
+    H = cone.hess.data
+    fill!(H, 0)
+    Λi = inv_matrix(cone)
+
+    idx2 = 1
+    @inbounds for (i2, j2) in zip(cone.row_idxs, cone.col_idxs)
+        idx1 = 1
+        if i2 == j2
+            for (i1, j1) in zip(cone.row_idxs, cone.col_idxs)
+                if i1 == j1
+                    H[idx1, idx2] = abs2(Λi[i1, i2])
+                    idx1 += 1
+                else
+                    c = rt2 * Λi[i2, i1] * Λi[j1, j2]
+                    H[idx1, idx2] = real(c)
+                    idx1 += 1
+                    H[idx1, idx2] = -imag(c)
+                    idx1 += 1
+                end
+                (idx1 > idx2) && break
+            end
+            idx2 += 1
+        else
+            for (i1, j1) in zip(cone.row_idxs, cone.col_idxs)
+                if i1 == j1
+                    c = rt2 * Λi[i1, i2] * Λi[j2, j1]
+                    H[idx1, idx2] = real(c)
+                    H[idx1, idx2 + 1] = -imag(c)
+                    idx1 += 1
+                else
+                    b1 = Λi[i1, i2] * Λi[j2, j1]
+                    b2 = Λi[j1, i2] * Λi[j2, i1]
+                    c1 = b1 + b2
+                    H[idx1, idx2] = real(c1)
+                    H[idx1, idx2 + 1] = -imag(c1)
+                    idx1 += 1
+                    c2 = b1 - b2
+                    H[idx1, idx2] = imag(c2)
+                    H[idx1, idx2 + 1] = real(c2)
+                    idx1 += 1
+                end
+                (idx1 > idx2) && break
+            end
+            idx2 += 2
+        end
+    end
+
+    cone.hess_updated = true
+    return cone.hess
+end
+
 include("denseimpl.jl")
 @static if USE_GPL_LIBS
     include("cholmodimpl.jl")

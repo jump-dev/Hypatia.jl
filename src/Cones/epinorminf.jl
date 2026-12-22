@@ -277,7 +277,8 @@ function hess_prod!(
             (ρ, ρ_lo, τ) = _frame(cone, i, ri)
             x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
             y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
-            (c, e) = _add2(c, e, _two_sum(x, y)...)
+            (c, e) = _add2(c, e, x)
+            (c, e) = _add2(c, e, y)
             v = y - x
             if R <: Complex
                 v = R(v, τ / (2 * Ah) / Bh)
@@ -308,7 +309,8 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
         β = (p / 2 + ρ / 2) / Bh
         x = abs2(α) / (2 * Ah)
         y = abs2(β) / (2 * Bh)
-        (c, e) = _add2(c, e, _two_sum(x, y)...)
+        (c, e) = _add2(c, e, x)
+        (c, e) = _add2(c, e, y)
         v = y - x
         if R <: Complex
             t = inv(2 * Ah) / Bh

@@ -430,7 +430,10 @@ end
 
 # the midpoint of the range of real(v); subtracted before a mean, the mean sums small
 # residuals rather than nearly equal large values
-midrange(v::AbstractVector) = minimum(real, v) / 2 + maximum(real, v) / 2
+function midrange(v::AbstractVector)
+    (lo, hi) = extrema(real, v)
+    return lo / 2 + hi / 2
+end
 
 function update_use_hess_prod_slow(cone::Cone{T}) where {T <: Real}
     cone.hess_updated || update_hess(cone)

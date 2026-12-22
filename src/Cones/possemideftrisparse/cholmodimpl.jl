@@ -281,7 +281,9 @@ function update_grad(
 end
 
 function inv_matrix(cone::PosSemidefTriSparse{PSDSparseCholmod, T, R}) where {T, R}
-    return get_cache(cone).symb_mat \ Matrix{R}(I, cone.side, cone.side)
+    inv_mat = get_cache(cone).symb_mat \ Matrix{R}(I, cone.side, cone.side)
+    hermitianpart!(inv_mat)
+    return inv_mat
 end
 
 function hess_prod_slow!(

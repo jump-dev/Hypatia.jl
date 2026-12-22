@@ -282,7 +282,7 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelE
         w_arr = arr[cone.w_idxs, j]
         v_prod = prod[cone.v_idxs, j]
         w_prod = prod[cone.w_idxs, j]
-        y = arr[1, j] / z + dot(sigma, v_arr) + dot(tau, w_arr)
+        y = relent_rel_slack_dir(cone, arr[:, j])
         for i in eachindex(v)
             (a, b) = (v_arr[i], w_arr[i])
             v_prod[i] = sigma[i] * y + (sigma[i] * a + a / v[i] - b / z) / v[i]
