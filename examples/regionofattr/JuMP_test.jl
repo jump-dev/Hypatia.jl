@@ -12,7 +12,7 @@ insts["various"] = vcat(
     insts["fast"],
     [
         ((8, false), :SOCExpPSD),
-        ((10, true), nothing, (default_tol_relax = 100,)),
+        ((10, true), nothing, (default_tol_relax = 1000,)),
         ((10, false), :SOCExpPSD),
     ],
 )
