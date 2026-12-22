@@ -15,9 +15,9 @@ semidefinite relaxation of the maximum cut problem on a graph with Laplacian L
     Diagonal(y) - L / 4 in intersect(S_+^n, S^n(E))
 where E is a chordal extension of the sparsity pattern of L
 
-the graph is a square grid on a torus, with unit weights and odd side; since it looks the
-same from every vertex, a multiple of the all-ones vector is optimal for y, so the optimal
-value is n / 4 times the largest eigenvalue of L, 4 (1 + cos(pi / side))
+the graph is a square grid on a torus, with unit weights and odd side; it is
+vertex-transitive, so a multiple of the all-ones vector is optimal for y, and the optimal
+value is n / 4 times the largest eigenvalue of L, which is 4 (1 + cos(pi / side))
 =#
 
 using SparseArrays
