@@ -29,13 +29,12 @@ const _DualRankOnePSD{T <: Real, F <: AbstractVector{T}} = LRO.LinearCombination
     LRO.TriangleVectorization{T, LRO.Factorization{T, F, LRO.One{T}}},
 }
 
-# the coordinates of the rows of P in an orthonormal basis of their span, which replace P in
-# P' * Diagonal(y) * P ⪰ 0, since that matrix is always singular if P has dependent columns
-function _row_coordinates(P::Matrix{T}) where {T <: Real}
-    F = qr(P', ColumnNorm())
-    R_diag = abs.(diag(F.R))
-    r = count(>(maximum(size(P)) * eps(T) * R_diag[1]), R_diag)
-    return Matrix(F.R[1:r, invperm(F.p)]')
+# the matrix with the vectors of the set as rows; if there are fewer vectors than the side
+# dimension, P' * Diagonal(y) * P is always singular, so use the coordinates of the rows in an
+# orthonormal basis of their span, which define the same set
+function _factor_matrix(vectors::Vector, ::Type{T}) where {T <: Real}
+    P = Matrix{T}(reduce(vcat, [v.matrix.factor' for v in vectors]))
+    return size(P, 1) < size(P, 2) ? Matrix(qr!(Matrix(P')).R') : P
 end
 
 function Hypatia.cone_from_moi(
@@ -46,7 +45,7 @@ function Hypatia.cone_from_moi(
         T,
         Hypatia.WSOSInterpNonnegativeCone{T, T}(
             length(cone.vectors),
-            [_row_coordinates(reduce(vcat, [v.matrix.factor' for v in cone.vectors]))],
+            [_factor_matrix(cone.vectors, T)],
             cone isa _DualRankOnePSD,
         ),
     )
