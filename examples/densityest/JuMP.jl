@@ -14,7 +14,7 @@ import DelimitedFiles
 struct DensityEstJuMP{T <: Real} <: ExampleInstanceJuMP{T}
     dataset_name::Symbol
     X::Matrix{T}
-    deg::Int
+    deg::Int # degree of the density polynomial, rounded up to an even number
     geomean_obj::Bool # use geomean in objective, else sum of logs
     use_wsos::Bool # use WSOS cone formulation, else PSD formulation
     use_nlog::Bool # use n-dim HypoPerLog cone, else use 3-dim HypoPerLog cones

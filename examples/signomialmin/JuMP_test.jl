@@ -7,7 +7,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
-insts["minimal"] = [((2, 2),), ((2, 2), :SOCExpPSD)]
+insts["minimal"] = [((2, 2),), ((2, 2), :SOCExpPSD), ((:motzkin3,),)]
 insts["fast"] = [
     ((:motzkin2,),),
     ((:motzkin2,), :SOCExpPSD),

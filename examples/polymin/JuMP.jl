@@ -28,6 +28,7 @@ function PolyMinJuMP{Float64}(is_complex::Bool, poly_name::Symbol, halfdeg::Int,
 end
 
 function PolyMinJuMP{Float64}(is_complex::Bool, n::Int, halfdeg::Int, args...)
+    is_complex && error("random complex polynomials are not implemented yet")
     interp = random_interp_data(Float64, n, halfdeg)
     return PolyMinJuMP{Float64}(is_complex, interp..., args...)
 end
