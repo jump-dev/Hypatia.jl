@@ -40,7 +40,8 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact::Cholesky{T, Matrix{T}}
+    hess_fact_mat::Symmetric{T, Matrix{T}}
+    hess_fact::Factorization{T}
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
 
@@ -206,22 +207,25 @@ function update_hess(cone::LinMatrixIneq)
 end
 
 # the R factor of K is a Cholesky factor of K' K up to row signs, without the squared
-# condition number of K' K
+# condition number of K' K; if the matrices are linearly dependent then K' K is singular, so
+# use the generic factorization, which does not need it to be positive definite
 function update_hess_fact(cone::LinMatrixIneq{T}) where {T}
     cone.hess_fact_updated && return issuccess(cone.hess_fact)
     @assert cone.grad_updated
     (m, dim) = size(cone.K)
-    # K has fewer than dim rows only if the matrices are linearly dependent
-    if !isdefined(cone, :K_qr) || size(cone.K_qr, 1) != max(m, dim)
-        cone.K_qr = zeros(T, max(m, dim), dim)
+    if m >= dim
+        if !isdefined(cone, :K_qr) || size(cone.K_qr) != (m, dim)
+            cone.K_qr = zeros(T, m, dim)
+        end
+        fact_R = qr!(copyto!(cone.K_qr, cone.K)).R
+        (min_R, max_R) = extrema(j -> abs(fact_R[j, j]), 1:dim)
+        if min_R > dim * eps(T) * max_R
+            cone.hess_fact = Cholesky(fact_R, 'U', 0)
+            cone.hess_fact_updated = true
+            return true
+        end
     end
-    @views copyto!(cone.K_qr[1:m, :], cone.K)
-    @views fill!(cone.K_qr[(m + 1):end, :], 0)
-    fact_R = qr!(cone.K_qr).R
-    is_success = all(j -> isfinite(fact_R[j, j]) && !iszero(fact_R[j, j]), 1:dim)
-    cone.hess_fact = Cholesky(fact_R, 'U', is_success ? 0 : 1)
-    cone.hess_fact_updated = true
-    return is_success
+    return invoke(update_hess_fact, Tuple{Cone}, cone)
 end
 
 function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::LinMatrixIneq)
