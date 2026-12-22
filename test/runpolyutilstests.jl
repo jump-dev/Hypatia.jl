@@ -21,6 +21,7 @@ real_types = [Float64, Float32, BigFloat]
         test_time = @elapsed begin
             test_interp_domain(T)
             test_custom_matrices(T)
+            test_vandermonde(T)
             test_ball_sample(T)
             test_box_bounds(T)
             test_complex_interp(T)

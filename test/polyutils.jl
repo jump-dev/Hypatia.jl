@@ -84,6 +84,30 @@ function test_custom_matrices(T::Type{<:Real})
     end
 end
 
+function test_vandermonde(T::Type{<:Real})
+    Random.seed!(1)
+    @testset "vandermonde n = $n" for n in 1:3
+        Q = Matrix{T}(4I, n, n) + ones(T, n, n)
+        doms = (
+            PolyUtils.FreeDomain{T}(n),
+            PolyUtils.BoxDomain{T}(fill(T(1), n), fill(T(4), n)),
+            PolyUtils.BallDomain{T}(fill(T(2), n), T(3)),
+            PolyUtils.EllipsoidDomain{T}(fill(T(1), n), Q),
+        )
+        f(x) = x[1]^3 - 2 * x[1] * x[n] + 1
+        for dom in doms
+            (; pts, V) = interpolate(dom, 2, calc_V = true)
+            @test PolyUtils.vandermonde(dom, pts, 4) ≈ V
+            V2 = PolyUtils.vandermonde(dom, pts, 2)
+            @test V2 ≈ V[:, 1:PolyUtils.get_L(n, 2)]
+            @test PolyUtils.vandermonde(dom, pts, 0) == ones(T, size(pts, 1), 1)
+            X = PolyUtils.sample(dom, 5)
+            f_X = PolyUtils.vandermonde(dom, X, 4) / V * f.(eachrow(pts))
+            @test f_X ≈ f.(eachrow(X))
+        end
+    end
+end
+
 function test_ball_sample(T::Type{<:Real})
     Random.seed!(1)
     npts = 10_000
@@ -107,7 +131,9 @@ function test_complex_interp(T::Type{<:Real})
     @testset "complex interp n = $n, halfdeg = $halfdeg" for (n, halfdeg) in
                                                              ((1, 3), (2, 2), (3, 1))
         gs = [z -> 1 - sum(abs2, z)]
-        (pts, Ps) = interpolate(Complex{T}, halfdeg, n, gs, [1])
+        interp = interpolate(Complex{T}, halfdeg, n, gs, [1])
+        (pts, Ps) = interp
+        @test (pts, Ps) == (interp.pts, interp.Ps)
         @test length(Ps) == 2
         L = binomial(n + halfdeg, n)
         U = L^2

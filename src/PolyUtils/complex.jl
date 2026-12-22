@@ -7,17 +7,16 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 #=
 utilities for complex polynomial interpolation
-
-TODO make interface for complex and real interpolation consistent, use dispatch
 =#
 
 """
 $(SIGNATURES)
 
 Compute interpolation data for a complex weighted sum-of-squares conic constraint
-on a domain. Returns points in the domain and matrices with orthonormal columns,
-which span the values at the points of the polynomials of one sum-of-squares term
-times the square root of its weight.
+on a domain. Returns a named tuple with fields `pts`, a vector of points in the
+domain, and `Ps`, matrices with orthonormal columns, which span the values at the
+points of the polynomials of one sum-of-squares term times the square root of its
+weight.
 """
 function interpolate(
     R::Type{Complex{T}},
@@ -71,5 +70,5 @@ function interpolate(
         push!(Ps, Diagonal(sqrt.(gi)) * P0i)
     end
 
-    return (points, orthonormal_basis.(Ps))
+    return (pts = points, Ps = orthonormal_basis.(Ps))
 end
