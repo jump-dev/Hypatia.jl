@@ -11,7 +11,7 @@ $(TYPEDEF)
 Generalized power cone parametrized by positive powers `α` (divided by their
 sum) and dimension `d` of the normed variables.
 
-    $(FUNCTIONNAME){T}(α::Vector{T}, d::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(α::Vector{T}, d::Int; use_dual::Bool = false)
 """
 mutable struct GeneralizedPower{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

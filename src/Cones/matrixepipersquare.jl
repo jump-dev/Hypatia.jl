@@ -12,7 +12,7 @@ Matrix epigraph of perspective function of real or complex matrix outer product
 for a matrix (stacked column-wise) of `nrows` rows and `ncols` columns with
 `nrows ≤ ncols`.
 
-    $(FUNCTIONNAME){T, R}(nrows::Int, ncols::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(nrows::Int, ncols::Int; use_dual::Bool = false)
 """
 mutable struct MatrixEpiPerSquare{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool

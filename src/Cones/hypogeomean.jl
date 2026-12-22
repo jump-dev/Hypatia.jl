@@ -10,7 +10,7 @@ $(TYPEDEF)
 
 Hypograph of geometric mean cone of dimension `dim`.
 
-    $(FUNCTIONNAME){T}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(dim::Int; use_dual::Bool = false)
 """
 mutable struct HypoGeoMean{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

@@ -11,7 +11,7 @@ $(TYPEDEF)
 Real symmetric doubly nonnegative cone (intersection of nonnegative and positive
 semidefinite cones) of dimension `dim` in svec format.
 
-    $(FUNCTIONNAME){T}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(dim::Int; use_dual::Bool = false)
 """
 mutable struct DoublyNonnegativeTri{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

@@ -12,7 +12,7 @@ Epigraph of real or complex matrix spectral norm (i.e. maximum singular value)
 for a matrix (stacked column-wise) of `nrows` rows and `ncols` columns with
 `nrows ≤ ncols`.
 
-    $(FUNCTIONNAME){T, R}(nrows::Int, ncols::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(nrows::Int, ncols::Int; use_dual::Bool = false)
 """
 mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool

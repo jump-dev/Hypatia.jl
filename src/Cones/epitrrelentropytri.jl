@@ -10,7 +10,7 @@ $(TYPEDEF)
 
 Epigraph of matrix relative entropy cone of dimension `dim` in svec format.
 
-    $(FUNCTIONNAME){T}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(dim::Int; use_dual::Bool = false)
 """
 mutable struct EpiTrRelEntropyTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool

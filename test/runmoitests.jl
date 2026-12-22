@@ -255,6 +255,215 @@ end
         )
     end
 
+    # minimize x subject to x >= 1
+    function lp_src()
+        src = MOI.Utilities.Model{Float64}()
+        x = MOI.add_variable(src)
+        ci = MOI.add_constraint(
+            src,
+            MOI.Utilities.vectorize([1.0 * x - 1.0]),
+            MOI.Nonnegatives(1),
+        )
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        obj = 1.0 * x
+        MOI.set(src, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        return (src, x, ci)
+    end
+
+    @testset "optimize again after changing an attribute" begin
+        (src, x, _) = lp_src()
+        model = MOI.instantiate(Hypatia.Optimizer, with_bridge_type = Float64)
+        MOI.set(model, MOI.Silent(), true)
+        index_map = MOI.copy_to(model, src)
+        MOI.set(model, MOI.TimeLimitSec(), 0.0)
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.TIME_LIMIT
+        MOI.set(model, MOI.TimeLimitSec(), nothing)
+        MOI.optimize!(model)
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.VariablePrimal(), index_map[x]) ≈ 1 rtol = 1e-6
+    end
+
+    @testset "statuses after modify" begin
+        (src, x, ci) = lp_src()
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        index_map = MOI.copy_to(opt, src)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+        for i in (0, 2)
+            @test MOI.get(opt, MOI.PrimalStatus(i)) == MOI.NO_SOLUTION
+            @test MOI.get(opt, MOI.DualStatus(i)) == MOI.NO_SOLUTION
+        end
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-2.0]))
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMIZE_NOT_CALLED
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
+        @test MOI.get(opt, MOI.DualStatus()) == MOI.NO_SOLUTION
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 2 rtol = 1e-6
+
+        # a new system solver after a modify needs the full setup
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-3.0]))
+        syssolver = Hypatia.Solvers.QRCholDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 3 rtol = 1e-6
+
+        # modify and solve again with a system solver that cannot reuse the setup
+        syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.optimize!(opt)
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-4.0]))
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 4 rtol = 1e-6
+    end
+
+    @testset "discarded iterate then modify and solve" begin
+        (src, x, ci) = lp_src()
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        index_map = MOI.copy_to(opt, src)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+
+        # postprocessing discards an iterate with nonpositive tau
+        Hypatia.Solvers.setup_solver(opt.solver)
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        opt.solver.point.tau[] = -1
+        Hypatia.Solvers.postprocess(opt.solver)
+        opt.solver.status = Hypatia.Solvers.NumericalFailure
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
+
+        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-2.0]))
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 2 rtol = 1e-6
+    end
+
+    @testset "optimize again without the dense model option" begin
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.copy_to(opt, first(lp_src()))
+        G = opt.solver.orig_model.G
+        MOI.optimize!(opt)
+        @test opt.solver.orig_model.G === G # the original model is not modified
+        @test opt.solver.model.G isa Matrix
+        MOI.set(opt, MOI.RawOptimizerAttribute("use_dense_model"), false)
+        MOI.optimize!(opt)
+        @test !(opt.solver.model.G isa Matrix)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+    end
+
+    @testset "options are checked before solving" begin
+        for name in (:tol_tau_infeas, :init_tol_qr, :tol_inconsistent)
+            @test_throws AssertionError Hypatia.Optimizer(; name => -1)
+        end
+        opt = Hypatia.Optimizer()
+        MOI.copy_to(opt, first(lp_src()))
+        MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)
+        @test_throws AssertionError MOI.optimize!(opt)
+        MOI.set(opt, MOI.RawOptimizerAttribute("reduce"), false)
+        syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+    end
+
+    @testset "no result for inconsistent equalities" begin
+        opt = Hypatia.Optimizer()
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        MOI.set(opt, MOI.Silent(), true)
+
+        # inconsistent primal equalities y = 1 and y = 2
+        src = MOI.Utilities.Model{Float64}()
+        y = MOI.add_variable(src)
+        for b in (1.0, 2.0)
+            func = MOI.Utilities.vectorize([1.0 * y - b])
+            MOI.add_constraint(src, func, MOI.Zeros(1))
+        end
+        MOI.copy_to(opt, src)
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.RawStatusString()) == "PrimalInconsistent"
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.INFEASIBLE
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
+        @test MOI.get(opt, MOI.DualStatus()) == MOI.NO_SOLUTION
+
+        # inconsistent dual equalities: minimize y without constraints
+        MOI.empty!(opt)
+        src = MOI.Utilities.Model{Float64}()
+        y = MOI.add_variable(src)
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), y)
+        MOI.copy_to(opt, src)
+        MOI.optimize!(opt)
+        @test MOI.get(opt, MOI.RawStatusString()) == "DualInconsistent"
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.DUAL_INFEASIBLE
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
+        @test MOI.get(opt, MOI.DualStatus()) == MOI.NO_SOLUTION
+    end
+
+    @testset "Silent takes precedence over verbose" begin
+        verbose = MOI.RawOptimizerAttribute("verbose")
+        opt = Hypatia.Optimizer(verbose = false)
+        MOI.set(opt, MOI.Silent(), false)
+        @test !MOI.get(opt, verbose)
+
+        opt = Hypatia.Optimizer()
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.set(opt, verbose, true)
+        @test MOI.get(opt, MOI.Silent())
+        MOI.copy_to(opt, first(lp_src()))
+        output = mktemp() do path, io
+            redirect_stdout(() -> MOI.optimize!(opt), io)
+            close(io)
+            return read(path, String)
+        end
+        @test isempty(output)
+        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(opt, verbose)
+    end
+
+    @testset "RawOptimizerAttribute" begin
+        opt = Hypatia.Optimizer()
+        tol_feas = MOI.RawOptimizerAttribute("tol_feas")
+        @test MOI.supports(opt, tol_feas)
+        MOI.set(opt, tol_feas, 1e-5)
+        @test MOI.get(opt, tol_feas) == 1e-5
+        @test opt.solver.tol_feas == 1e-5
+        for name in ("not_an_option", "status", "default_tol_relax")
+            attr = MOI.RawOptimizerAttribute(name)
+            @test !MOI.supports(opt, attr)
+            @test_throws MOI.UnsupportedAttribute(attr) MOI.get(opt, attr)
+            @test_throws MOI.UnsupportedAttribute(attr) MOI.set(opt, attr, 1)
+        end
+
+        # every option is a constructor keyword argument and can be set
+        option_names = Hypatia.Solvers.option_names
+        options = [name => getproperty(opt.solver, name) for name in option_names]
+        @test Hypatia.Optimizer(; options...) isa Hypatia.Optimizer
+        for (name, value) in options
+            attr = MOI.RawOptimizerAttribute(String(name))
+            @test MOI.supports(opt, attr)
+            @test isnothing(MOI.set(opt, attr, value))
+            @test MOI.get(opt, attr) === value
+        end
+    end
+
+    @testset "SolverVersion" begin
+        version = MOI.get(Hypatia.Optimizer(), MOI.SolverVersion())
+        @test VersionNumber(version) == pkgversion(Hypatia)
+    end
+
     # real types, tolerances, and tests to include for MOI.Test tests
     test_T = [
         (Float64, 2 * sqrt(sqrt(eps())), 4, String[], String[]),
@@ -285,22 +494,9 @@ end
                 MOI.ConstraintBasisStatus,
                 MOI.VariableBasisStatus,
                 MOI.ObjectiveBound,
-                MOI.SolverVersion,
             ],
         )
-        MOI.Test.runtests(
-            model,
-            config,
-            include = includes,
-            exclude = vcat(
-                excludes,
-                String[
-                    # TODO(odow): unexpected failure, probably in the bridge layer
-                    "test_model_UpperBoundAlreadySet",
-                    "test_model_LowerBoundAlreadySet",
-                ],
-            ),
-        )
+        MOI.Test.runtests(model, config, include = includes, exclude = excludes)
         MOI.Test.runtests(model, config, test_module = LRO.Test)
     end
 end;

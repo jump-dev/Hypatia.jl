@@ -12,7 +12,7 @@ Interpolant-basis weighted sum-of-squares polynomial (of dimension `U`) positive
 semidefinite matrix (of side dimension `R`) cone, parametrized by vector of
 matrices `Ps` derived from interpolant basis and polynomial domain constraints.
 
-    $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
 """
 mutable struct WSOSInterpPosSemidefTri{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

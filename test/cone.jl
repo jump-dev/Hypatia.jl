@@ -747,6 +747,9 @@ show_time_alloc(C::Type{<:Cones.DoublyNonnegativeTri}) = show_time_alloc(C(10))
 
 # PosSemidefTriSparse
 function test_oracles(C::Type{<:Cones.PosSemidefTriSparse})
+    # invalid sparsity patterns: column index out of range, repeated element
+    @test_throws AssertionError C(2, [1, 2, 2], [1, 0, 2])
+    @test_throws AssertionError C(2, [1, 2, 2, 2], [1, 1, 1, 2])
     for dW in [1, 2, 10, 25, 40]
         test_oracles(C(dW, rand_sppsd_pattern(dW)...))
     end

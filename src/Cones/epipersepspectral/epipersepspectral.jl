@@ -28,7 +28,7 @@ $(TYPEDEF)
 Epigraph of perspective function of a convex separable spectral function `h`
 over a cone of squares `Q` on a Jordan algebra with rank `d`.
 
-    $(FUNCTIONNAME){Q, T}(h::Hypatia.Cones.SepSpectralFun, d::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){Q, T}(h::Hypatia.Cones.SepSpectralFun, d::Int; use_dual::Bool = false)
 """
 mutable struct EpiPerSepSpectral{Q <: ConeOfSquares, T <: Real} <: Cone{T}
     h::SepSpectralFun

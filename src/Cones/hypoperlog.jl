@@ -10,7 +10,7 @@ $(TYPEDEF)
 
 Hypograph of perspective function of sum-log cone of dimension `dim`.
 
-    $(FUNCTIONNAME){T}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(dim::Int; use_dual::Bool = false)
 """
 mutable struct HypoPerLog{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

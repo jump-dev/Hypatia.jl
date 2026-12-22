@@ -11,7 +11,7 @@ $(TYPEDEF)
 Hypograph of weighted power mean cone parametrized by positive powers `α`
 (divided by their sum).
 
-    $(FUNCTIONNAME){T}(α::Vector{T}, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(α::Vector{T}; use_dual::Bool = false)
 """
 mutable struct HypoPowerMean{T <: Real} <: Cone{T}
     use_dual_barrier::Bool

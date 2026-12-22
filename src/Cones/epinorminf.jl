@@ -10,7 +10,7 @@ $(TYPEDEF)
 
 Epigraph of real or complex infinity norm cone of dimension `dim`.
 
-    $(FUNCTIONNAME){T, R}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T, R}(dim::Int; use_dual::Bool = false)
 """
 mutable struct EpiNormInf{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     use_dual_barrier::Bool

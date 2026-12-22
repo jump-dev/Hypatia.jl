@@ -35,9 +35,9 @@ Hypatia is licensed under the MIT License (see [LICENSE](https://github.com/jump
 
 To use Hypatia, install [Julia](https://julialang.org/downloads/), then at the Julia REPL, type:
 ```julia
-using Hypatia
 using Pkg
 Pkg.add("Hypatia")
+using Hypatia
 ```
 Hypatia is an experimental solver and a work in progress, and may not run with older releases of Julia.
 Default options/parameters are not well-tuned, so we encourage you to experiment with these.
@@ -98,7 +98,7 @@ If you find Hypatia solver useful, please cite our [solver paper](https://pubson
     volume={34},
     number={5},
     pages={2686--2699},
-    doi={https://doi.org/10.1287/ijoc.2022.1202}
+    doi={10.1287/ijoc.2022.1202}
 }
 ```
 
@@ -112,6 +112,6 @@ If you find aspects of Hypatia's IPM implementation useful, please cite our [alg
     publisher={Springer},
     volume={15},
     pages={53--101},
-    doi={https://doi.org/10.1007/s12532-022-00226-0}
+    doi={10.1007/s12532-022-00226-0}
 }
 ```
