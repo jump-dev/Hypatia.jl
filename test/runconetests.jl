@@ -258,6 +258,7 @@ sep_spectral_funs = [
         ]
         @testset "$cone" for T in real_types, cone in cone_types(T)
             println("$cone")
+            Random.seed!(1)
             test_time = @elapsed test_oracles(cone)
             @printf("%8.2e seconds\n", test_time)
         end
@@ -272,6 +273,7 @@ sep_spectral_funs = [
         ]
         @testset "$cone" for T in real_types, cone in cone_types(T)
             println("$cone")
+            Random.seed!(1)
             test_time = @elapsed test_barrier(cone)
             @printf("%8.2e seconds\n", test_time)
         end

@@ -684,10 +684,20 @@ end
 # cones
 
 # Nonnegative
-function test_oracles(C::Type{<:Cones.Nonnegative})
+function test_oracles(C::Type{Cones.Nonnegative{T}}) where {T}
     for d in [1, 2, 6]
         test_oracles(C(d))
     end
+    # max and sum proximity
+    cone = C(2)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, ones(T, 2))
+    Cones.load_dual_point(cone, T[1.75, 0.25])
+    Cones.reset_data(cone)
+    @test Cones.is_feas(cone)
+    @test Cones.get_proxsqr(cone, one(T), true) ≈ 0.75^2
+    @test Cones.get_proxsqr(cone, one(T), false) ≈ 2 * 0.75^2
+    return
 end
 
 function test_barrier(C::Type{<:Cones.Nonnegative})
@@ -1156,10 +1166,18 @@ end
 show_time_alloc(C::Type{<:Cones.EpiNormInf}) = show_time_alloc(C(9))
 
 # EpiNormEucl
-function test_oracles(C::Type{<:Cones.EpiNormEucl})
+function test_oracles(C::Type{Cones.EpiNormEucl{T}}) where {T}
     for dw in [0, 1, 2, 5]
         test_oracles(C(1 + dw))
     end
+    # dual points on both sides of the boundary
+    cone = C(3)
+    Cones.setup_data!(cone)
+    for u in (4.5, 5.5)
+        Cones.load_dual_point(cone, T[u, 3, 4])
+        @test Cones.is_dual_feas(cone) == (u > 5)
+    end
+    return
 end
 
 function test_barrier(C::Type{<:Cones.EpiNormEucl})

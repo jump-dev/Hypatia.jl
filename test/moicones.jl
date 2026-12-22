@@ -184,12 +184,11 @@ function test_moi_cones(T::Type{<:Real})
     end
 
     @testset "PosSemidefTriSparse" begin
+        side = 5
+        (row_idxs, col_idxs, _) =
+            SparseArrays.findnz(tril!(SparseArrays.sprand(Bool, side, side, 0.3)) + I)
         for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
             (T <: realtypes) || continue
-
-            side = 5
-            (row_idxs, col_idxs, _) =
-                SparseArrays.findnz(tril!(SparseArrays.sprand(Bool, side, side, 0.3)) + I)
 
             moi_cone = Hypatia.PosSemidefTriSparseCone{psdsparseimpl, T, T}(
                 side,

@@ -74,10 +74,12 @@ function build_solve_check(
         @test dot(s, z) ≈ zero(T) atol = rt_tol rtol = rt_tol
     elseif status == Solvers.PrimalInfeasible
         @test -dot(b, y) - dot(h, z) ≈ dual_obj atol = tol rtol = tol
+        @test dual_obj > 0
         # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
         @test G' * z ≈ -A' * y atol = rt_tol rtol = rt_tol
     elseif status == Solvers.DualInfeasible
         @test dot(c, x) ≈ primal_obj atol = tol rtol = tol
+        @test primal_obj < 0
         # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
         @test G * x ≈ -s atol = rt_tol rtol = rt_tol
         @test A * x ≈ zeros(T, length(y)) atol = rt_tol rtol = rt_tol
@@ -604,15 +606,16 @@ function doublynonnegativetri1(T; options...)
     b = ones(T, 2)
     G = SparseMatrixCSC(-one(T) * I, q, n)
     for use_dual in (false, true)
-        use_dual = false
         h = (use_dual ? T[1, 0, 1] : zeros(T, q))
         cones = Cone{T}[Cones.DoublyNonnegativeTri{T}(q, use_dual = use_dual)]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
         @test r.status == Solvers.Optimal
-        @test r.primal_obj ≈ 0 atol = tol rtol = tol
-        @test r.x ≈ T[1, 0, 1] atol = tol rtol = tol
-        @test r.s ≈ T[1, 0, 1] atol = tol rtol = tol
+        # the dual cone contains matrices with negative off-diagonal entries
+        x2 = (use_dual ? -2 * sqrt(T(2)) : zero(T))
+        @test r.primal_obj ≈ x2 atol = tol rtol = tol
+        @test r.x ≈ T[1, x2, 1] atol = tol rtol = tol
+        @test r.s ≈ h + r.x atol = tol rtol = tol
     end
 end
 
@@ -638,7 +641,7 @@ function doublynonnegativetri3(T; options...)
     b = T[0]
     G = Diagonal(-one(T) * I, 3)
     h = zeros(T, 3)
-    cones = Cone{T}[Cones.PosSemidefTri{T, T}(3)]
+    cones = Cone{T}[Cones.DoublyNonnegativeTri{T}(3)]
 
     r = build_solve_check(c, A, b, G, h, cones, tol; options...)
     @test r.status == Solvers.Optimal
