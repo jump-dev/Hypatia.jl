@@ -72,8 +72,8 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
         for i in 1:(inst.num_polys)
             p_plus_i = JuMP.@variable(model, [1:U])
             p_minus_i = JuMP.@variable(model, [1:U])
-            lhs .-= p_plus_i
-            lhs .-= p_minus_i
+            JuMP.add_to_expression!.(lhs, -1, p_plus_i)
+            JuMP.add_to_expression!.(lhs, -1, p_minus_i)
             JuMP.@constraints(
                 model,
                 begin

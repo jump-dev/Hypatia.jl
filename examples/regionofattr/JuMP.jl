@@ -46,8 +46,9 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
         halfdeg = div(deg + 1, 2)
         (U1, pts1, Ps1, _, quad_weights) =
             PolyUtils.interpolate(dom1, halfdeg, get_quadr = true)
-        (U2, pts2, Ps2) = PolyUtils.interpolate(dom2, halfdeg)
-        (U3, pts3, Ps3) = PolyUtils.interpolate(dom3, halfdeg - 1)
+        # f is cubic, so the degree of dvdt is deg + 2
+        (U2, pts2, Ps2) = PolyUtils.interpolate(dom2, halfdeg + 1)
+        (U3, pts3, Ps3) = PolyUtils.interpolate(dom3, halfdeg)
         wsos_cone1 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U1, Ps1)
         wsos_cone2 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U2, Ps2)
         wsos_cone3 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U3, Ps3)
@@ -79,4 +80,14 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
     end
 
     return model
+end
+
+function test_extra(inst::RegionOfAttrJuMP{T}, model::JuMP.Model) where {T}
+    stat = JuMP.termination_status(model)
+    @test stat == MOI.OPTIMAL
+    (stat == MOI.OPTIMAL) || return
+
+    # the set where w >= 1 contains the region of attraction, the interval (-0.5, 0.5)
+    @test JuMP.objective_value(model) >= 1
+    return
 end

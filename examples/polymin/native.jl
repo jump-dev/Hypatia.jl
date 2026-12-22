@@ -41,6 +41,7 @@ function PolyMinNative{T}(
 end
 
 function PolyMinNative{T}(is_complex::Bool, n::Int, halfdeg::Int, args...) where {T <: Real}
+    is_complex && error("random complex polynomials are not implemented yet")
     interp = random_interp_data(T, n, halfdeg)
     return PolyMinNative{T}(is_complex, interp..., args...)
 end
@@ -90,6 +91,7 @@ function build(inst::PolyMinNative{T}) where {T <: Real}
                 else
                     if nonneg_cone_size > 0
                         push!(cones, Cones.Nonnegative{T}(nonneg_cone_size))
+                        nonneg_cone_size = 0
                     end
                     push!(cones, Cones.PosSemidefTri{T, T}(dk))
                 end

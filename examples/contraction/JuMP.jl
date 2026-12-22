@@ -49,7 +49,7 @@ function build(inst::ContractionJuMP{T}) where {T <: Float64}
 
     M = [polys[1] polys[2]; polys[2] polys[3]]
     dMdt = [dot(DP.differentiate(M[i, j], x), dynamics) for i in 1:n, j in 1:n]
-    dfdx = DP.differentiate(dynamics, x)'
+    dfdx = DP.differentiate(dynamics, x)
     Mdfdx = [sum(M[i, k] * dfdx[k, j] for k in 1:n) for i in 1:n, j in 1:n]
     R = Mdfdx + Mdfdx' + dMdt + inst.beta * M
 
@@ -78,12 +78,25 @@ function build(inst::ContractionJuMP{T}) where {T <: Float64}
         JuMP.@constraint(model, -R - Matrix(delta * I, n, n) in JuMP.PSDCone())
     end
 
+    # save for use in tests
+    model.ext[:M_var] = M
+
     return model
 end
 
 function test_extra(inst::ContractionJuMP{T}, model::JuMP.Model) where {T}
     stat = JuMP.termination_status(model)
     @test stat == (inst.is_feas ? MOI.OPTIMAL : MOI.INFEASIBLE)
+    (stat == MOI.OPTIMAL) || return
+
+    # check the metric M along a trajectory from the point (1, 1)
+    (z, h) = ([1.0, 1.0], cbrt(eps(T)))
+    dz = [-z[2] - 1.5 * z[1]^2 - 0.5 * z[1]^3, 3 * z[1] - z[2]]
+    J = [(-3 * z[1]-1.5 * z[1]^2) -1; 3 -1]
+    M(z) = [JuMP.value(M_ij)(z) for M_ij in model.ext[:M_var]]
+    dMdt = (M(z + h * dz) - M(z - h * dz)) / 2h
+    @test isposdef(Symmetric(M(z)))
+    @test isposdef(-Symmetric(M(z) * J + J' * M(z) + dMdt + inst.beta * M(z)))
     return
 end
 

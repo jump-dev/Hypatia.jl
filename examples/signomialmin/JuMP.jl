@@ -109,8 +109,9 @@ function build(inst::SignomialMinJuMP{T}) where {T <: Float64}
         end
     end
     if !const_found
-        A = vcat(A, zeros(A, 1, n))
+        A = vcat(A, zeros(eltype(A), 1, n))
         d = vcat(d, -γ)
+        m += 1
     end
 
     # setup SAGE constraints

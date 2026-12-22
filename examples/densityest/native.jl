@@ -19,7 +19,7 @@ import DelimitedFiles
 struct DensityEstNative{T <: Real} <: ExampleInstanceNative{T}
     dataset_name::Symbol
     X::Matrix{T}
-    deg::Int
+    deg::Int # degree of the density polynomial, rounded up to an even number
     use_wsos::Bool # use WSOS cone formulation, else PSD formulation
     hypogeomean_obj::Bool # use geomean objective, else sum of logs objective
     use_hypogeomean::Bool # use hypogeomean cone, else 3-dim entropy formulation
@@ -50,7 +50,7 @@ function DensityEstNative{T}(num_obs::Int, n::Int, args...) where {T <: Real}
 end
 
 function build(inst::DensityEstNative{T}) where {T <: Real}
-    X = inst.X
+    X = copy(inst.X)
     (num_obs, n) = size(X)
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n)) # domain is unit box
 
@@ -90,6 +90,7 @@ function build(inst::DensityEstNative{T}) where {T <: Real}
             else
                 if nonneg_cone_size > 0
                     push!(cones, Cones.Nonnegative{T}(nonneg_cone_size))
+                    nonneg_cone_size = 0
                 end
                 push!(cones, Cones.PosSemidefTri{T, T}(dim))
             end
