@@ -166,9 +166,29 @@ end
 
     @testset "setup defaults and repeated setup" begin
         T = Float64
-        @test Solvers.Solver{T}().reduce
-        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-        @test !Solvers.Solver{T}(syssolver = syssolver).reduce
+        # the defaults depend on the current system solver, and given values are kept
+        (c, A, b, G, h) = (T[0, 1], sparse(T[1 0]), T[1], sparse(T[0 -1]), T[0])
+        model = Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[Cones.Nonnegative{T}(1)])
+        solver = Solvers.Solver{T}(verbose = false)
+        symindef = Solvers.SymIndefDenseSystemSolver{T}()
+        for (option, value, reduced, is_dense) in (
+            (:syssolver, solver.syssolver, true, true),
+            (:syssolver, symindef, false, false),
+            (:use_dense_model, true, false, true),
+            (:syssolver, Solvers.QRCholDenseSystemSolver{T}(), true, true),
+            (:reduce, false, false, true),
+            (:use_dense_model, false, false, false),
+            (:use_dense_model, nothing, false, true),
+            (:reduce, nothing, true, true),
+        )
+            setproperty!(solver, option, value)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test solver.config.reduce == iszero(solver.model.p) == reduced
+            @test solver.config.use_dense_model == (solver.model.G isa Matrix) == is_dense
+        end
+        @test isnothing(solver.reduce) && isnothing(solver.use_dense_model)
 
         # a solve that reuses the setup starts from the same state as the first solve
         cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
@@ -185,6 +205,33 @@ end
         @test Solvers.get_status(solver) == Solvers.Optimal
         @test Solvers.get_num_iters(solver) == iters
         @test Solvers.get_primal_obj(solver) == obj
+
+        # after modifying b, the start with an operator G is that of a new setup, where the
+        # preprocessing reorders the equalities
+        G = LinearMaps.LinearMap(Matrix{T}(-I, 2, 2))
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        for reduce in (nothing, false)
+            starts = map((T[1, 4], T[1, 2])) do b
+                model = Hypatia.Models.Model{T}(
+                    zeros(T, 2),
+                    T[1 0; 0 2],
+                    b,
+                    G,
+                    ones(T, 2),
+                    cones,
+                )
+                solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, reduce)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
+                if b != T[1, 4]
+                    Solvers.modify_b(solver, T[1, 4])
+                    Solvers.solve(solver)
+                end
+                return Solvers.get_x(solver)
+            end
+            @test starts[1] ≈ starts[2]
+        end
     end
 
     @testset "consistency check with large data" begin
@@ -199,6 +246,38 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 2.0^28
+        end
+    end
+
+    @testset "invalid options" begin
+        T = Float64
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        for (options, message) in (
+            ((; preprocess = false), "system solvers require `preprocess = true`"),
+            ((; preprocess = false, reduce = true, syssolver), "`reduce = true` requires"),
+            ((; init_use_indirect = true), "`init_use_indirect = true` requires"),
+            ((; init_use_indirect = true, preprocess = false), "QRChol"),
+            ((; near_factor = 0.5), "`near_factor` is 0.5"),
+            ((; tol_feas = -1), "`tol_feas` is -1.0"),
+            ((; init_tol_qr = NaN), "`init_tol_qr` is NaN"),
+        )
+            @test_throws message Solvers.Solver{T}(; options...)
+        end
+    end
+
+    @testset "equalities without variables" begin
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        for A in (zeros(T, 2, 0), spzeros(T, 2, 0)), reduce in (false, true)
+            model =
+                Hypatia.Models.Model{T}(T[], A, zeros(T, 2), zeros(T, 1, 0), T[1], cones)
+            use_dense_model = A isa Matrix
+            solver = Solvers.Solver{T}(; verbose = false, reduce, use_dense_model)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test isempty(Solvers.get_x(solver))
+            @test Solvers.get_y(solver) == zeros(T, 2)
         end
     end
 
@@ -267,6 +346,28 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6
+            @test solver.config.reduce == (G isa UniformScaling)
+        end
+
+        # dependent equalities with an operator G, which cannot be used with reduction
+        (A, G) = (T[1 1; 2 2], LinearMaps.LinearMap(Matrix{T}(-I, 2, 2)))
+        for (b, status) in
+            ((T[1, 2], Solvers.Optimal), (T[1, 3], Solvers.PrimalInconsistent))
+            solver = Solvers.Solver{T}(; verbose = false)
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+
+            # the option can be corrected without loading the model again
+            solver.reduce = true
+            Solvers.load(solver, model)
+            @test_throws "`reduce = true` requires that `G` is a matrix" Solvers.solve(
+                solver,
+            )
+            solver.reduce = false
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
         end
     end
 

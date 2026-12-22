@@ -397,13 +397,14 @@ end
 
     @testset "options are checked before solving" begin
         for name in (:tol_tau_infeas, :init_tol_qr, :tol_inconsistent)
-            @test_throws AssertionError Hypatia.Optimizer(; name => -1)
+            message = "ArgumentError: `$name` is -1.0 but must be nonnegative"
+            @test_throws message Hypatia.Optimizer(; name => -1)
         end
         opt = Hypatia.Optimizer()
         MOI.copy_to(opt, first(lp_src()))
         MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)
-        @test_throws AssertionError MOI.optimize!(opt)
-        MOI.set(opt, MOI.RawOptimizerAttribute("reduce"), false)
+        @test_throws "ArgumentError: the default `syssolver`" MOI.optimize!(opt)
+        # the default of `reduce`, which requires `preprocess`, changes with the system solver
         syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
         MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
         MOI.set(opt, MOI.Silent(), true)

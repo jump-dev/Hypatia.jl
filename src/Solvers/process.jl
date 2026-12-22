@@ -138,7 +138,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         # A is empty
         if issparse(G)
             G
-        elseif G isa Diagonal && !solver.use_dense_model && use_sparse_fact
+        elseif G isa Diagonal && use_sparse_fact
             sparse(G)
         elseif G isa Matrix{T}
             copy(G)
@@ -250,17 +250,12 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     return init_x
 end
 
-# whether the primal equalities are used to reduce the number of variables
-function uses_reduction(solver::Solver)
-    return solver.reduce && isa(solver.model.G, AbstractMatrix)
-end
-
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     p = model.p
 
     if iszero(p)
-        # y is empty (no primal variables)
+        # y is empty (no primal equalities)
         solver.y_keep_idxs = Int[]
         solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
         solver.Ap_Q = I
@@ -331,7 +326,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         end
     end
 
-    if !uses_reduction(solver)
+    if !solver.config.reduce
         # not reducing
         # modify model to remove/reorder some dual variables y
         model.A = model.A[y_keep_idxs, :]
@@ -351,7 +346,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
 
-    # A and b empty
+    # A is empty; b is needed until `update_primal_eq` empties it
     model.p = 0
     model.A = zeros(T, 0, model.n)
     solver.reduce_Ap_R = Ap_R
@@ -366,8 +361,8 @@ end
 # update data for b, c, h from primal equality preprocessing/reduction
 # and return initial y as least squares solution to A'y = -c - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
-    iszero(solver.orig_model.p) && return zeros(T, 0)
     model = solver.model
+    isempty(model.b) && return zeros(T, 0) # model.p may already be zero
 
     if solver.init_use_indirect
         # use indirect method TODO pick lsqr or lsmr
@@ -384,7 +379,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     # preprocess
     Ap_rank = solver.Ap_rank
 
-    if !uses_reduction(solver)
+    if !solver.config.reduce
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
@@ -457,28 +452,13 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         y ./= tau
     end
 
-    # finalize x
-    if solver.preprocess && !iszero(solver.orig_model.n)
-        # unpreprocess solver's solution
-        if uses_reduction(solver) && !iszero(solver.orig_model.p)
-            unreduce_x(solver, x)
-        else
-            @views copyto!(result.x[solver.x_keep_idxs], x)
-        end
+    # undo the preprocessing of x and y
+    if solver.config.reduce && !isempty(result.y)
+        unreduce_x(solver, x)
+        unreduce_y(solver, y)
     else
-        copyto!(result.x, x)
-    end
-
-    # finalize y
-    if solver.preprocess && !iszero(solver.orig_model.p)
-        # unpreprocess solver's solution
-        if uses_reduction(solver)
-            unreduce_y(solver, y)
-        else
-            @views copyto!(result.y[solver.y_keep_idxs], y)
-        end
-    else
-        copyto!(result.y, y)
+        @views copyto!(result.x[solver.x_keep_idxs], x)
+        @views copyto!(result.y[solver.y_keep_idxs], y)
     end
 
     if solver.used_rescaling
@@ -500,7 +480,7 @@ function unreduce_x(solver::Solver{T}, x::Vector{T}) where {T <: Real}
     else
         solver.reduce_Rpib0
     end
-    xa = zeros(T, solver.orig_model.n - length(Rpib0))
+    xa = zeros(T, length(solver.result.x) - length(Rpib0))
     @views copyto!(xa[solver.x_keep_idxs], x)
     xb = vcat(Rpib0, xa)
     copyto!(solver.result.x, lmul!(solver.reduce_Ap_Q, xb))
