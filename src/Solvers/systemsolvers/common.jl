@@ -181,7 +181,9 @@ function solve_subsystem4(
 
     @. rhs_sub.x = rhs.x
     @. rhs_sub.y = -rhs.y
-    setup_rhs3(syssolver, model, rhs, sol, rhs_sub)
+    for (k, cone_k) in enumerate(model.cones)
+        setup_rhs3_k(syssolver, cone_k, k, rhs, sol, rhs_sub)
+    end
 
     solve_subsystem3(syssolver, solver, sol_sub, rhs_sub)
 
@@ -197,19 +199,6 @@ function solve_subsystem4(
     sol.tau[] = sol_tau
 
     return sol
-end
-
-function setup_rhs3(
-    syssolver::Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}},
-    model::Models.Model{T},
-    rhs::Point{T},
-    sol::Point{T},
-    rhs_sub::Point{T},
-) where {T <: Real}
-    for (k, cone_k) in enumerate(model.cones)
-        setup_rhs3_k(syssolver, cone_k, k, rhs, sol, rhs_sub)
-    end
-    return
 end
 
 function setup_point_sub(

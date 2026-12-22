@@ -35,7 +35,7 @@ A*x = [-yrhs, b]
 
 abstract type SymIndefSystemSolver{T <: Real} <: SystemSolver{T} end
 
-# per-cone part of setup_rhs3, a separate method so that the cone has a concrete type
+# per-cone part of the subsystem 3 right-hand side, separate so the cone has a concrete type
 function setup_rhs3_k(
     ::SymIndefSystemSolver{T},
     cone_k::Cones.Cone{T},
