@@ -73,6 +73,14 @@ abstract type Stepper{T <: Real} end
 
 abstract type SystemSolver{T <: Real} end
 
+# data for eliminating the primal equalities A x = b, where A' = Q [R; 0] after removing
+# dependent equalities: x = Q [R' \ b; x2], where x2 are the variables of the reduced model
+struct Reduction{T <: Real}
+    GQ1::Matrix{T} # first columns of G Q
+    cQ1::Vector{T} # first entries of Q' c
+    Rpib0::Vector{T} # R' \ b
+end
+
 """
 $(TYPEDEF)
 
@@ -191,21 +199,11 @@ mutable struct Solver{T <: Real}
     # values used for the options that can be `nothing`, kept until the next full setup
     config::@NamedTuple{reduce::Bool, use_dense_model::Bool}
     reuse_setup::Bool # setup is still valid after modifying b, c, or h
-    x_keep_idxs::AbstractVector{Int}
-    y_keep_idxs::AbstractVector{Int}
-    Ap_fact::Factorization{T}
-    Ap_rank::Int
-    Ap_R::UpperTriangular{T, <:AbstractMatrix{T}}
-    # Ap_Q::Union{UniformScaling, AbstractMatrix{T}}
-    Ap_Q::Any  # Any is needed for Julia 1.10 and later
-    AG_fact::Factorization{T}
-    AG_rank::Int
-    AG_R::UpperTriangular{T, <:AbstractMatrix{T}}
-    reduce_cQ1::Any
-    reduce_Rpib0::Any
-    reduce_GQ1::Any
-    reduce_Ap_R::Any
-    reduce_Ap_Q::Any
+    x_keep_idxs::AbstractVector{Int} # independent dual equalities
+    y_keep_idxs::AbstractVector{Int} # independent primal equalities
+    Ap_fact::Union{Nothing, Factorization{T}} # QR of A', if needed
+    AG_fact::Union{Nothing, Factorization{T}} # QR of [A; G], if needed
+    reduction::Union{Nothing, Reduction{T}} # only if equalities were eliminated
 
     # current iterate
     point::Point{T}
@@ -566,6 +564,8 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_matrices!(model, use_dense_model)
 
+    # do not keep data from an earlier setup
+    solver.Ap_fact = solver.AG_fact = solver.reduction = nothing
     setup_point(solver, true)
     if solver.status != SolveCalled
         return
