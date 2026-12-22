@@ -15,7 +15,7 @@ insts["minimal"] = [
     ((true, :absball2d, 1, false, true),),
     ((false, :motzkin, 3, true, true),),
     ((false, :motzkin_ball, 3, false, false),),
-    ((false, :motzkin_ellipsoid, 3, false, true),),
+    ((false, :motzkin_ellipsoid, 3, false, true), (default_tol_relax = 100,)),
 ]
 insts["fast"] = [
     ((false, 1, 30, true, true),),

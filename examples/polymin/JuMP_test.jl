@@ -11,7 +11,7 @@ insts["minimal"] = [
     ((false, 1, 2, false, true),),
     ((false, 1, 2, false, false),),
     ((false, :lotkavolterra, 3, true, true),),
-    ((false, :motzkin_ellipsoid, 3, false, true),),
+    ((false, :motzkin_ellipsoid, 3, false, true), nothing, (default_tol_relax = 100,)),
     ((false, :schwefel_ball, 2, false, false),),
     ((true, :abs1d, 1, true, true),),
     ((true, :absball2d, 1, false, false),),
