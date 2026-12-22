@@ -71,6 +71,7 @@ model = Model(Hypatia.Optimizer)
 @objective(model, Max, a)
 @constraint(model, f.(eachrow(pts)) .- a in Hypatia.WSOSInterpNonnegativeCone(Ps))
 optimize!(model)
+assert_is_solved_and_feasible(model)
 objective_value(model)
 ```
 

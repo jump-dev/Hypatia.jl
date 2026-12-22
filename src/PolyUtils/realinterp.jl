@@ -23,7 +23,7 @@ a domain, for polynomials of degree up to `2d`. Returns a named tuple with field
     square root of its weight
   - `V`: equal to `vandermonde(dom, pts, 2d)` up to rounding, only guaranteed if
     `calc_V`; use [`vandermonde`](@ref) for other points or degrees
-  - `w`: quadrature weights at the points, only if `get_quadr`
+  - `w`: quadrature weights at the points, empty unless `get_quadr`
 
 The fields can be unpacked by name, as in `(; pts, Ps) = interpolate(dom, d)`.
 
@@ -82,9 +82,14 @@ For `(; pts, V) = interpolate(dom, d, calc_V = true)`, a polynomial of degree up
 `2d` with values `f` at `pts` has values `vandermonde(dom, X, 2d) * (V \\ f)` at the
 points `X`.
 """
-function vandermonde(dom::Domain{T}, pts::AbstractMatrix{T}, deg::Int) where {T <: Real}
+function vandermonde(
+    dom::Domain{T},
+    pts::AbstractMatrix{<:Real},
+    deg::Int,
+) where {T <: Real}
     @assert size(pts, 2) == dimension(dom)
-    return make_chebyshev_vandermonde(ref_pts(dom, pts), deg)
+    ref = ref_pts(dom, convert(AbstractMatrix{T}, pts))
+    return make_chebyshev_vandermonde(ref, deg)
 end
 
 """
@@ -99,8 +104,8 @@ A WSOS cone and (up to a constant) its barrier depend on each matrix only throug
 its range, and with orthonormal columns, `P' * Diagonal(s) * P` is no worse
 conditioned than `Diagonal(s)` for positive `s`.
 """
-function orthonormal_basis(P::Matrix)
-    F = independent_cols_qr!(copy(P))
+function orthonormal_basis(P::AbstractMatrix)
+    F = independent_cols_qr!(Matrix{float(eltype(P))}(P))
     if isnothing(F)
         throw(ArgumentError("columns of WSOS cone matrices must be linearly independent"))
     end

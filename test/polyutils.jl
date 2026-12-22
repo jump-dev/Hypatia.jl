@@ -70,6 +70,11 @@ function test_interp_domain(T::Type{<:Real})
 end
 
 function test_custom_matrices(T::Type{<:Real})
+    # integer entries, and other matrix types
+    P = [1 0; 1 1; 1 2]
+    for A in (P, view(P, 1:2, :), Diagonal([1, 2]))
+        test_orthonormal_basis(PolyUtils.orthonormal_basis(A), A)
+    end
     Random.seed!(1)
     for R in (T, Complex{T})
         P = rand(R, 5, 3)
@@ -104,6 +109,9 @@ function test_vandermonde(T::Type{<:Real})
             X = PolyUtils.sample(dom, 5)
             f_X = PolyUtils.vandermonde(dom, X, 4) / V * f.(eachrow(pts))
             @test f_X ≈ f.(eachrow(X))
+            # integer points
+            X = rand(1:4, 5, n)
+            @test PolyUtils.vandermonde(dom, X, 4) == PolyUtils.vandermonde(dom, T.(X), 4)
         end
     end
 end

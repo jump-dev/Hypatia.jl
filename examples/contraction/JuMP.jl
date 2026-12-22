@@ -124,7 +124,7 @@ function get_chebyshev_polys(x::Vector{<:DP.Variable}, deg::Int)
     end
     n = length(x)
     u = get_chebyshev_univ(x, deg)
-    V = Vector(undef, binomial(n + deg, n))
+    V = Vector(undef, PolyUtils.get_L(n, deg))
     V[1] = DP.Monomial(1)
     col = 1
     for t in 1:deg, xp in Combinatorics.multiexponents(n, t)
