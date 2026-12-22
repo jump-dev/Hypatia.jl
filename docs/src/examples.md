@@ -13,6 +13,7 @@ New examples are welcomed and should be implemented similarly to the existing ex
   - [Contraction analysis.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/contraction) Find a contraction metric that guarantees global stability of a dynamical system.
   - [Convexity parameter.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/convexityparameter) Find the strong convexity parameter of a polynomial function over a domain.
   - [Covariance estimation.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/covarianceest) Estimate a covariance matrix that satisfies some given prior information and minimizes a given convex spectral function.
+  - [Covariance selection.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/covarianceselection) Compute the maximum likelihood sparse inverse covariance matrix with a given sparsity pattern.
   - [Density estimation.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/densityest) Find a valid polynomial density function maximizing the likelihood of a set of observations.
   - [Discrete maximum likelihood.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/discretemaxlikelihood) Maximize the likelihood of some observations at discrete points, subject to the probability vector being close to a uniform prior.
   - [D-optimal design.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/doptimaldesign) Solve a D-optimal experiment design problem, i.e. maximize the determinant of the information matrix subject to side constraints.

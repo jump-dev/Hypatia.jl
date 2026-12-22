@@ -58,6 +58,7 @@ const JuMP_examples = [
     "contraction",
     "convexityparameter",
     "covarianceest",
+    "covarianceselection",
     "densityest",
     "discretemaxlikelihood",
     "doptimaldesign",
