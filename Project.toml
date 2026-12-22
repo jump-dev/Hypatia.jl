@@ -14,7 +14,6 @@ MathOptInterface = "b8f27783-ece8-5eb3-8dc8-9495eed66fee"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
-SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 
 [weakdeps]
 HSL = "34c5aeac-e683-54a6-a0e9-6e0fdc586c50"
@@ -39,7 +38,6 @@ LowRankOpt = "0.2"
 MathOptInterface = "1.53"
 PrecompileTools = "1"
 Pardiso = "1"
-SpecialFunctions = "2"
 julia = "1.10"
 
 [extras]
