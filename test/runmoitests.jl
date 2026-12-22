@@ -49,12 +49,58 @@ end
         end
     end
 
+    # min sum(x) subject to x - h in the set and x₃ ≥ 4, with A₁ = e₁e₁', A₂ = e₂e₂' and
+    # A₃ = (1, 1)(1, 1)': the optimum is 1.5 (4 - h₃) + sum(h) for SetDotProducts and
+    # 4 - h₃ + sum(h) for LinearCombinationInSet
+    @testset "LowRankOpt constant change $S" for (S, opt_val) in [
+        (LRO.SetDotProducts{LRO.WITHOUT_SET}, h -> 3 * (4 - h[3]) / 2 + sum(h)),
+        (LRO.LinearCombinationInSet{LRO.WITHOUT_SET}, h -> 4 - h[3] + sum(h)),
+    ]
+        T = Float64
+        P = T[1 0; 0 1; 1 1]
+        set = S(
+            MOI.PositiveSemidefiniteConeTriangle(2),
+            LRO.TriangleVectorization.([
+                LRO.positive_semidefinite_factorization(P[i, :]) for i in 1:3
+            ]),
+        )
+        model = MOI.Utilities.CachingOptimizer(
+            MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}()),
+            Hypatia.Optimizer{T}(verbose = false),
+        )
+        x = MOI.add_variables(model, 3)
+        x3_min = MOI.VectorAffineFunction(
+            [MOI.VectorAffineTerm(1, MOI.ScalarAffineTerm(one(T), x[3]))],
+            [-T(4)],
+        )
+        MOI.add_constraint(model, x3_min, MOI.Nonnegatives(1))
+        ci = MOI.add_constraint(model, MOI.Utilities.vectorize(one(T) .* x), set)
+        obj = MOI.ScalarAffineFunction(MOI.ScalarAffineTerm.(one(T), x), zero(T))
+        MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(model, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        for h in (zeros(T, 3), T[1, 2, 3])
+            if !iszero(h)
+                MOI.modify(model, ci, MOI.VectorConstantChange(-h))
+                # the optimizer applied the change itself rather than being reset
+                @test MOI.Utilities.state(model) == MOI.Utilities.ATTACHED_OPTIMIZER
+            end
+            MOI.optimize!(model)
+            @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+            @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt_val(h) rtol = 1e-6
+            # the optimizer's slack reflects every entry of the changed constant
+            attr = MOI.Utilities.AttributeFromOptimizer(MOI.ConstraintPrimal())
+            @test MOI.get(model, attr, ci) ≈ MOI.get(model, MOI.VariablePrimal(), x) - h atol =
+                1e-6
+        end
+    end
+
     @testset "Supports $T" for T in [Float64, BigFloat]
         model = Hypatia.Optimizer{T}()
         F = MOI.VectorAffineFunction{T}
+        ext = Base.get_extension(Hypatia, :LowRankOptExt)
         for S in [
-            Hypatia._PrimalRankOnePSD{T, Vector{T}}
-            Hypatia._DualRankOnePSD{T, Vector{T}}
+            ext._PrimalRankOnePSD{T, Vector{T}}
+            ext._DualRankOnePSD{T, Vector{T}}
         ]
             @test MOI.supports_constraint(model, F, S)
         end
