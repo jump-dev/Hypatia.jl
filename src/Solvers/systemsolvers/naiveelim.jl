@@ -51,22 +51,8 @@ function solve_subsystem4(
     dim4 = length(rhs_sub.vec)
     rhs_sub.vec .= rhs.vec[1:dim4]
 
-    @inbounds for (k, cone_k) in enumerate(solver.model.cones)
-        rhs_z_k = rhs.z_views[k]
-        rhs_s_k = rhs.s_views[k]
-        rhs_sub_z_k = rhs_sub.z_views[k]
-        if Cones.use_dual_barrier(cone_k)
-            # -G_k*x + mu*H_k*z_k + h_k*tau = zrhs_k + srhs_k
-            rhs_sub_z_k .+= rhs_s_k
-        elseif syssolver.use_inv_hess
-            # -G_k*x + (mu*H_k)\z_k + h_k*tau = zrhs_k + (mu*H_k)\srhs_k
-            Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
-            rhs_sub_z_k .+= rhs_z_k
-        else
-            # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
-            Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
-            rhs_sub_z_k .+= rhs_s_k
-        end
+    for (k, cone_k) in enumerate(solver.model.cones)
+        setup_rhs4_k(syssolver, cone_k, k, rhs, rhs_sub)
     end
     # -c'x - b'y - h'z + kapbar/taubar*tau = taurhs + kaprhs
     rhs_sub.vec[end] += rhs.kap[]
@@ -76,6 +62,32 @@ function solve_subsystem4(
     sol.vec[1:dim4] .= sol_sub.vec
 
     return sol
+end
+
+# per-cone part of solve_subsystem4, a separate method so that the cone has a concrete type
+function setup_rhs4_k(
+    syssolver::NaiveElimSystemSolver{T},
+    cone_k::Cones.Cone{T},
+    k::Int,
+    rhs::Point{T},
+    rhs_sub::Point{T},
+) where {T <: Real}
+    rhs_z_k = rhs.z_views[k]
+    rhs_s_k = rhs.s_views[k]
+    rhs_sub_z_k = rhs_sub.z_views[k]
+    if Cones.use_dual_barrier(cone_k)
+        # -G_k*x + mu*H_k*z_k + h_k*tau = zrhs_k + srhs_k
+        rhs_sub_z_k .+= rhs_s_k
+    elseif syssolver.use_inv_hess
+        # -G_k*x + (mu*H_k)\z_k + h_k*tau = zrhs_k + (mu*H_k)\srhs_k
+        Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
+        rhs_sub_z_k .+= rhs_z_k
+    else
+        # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
+        Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
+        rhs_sub_z_k .+= rhs_s_k
+    end
+    return
 end
 
 function setup_point_sub(

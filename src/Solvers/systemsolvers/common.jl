@@ -111,17 +111,28 @@ function apply_lhs(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real}
 
     # s
     for (k, cone_k) in enumerate(model.cones)
-        # (du bar) mu*H_k*z_k + s_k
-        # (pr bar) z_k + mu*H_k*s_k
-        s_res_k = res.s_views[k]
-        Cones.hess_prod_slow!(s_res_k, dir.primal_views[k], cone_k)
-        @. s_res_k += dir.dual_views[k]
+        apply_lhs_k(cone_k, k, res, dir)
     end
 
     tau = solver.point.tau[]
     res.kap[] = solver.mu / tau * tau_dir / tau + kap_dir
 
     return res
+end
+
+# per-cone part of apply_lhs, a separate method so that the cone has a concrete type
+function apply_lhs_k(
+    cone_k::Cones.Cone{T},
+    k::Int,
+    res::Point{T},
+    dir::Point{T},
+) where {T <: Real}
+    # (du bar) mu*H_k*z_k + s_k
+    # (pr bar) z_k + mu*H_k*s_k
+    s_res_k = res.s_views[k]
+    Cones.hess_prod_slow!(s_res_k, dir.primal_views[k], cone_k)
+    @. s_res_k += dir.dual_views[k]
+    return
 end
 
 include("naive.jl")
@@ -170,7 +181,9 @@ function solve_subsystem4(
 
     @. rhs_sub.x = rhs.x
     @. rhs_sub.y = -rhs.y
-    setup_rhs3(syssolver, model, rhs, sol, rhs_sub)
+    for (k, cone_k) in enumerate(model.cones)
+        setup_rhs3_k(syssolver, cone_k, k, rhs, sol, rhs_sub)
+    end
 
     solve_subsystem3(syssolver, solver, sol_sub, rhs_sub)
 

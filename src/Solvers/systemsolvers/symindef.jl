@@ -35,25 +35,25 @@ A*x = [-yrhs, b]
 
 abstract type SymIndefSystemSolver{T <: Real} <: SystemSolver{T} end
 
-function setup_rhs3(
+# per-cone part of the subsystem 3 right-hand side, separate so the cone has a concrete type
+function setup_rhs3_k(
     ::SymIndefSystemSolver{T},
-    model::Models.Model{T},
+    cone_k::Cones.Cone{T},
+    k::Int,
     rhs::Point{T},
     sol::Point{T},
     rhs_sub::Point{T},
 ) where {T <: Real}
-    @inbounds for (k, cone_k) in enumerate(model.cones)
-        rhs_z_k = rhs.z_views[k]
-        rhs_s_k = rhs.s_views[k]
-        rhs_sub_z_k = rhs_sub.z_views[k]
-        if Cones.use_dual_barrier(cone_k)
-            # G_k*x - mu*H_k*z_k = [-zrhs_k - srhs_k, h_k]
-            @. rhs_sub_z_k = -rhs_z_k - rhs_s_k
-        else
-            # G_k*x - (mu*H_k)\z_k = [-zrhs_k - (mu*H_k)\srhs_k, h_k]
-            Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
-            axpby!(-1, rhs_z_k, -1, rhs_sub_z_k)
-        end
+    rhs_z_k = rhs.z_views[k]
+    rhs_s_k = rhs.s_views[k]
+    rhs_sub_z_k = rhs_sub.z_views[k]
+    if Cones.use_dual_barrier(cone_k)
+        # G_k*x - mu*H_k*z_k = [-zrhs_k - srhs_k, h_k]
+        @. rhs_sub_z_k = -rhs_z_k - rhs_s_k
+    else
+        # G_k*x - (mu*H_k)\z_k = [-zrhs_k - (mu*H_k)\srhs_k, h_k]
+        Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
+        axpby!(-1, rhs_z_k, -1, rhs_sub_z_k)
     end
     return
 end
