@@ -22,6 +22,8 @@ function cone_types(T::Type{<:Real})
         Cones.DoublyNonnegativeTri{T},
         Cones.PosSemidefTriSparse{Cones.PSDSparseDense, T, T},
         Cones.PosSemidefTriSparse{Cones.PSDSparseDense, T, Complex{T}},
+        Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, T, T},
+        Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, T, Complex{T}},
         Cones.LinMatrixIneq{T, T},
         Cones.LinMatrixIneq{T, Complex{T}},
         Cones.EpiNormInf{T, T},
@@ -86,6 +88,11 @@ sep_spectral_funs = [
             @test @inferred(Cones.h_val(xs, h)) isa T
             @test @inferred(Cones.h_conj(ys, h)) isa T
         end
+    end
+
+    @testset "chordal extension" begin
+        Random.seed!(1)
+        test_chordal_extension()
     end
 
     @testset "check_numerics" begin

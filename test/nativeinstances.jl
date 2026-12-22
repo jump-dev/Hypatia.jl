@@ -15,6 +15,7 @@ using LinearAlgebra
 import LinearAlgebra.BlasReal
 using SparseArrays
 import LinearMaps
+import CliqueTrees
 import GenericLinearAlgebra.svdvals
 import DynamicPolynomials
 import Hypatia
@@ -706,7 +707,12 @@ function possemideftrisparse3(T; options...)
         Random.seed!(1)
         for is_complex in (false, true), side in [1, 2, 5, 20]
             R = (is_complex ? Complex{T} : T)
-            rand_mat_L = tril!(sprand(R, side, side, inv(sqrt(side))) + I)
+            if psdsparseimpl == Cones.PSDSparseChordal
+                diags = (-k => rand(R, side - k) for k in 0:min(2, side - 1))
+                rand_mat_L = spdiagm(diags...)
+            else
+                rand_mat_L = tril!(sprand(R, side, side, inv(sqrt(side))) + I)
+            end
             (row_idxs, col_idxs, vals) = findnz(rand_mat_L)
             dim = (is_complex ? (2 * length(row_idxs) - side) : length(row_idxs))
             c = zeros(T, dim)
@@ -746,6 +752,7 @@ end
 function possemideftrisparse4(T; options...)
     for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
         (T <: realtypes) || continue
+        (psdsparseimpl == Cones.PSDSparseChordal) && continue # the pattern is not chordal
 
         tol = test_tol(T)
         rt2 = sqrt(T(2))
@@ -778,6 +785,7 @@ end
 function possemideftrisparse5(T; options...)
     for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
         (T <: realtypes) || continue
+        (psdsparseimpl == Cones.PSDSparseChordal) && continue # the pattern is not chordal
 
         tol = test_tol(T)
         rt2 = sqrt(T(2))
@@ -824,6 +832,40 @@ function possemideftrisparse5(T; options...)
         @test r.z ≈
               [1, inv2, inv2, inv2, inv2, inv2, -inv2, -inv2, 0, -invrt6, invrt6, -invrt6] atol =
             tol rtol = tol
+    end
+end
+
+function possemideftrisparse6(T; options...)
+    tol = test_tol(T)
+    # maximize ⟨C, X⟩ with tr(X) = 1, where C is the adjacency matrix of a cycle of four
+    # vertices, whose pattern is not chordal. The optimal value is 1 if X is PSD and zero off
+    # the pattern, and the largest eigenvalue of C, which is 2, if X is PSD-completable
+    side = 4
+    row_idxs = [1, 2, 3, 4, 2, 3, 4, 4]
+    col_idxs = [1, 2, 3, 4, 1, 2, 3, 1]
+    is_diag = (row_idxs .== col_idxs)
+    (ext_rows, ext_cols) = Cones.chordal_extension(side, row_idxs, col_idxs)
+    ext_dim = length(ext_rows)
+    @test ext_dim == length(row_idxs) + 1
+
+    for (use_dual, opt_val) in ((false, 1), (true, 2)),
+        (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
+
+        (T <: realtypes) || continue
+        # the added element is zero, or a new variable if completable
+        num_new = (use_dual ? 1 : 0)
+        c = vcat(-sqrt(T(2)) * .!is_diag, zeros(T, num_new))
+        A = T.(hcat(is_diag', zeros(T, 1, num_new)))
+        G = -Matrix{T}(I, ext_dim, length(c))
+        cones = Cone{T}[Cones.PosSemidefTriSparse{psdsparseimpl, T, T}(
+            side,
+            ext_rows,
+            ext_cols,
+            use_dual = use_dual,
+        )]
+        r = build_solve_check(c, A, T[1], G, zeros(T, ext_dim), cones, tol; options...)
+        @test r.status == Solvers.Optimal
+        @test r.primal_obj ≈ -opt_val atol = tol rtol = tol
     end
 end
 

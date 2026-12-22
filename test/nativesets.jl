@@ -80,6 +80,7 @@ inst_cones_many = [
     "possemideftrisparse3",
     "possemideftrisparse4",
     "possemideftrisparse5",
+    "possemideftrisparse6",
     "linmatrixineq1",
     "linmatrixineq2",
     "linmatrixineq3",

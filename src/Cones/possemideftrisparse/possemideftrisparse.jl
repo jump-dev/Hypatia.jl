@@ -64,18 +64,8 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         col_idxs::Vector{Int};
         use_dual::Bool = false,
     ) where {I <: PSDSparseImpl, T <: Real, R <: RealOrComplex{T}}
-        # check validity of inputs
+        check_pattern(side, row_idxs, col_idxs)
         num_nz = length(row_idxs)
-        @assert length(col_idxs) == num_nz
-        @assert allunique(zip(row_idxs, col_idxs)) # no repeated elements
-        diag_present = falses(side)
-        for (row_idx, col_idx) in zip(row_idxs, col_idxs)
-            @assert 1 <= col_idx <= row_idx <= side
-            if row_idx == col_idx
-                diag_present[row_idx] = true
-            end
-        end
-        @assert all(diag_present)
         cone = new{I, T, R}()
         if R <: Real
             cone.dim = num_nz
@@ -84,14 +74,29 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
             cone.dim = 2 * num_nz - side
             cone.is_complex = true
         end
-        @assert cone.dim >= 1
         cone.use_dual_barrier = use_dual
         cone.side = side # side dimension of sparse matrix
-        cone.row_idxs = row_idxs
-        cone.col_idxs = col_idxs
+        cone.row_idxs = copy(row_idxs)
+        cone.col_idxs = copy(col_idxs)
         cone.rt2 = sqrt(T(2))
         return cone
     end
+end
+
+# check that the elements are in the lower triangle, not repeated, and include the diagonal
+function check_pattern(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
+    @assert side >= 1
+    @assert length(row_idxs) == length(col_idxs)
+    @assert allunique(zip(row_idxs, col_idxs))
+    diag_present = falses(side)
+    for (row_idx, col_idx) in zip(row_idxs, col_idxs)
+        @assert 1 <= col_idx <= row_idx <= side
+        if row_idx == col_idx
+            diag_present[row_idx] = true
+        end
+    end
+    @assert all(diag_present)
+    return
 end
 
 function reset_data(cone::PosSemidefTriSparse)
@@ -236,12 +241,17 @@ Base.@propagate_inbounds function set_svec!(
 end
 
 include("denseimpl.jl")
+include("chordalimpl.jl")
+# the implementations and their real types
 @static if USE_GPL_LIBS
     include("cholmodimpl.jl")
-    const PSDSparseImplList =
-        [(PSDSparseDense, Real), (PSDSparseCholmod, LinearAlgebra.BlasReal)]
+    const PSDSparseImplList = [
+        (PSDSparseDense, Real),
+        (PSDSparseChordal, Real),
+        (PSDSparseCholmod, LinearAlgebra.BlasReal),
+    ]
 else
-    const PSDSparseImplList = [(PSDSparseDense, Real)]
+    const PSDSparseImplList = [(PSDSparseDense, Real), (PSDSparseChordal, Real)]
 end
 
 function pretty_name(cone::PosSemidefTriSparse)
@@ -249,3 +259,5 @@ function pretty_name(cone::PosSemidefTriSparse)
     dualorprimal = use_dual_barrier(cone) ? "dual " : ""
     return realorcomplex * dualorprimal * "sparse positive semidefinite"
 end
+
+include("chordalextension.jl")

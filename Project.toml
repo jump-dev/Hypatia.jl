@@ -16,16 +16,19 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
 [weakdeps]
+CliqueTrees = "60701a23-6482-424a-84db-faee86b9b1f8"
 HSL = "34c5aeac-e683-54a6-a0e9-6e0fdc586c50"
 LowRankOpt = "607ca3ad-272e-43c8-bcbe-fc71b56c935c"
 Pardiso = "46dd5b70-b6fb-5a00-ae2d-e8fea33afaf2"
 
 [extensions]
+CliqueTreesExt = "CliqueTrees"
 HSLExt = "HSL"
 LowRankOptExt = "LowRankOpt"
 PardisoExt = "Pardiso"
 
 [compat]
+CliqueTrees = "1.19.7"
 Combinatorics = "1"
 DocStringExtensions = "0.9 - 0.10"
 DynamicPolynomials = "0.6 - 0.7"
@@ -44,10 +47,11 @@ SparseArrays = "1"
 julia = "1.10"
 
 [extras]
+CliqueTrees = "60701a23-6482-424a-84db-faee86b9b1f8"
 DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["DynamicPolynomials", "ForwardDiff", "LowRankOpt", "Random", "Test", "Pardiso", "HSL"]
+test = ["CliqueTrees", "DynamicPolynomials", "ForwardDiff", "LowRankOpt", "Random", "Test", "Pardiso", "HSL"]
