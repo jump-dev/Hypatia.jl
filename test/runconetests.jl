@@ -22,6 +22,8 @@ function cone_types(T::Type{<:Real})
         Cones.DoublyNonnegativeTri{T},
         Cones.PosSemidefTriSparse{Cones.PSDSparseDense, T, T},
         Cones.PosSemidefTriSparse{Cones.PSDSparseDense, T, Complex{T}},
+        Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, T, T},
+        Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, T, Complex{T}},
         Cones.LinMatrixIneq{T, T},
         Cones.LinMatrixIneq{T, Complex{T}},
         Cones.EpiNormInf{T, T},

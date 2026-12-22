@@ -706,7 +706,12 @@ function possemideftrisparse3(T; options...)
         Random.seed!(1)
         for is_complex in (false, true), side in [1, 2, 5, 20]
             R = (is_complex ? Complex{T} : T)
-            rand_mat_L = tril!(sprand(R, side, side, inv(sqrt(side))) + I)
+            if psdsparseimpl == Cones.PSDSparseChordal
+                diags = (-k => rand(R, side - k) for k in 0:min(2, side - 1))
+                rand_mat_L = spdiagm(diags...)
+            else
+                rand_mat_L = tril!(sprand(R, side, side, inv(sqrt(side))) + I)
+            end
             (row_idxs, col_idxs, vals) = findnz(rand_mat_L)
             dim = (is_complex ? (2 * length(row_idxs) - side) : length(row_idxs))
             c = zeros(T, dim)
@@ -746,6 +751,7 @@ end
 function possemideftrisparse4(T; options...)
     for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
         (T <: realtypes) || continue
+        (psdsparseimpl == Cones.PSDSparseChordal) && continue # the pattern is not chordal
 
         tol = test_tol(T)
         rt2 = sqrt(T(2))
@@ -778,6 +784,7 @@ end
 function possemideftrisparse5(T; options...)
     for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
         (T <: realtypes) || continue
+        (psdsparseimpl == Cones.PSDSparseChordal) && continue # the pattern is not chordal
 
         tol = test_tol(T)
         rt2 = sqrt(T(2))

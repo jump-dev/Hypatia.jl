@@ -74,9 +74,20 @@ WSOSInterpEpiNormOne
 
 ### Helpers for PosSemidefTriSparse
 
+A [`PosSemidefTriSparse`](@ref) cone uses one of these implementations. Use [`PosSemidefTri`](@ref) for a pattern with all elements.
+
+| implementation | patterns | real types | choose it for |
+|:---|:---|:---|:---|
+| [`PSDSparseDense`](@ref) | any | any | small or nearly dense matrices |
+| [`PSDSparseCholmod`](@ref) | any | BLAS types | larger sparse matrices |
+| [`PSDSparseChordal`](@ref) | chordal | any | chordal patterns; products with the Hessian, its inverse and their square roots do not form or factorize it |
+
+A pattern that is not chordal can be extended to a chordal one. At the added elements, a sparse PSD matrix must be zero, and a PSD-completable matrix (`use_dual = true`) is free.
+
 ```@docs
 PSDSparseImpl
 PSDSparseDense
+PSDSparseChordal
 PSDSparseCholmod
 ```
 

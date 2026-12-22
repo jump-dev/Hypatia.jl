@@ -87,8 +87,8 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         @assert cone.dim >= 1
         cone.use_dual_barrier = use_dual
         cone.side = side # side dimension of sparse matrix
-        cone.row_idxs = row_idxs
-        cone.col_idxs = col_idxs
+        cone.row_idxs = copy(row_idxs)
+        cone.col_idxs = copy(col_idxs)
         cone.rt2 = sqrt(T(2))
         return cone
     end
@@ -236,12 +236,17 @@ Base.@propagate_inbounds function set_svec!(
 end
 
 include("denseimpl.jl")
+include("chordalimpl.jl")
+# the implementations and their real types
 @static if USE_GPL_LIBS
     include("cholmodimpl.jl")
-    const PSDSparseImplList =
-        [(PSDSparseDense, Real), (PSDSparseCholmod, LinearAlgebra.BlasReal)]
+    const PSDSparseImplList = [
+        (PSDSparseDense, Real),
+        (PSDSparseChordal, Real),
+        (PSDSparseCholmod, LinearAlgebra.BlasReal),
+    ]
 else
-    const PSDSparseImplList = [(PSDSparseDense, Real)]
+    const PSDSparseImplList = [(PSDSparseDense, Real), (PSDSparseChordal, Real)]
 end
 
 function pretty_name(cone::PosSemidefTriSparse)

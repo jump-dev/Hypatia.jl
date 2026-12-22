@@ -273,7 +273,7 @@ end
 function hess_prod_slow!(
     prod::AbstractVecOrMat,
     arr::AbstractVecOrMat,
-    cone::PosSemidefTriSparse,
+    cone::PosSemidefTriSparse{PSDSparseCholmod},
 )
     cone.use_hess_prod_slow_updated || update_use_hess_prod_slow(cone)
     @assert cone.hess_updated

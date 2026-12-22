@@ -420,6 +420,26 @@ function rand_sppsd_pattern(dW::Int)
     return (row_idxs, col_idxs)
 end
 
+# each new vertex is joined to a random part of an earlier clique, so the pattern is chordal
+function rand_chordal_pattern(dW::Int)
+    perm = Random.randperm(dW)
+    (row_idxs, col_idxs) = ([perm[1]], [perm[1]])
+    cliques = [[1]]
+    for i in 2:dW
+        clique = push!(filter(_ -> rand() < 0.8, rand(cliques)), i)
+        push!(cliques, clique)
+        append!(row_idxs, max.(perm[i], perm[clique]))
+        append!(col_idxs, min.(perm[i], perm[clique]))
+    end
+    return (row_idxs, col_idxs)
+end
+
+rand_pattern(::Type{<:Cones.PosSemidefTriSparse}, dW::Int) = rand_sppsd_pattern(dW)
+
+function rand_pattern(::Type{<:Cones.PosSemidefTriSparse{Cones.PSDSparseChordal}}, dW::Int)
+    return rand_chordal_pattern(dW)
+end
+
 # svec of a random Hermitian matrix with smallest eigenvalue 1e-8
 function rand_herm_near_boundary(dW::Int, R::Type{<:RealOrComplex})
     T = real(R)
@@ -773,16 +793,152 @@ function test_oracles(C::Type{<:Cones.PosSemidefTriSparse})
     # invalid sparsity patterns: column index out of range, repeated element
     @test_throws AssertionError C(2, [1, 2, 2], [1, 0, 2])
     @test_throws AssertionError C(2, [1, 2, 2, 2], [1, 1, 1, 2])
+    # the cone does not share its index vectors with the caller
+    (row_idxs, col_idxs) = ([1, 2], [1, 2])
+    cone = C(2, row_idxs, col_idxs)
+    push!(row_idxs, 2)
+    push!(col_idxs, 1)
+    @test cone.row_idxs == cone.col_idxs == [1, 2]
     for dW in [1, 2, 10, 25, 40]
-        test_oracles(C(dW, rand_sppsd_pattern(dW)...))
+        test_oracles(C(dW, rand_pattern(C, dW)...))
     end
+end
+
+function test_oracles(
+    C::Type{Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, T, R}},
+) where {T <: Real, R <: RealOrComplex{T}}
+    @invoke test_oracles(C::Type{<:Cones.PosSemidefTriSparse})
+    # diagonal, banded, arrow and dense patterns
+    side = 6
+    for is_nz in ((i, j) -> i == j, (i, j) -> i - j <= 2, (i, j) -> j <= 2, >=)
+        idxs = [(i, j) for j in 1:side for i in j:side if i == j || is_nz(i, j)]
+        cone = C(side, first.(idxs), last.(idxs))
+        test_oracles(cone)
+        # products with sparse directions skip parts of the clique tree
+        dim = Cones.dimension(cone)
+        E = Matrix{T}(I, dim, dim)
+        (tol, hess) = (1e3 * eps(T), Cones.hess(cone))
+        @test Cones.hess_prod!(similar(E), E, cone) ≈ hess atol = tol rtol = tol
+        root = Cones.sqrt_hess_prod!(similar(E), E, cone)
+        @test root' * root ≈ hess atol = tol rtol = tol
+        inv_root = Cones.inv_sqrt_hess_prod!(similar(E), E, cone)
+        @test inv_root' * root ≈ I atol = tol rtol = tol
+        # in place, with zero and sparse columns after dense ones
+        dirs = hcat(
+            randn(T, dim),
+            zeros(T, dim),
+            E[:, 1],
+            randn(T, dim),
+            E[:, dim],
+            zeros(T, dim),
+        )
+        for (prod!, mat) in (
+            (Cones.hess_prod!, hess),
+            (Cones.inv_hess_prod!, Cones.inv_hess(cone)),
+            (Cones.sqrt_hess_prod!, root),
+            (Cones.inv_sqrt_hess_prod!, inv_root),
+        )
+            prods = copy(dirs)
+            prod!(prods, prods, cone)
+            @test prods ≈ mat * dirs atol = tol rtol = tol
+            @test iszero(prods[:, [2, 6]])
+        end
+        @test iszero(Cones.dder3(cone, zeros(T, dim)))
+    end
+    (T <: LinearAlgebra.BlasReal) && test_near_boundary(C)
+
+    # a product at a new point does not use the previous point's factorization
+    cone = C(1, [1], [1])
+    Cones.setup_data!(cone)
+    for x in (1, 4)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, T[x])
+        @test Cones.hess_prod!(zeros(T, 1), T[1], cone) ≈ [inv(T(x))^2]
+    end
+
+    # a cycle of four vertices is not chordal
+    cone = C(4, [1, 2, 3, 4, 2, 3, 4, 4], [1, 2, 3, 4, 1, 2, 3, 1])
+    @test_throws ArgumentError Cones.setup_data!(cone)
+
+    # for a path of three vertices, a dual point needs only its two 2 x 2 submatrices to be
+    # positive definite
+    cone = C(3, [1, 2, 2, 3, 3], [1, 1, 2, 2, 3])
+    Cones.setup_data!(cone)
+    offdiag(c) = sqrt(T(2)) * (R <: Complex ? [0, T(c)] : [T(c)])
+    for (c1, c2) in ((0.9, 0.9), (0.9, 1.1), (1.1, 0.9))
+        point = vcat(1, offdiag(c1), 1, offdiag(c2), 1)
+        Cones.load_dual_point(cone, point)
+        @test Cones.is_dual_feas(cone) == (max(c1, c2) < 1)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, point)
+        @test !Cones.is_feas(cone)
+    end
+    # a feasible point after an infeasible one
+    point = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+    Cones.reset_data(cone)
+    Cones.load_point(cone, point)
+    @test Cones.hess_prod!(zero(point), point, cone) ≈ point
+    @test Cones.use_sqrt_hess_oracles(1, cone)
+    return
+end
+
+# errors in the local norms at points with smallest eigenvalue √eps, for several patterns,
+# against the dense implementation in high precision. With c = 1 / √eps, about the condition
+# number, the rounding of the point alone gives products errors of about eps c, and dder3 errs
+# by about eps √c in these tests, for directions H⁻¹ r with r random; the limits are 100 times
+# these
+function test_near_boundary(
+    C::Type{Cones.PosSemidefTriSparse{I, T, R}},
+) where {I, T <: Real, R <: RealOrComplex{T}}
+    Random.seed!(1)
+    side = 10
+    R_ref = (R <: Real ? BigFloat : Complex{BigFloat})
+    for _ in 1:10
+        (row_idxs, col_idxs) = rand_pattern(C, side)
+        dense =
+            Cones.PosSemidefTriSparse{Cones.PSDSparseDense, T, R}(side, row_idxs, col_idxs)
+        ref = Cones.PosSemidefTriSparse{Cones.PSDSparseDense, BigFloat, R_ref}(
+            side,
+            row_idxs,
+            col_idxs,
+        )
+        cone = C(side, row_idxs, col_idxs)
+        dim = Cones.dimension(cone)
+
+        point = randn(T, dim)
+        mat = Cones.svec_to_smat_sparse!(zeros(R, side, side), point, dense)
+        shift = sqrt(eps(T)) - eigmin(Hermitian(mat, :L))
+        point .+= shift * Cones.set_initial_point!(zeros(T, dim), cone)
+        for c in (cone, ref)
+            Cones.setup_data!(c)
+            Cones.reset_data(c)
+            Cones.load_point(c, point)
+            @test Cones.is_feas(c)
+            Cones.grad(c)
+        end
+
+        prod(f!, v) = f!(zeros(BigFloat, dim), big.(v), ref)
+        dual_norm(v) = sqrt(dot(v, prod(Cones.inv_hess_prod!, v)))
+        local_norm(v) = sqrt(dot(v, prod(Cones.hess_prod!, v)))
+        z = T.(prod(Cones.inv_hess_prod!, randn(T, dim)))
+        Hz = prod(Cones.hess_prod!, z)
+        @test dual_norm(Cones.hess_prod!(zeros(T, dim), z, cone) - Hz) <
+              100 * sqrt(eps(T)) * dual_norm(Hz)
+        r = T.(prod(Cones.hess_prod!, randn(T, dim)))
+        Hir = prod(Cones.inv_hess_prod!, r)
+        @test local_norm(Cones.inv_hess_prod!(zeros(T, dim), r, cone) - Hir) <
+              100 * sqrt(eps(T)) * local_norm(Hir)
+        d3 = Cones.dder3(ref, big.(z))
+        @test dual_norm(Cones.dder3(cone, z) - d3) < 100 * eps(T)^(3 // 4) * dot(z, Hz)
+    end
+    return
 end
 
 function test_barrier(
     C::Type{<:Cones.PosSemidefTriSparse{<:Cones.PSDSparseImpl, T, T}},
 ) where {T}
     dW = 20
-    (row_idxs, col_idxs) = rand_sppsd_pattern(dW)
+    (row_idxs, col_idxs) = rand_pattern(C, dW)
     invrt2 = inv(sqrt(T(2)))
     function barrier(s)
         scal_s = copy(s)
@@ -812,20 +968,20 @@ function test_barrier(
         return Hermitian(Matrix(sparse(row_idxs, col_idxs, scal_s, dW, dW)), :L)
     end
     dW = 20
-    (row_idxs, col_idxs) = rand_sppsd_pattern(dW)
+    (row_idxs, col_idxs) = rand_pattern(C, dW)
     barrier(s) = -logdet_pd(smat(s, dW, row_idxs, col_idxs))
     test_barrier(C(dW, row_idxs, col_idxs), barrier)
     # near the boundary (smallest eigenvalue 1e-8), on a smaller pattern
     Random.seed!(1)
-    (rows_b, cols_b) = rand_sppsd_pattern(10)
+    (rows_b, cols_b) = rand_pattern(C, 10)
     barrier_b(s) = -logdet_pd(smat(s, 10, rows_b, cols_b))
     cone = C(10, rows_b, cols_b)
     id = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
     point = randn(T, Cones.dimension(cone))
     point .+= (T(1e-8) - eigmin(smat(point, 10, rows_b, cols_b))) * id
     errs = local_norm_errors(cone, barrier_b, point)
-    # inv_hess_prod! is not checked: it factorizes the explicit Hessian, which is less
-    # accurate here
+    # inv_hess_prod! is not checked: the implementations for any pattern factorize the explicit
+    # Hessian, which is less accurate here
     @test errs.hess < 1e-6
     # with c the condition number of the point's matrix, dder3 should err by about eps √c
     @test errs.dder3 < 1e6 * eps(T)
@@ -833,7 +989,7 @@ function test_barrier(
 end
 
 function show_time_alloc(C::Type{<:Cones.PosSemidefTriSparse})
-    return show_time_alloc(C(15, rand_sppsd_pattern(15)...))
+    return show_time_alloc(C(15, rand_pattern(C, 15)...))
 end
 
 # LinMatrixIneq
