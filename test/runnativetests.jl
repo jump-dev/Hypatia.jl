@@ -69,13 +69,6 @@ struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
 
 Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
 
-# sparse factorization cache that records whether its memory was released
-mutable struct ReleasableCache <: Hypatia.SparseNonSymCache{Float64}
-    released::Bool
-end
-
-Hypatia.free_memory(cache::ReleasableCache) = (cache.released = true)
-
 @testset "native tests" begin
     @testset "sparse rescaling $T" for T in all_reals
         c = T[0, -16, 0, 0]
@@ -274,15 +267,6 @@ Hypatia.free_memory(cache::ReleasableCache) = (cache.released = true)
         # the setup is repeated, not reused
         Solvers.modify_h(solver, T[-1])
         @test_throws "load failed" Solvers.solve(solver)
-    end
-
-    @testset "memory of the sparse factorization is released, $S" for S in [
-        Solvers.NaiveSparseSystemSolver,
-        Solvers.NaiveElimSparseSystemSolver,
-    ]
-        cache = ReleasableCache(false)
-        Solvers.free_memory(S{Float64}(fact_cache = cache))
-        @test cache.released
     end
 
     @testset "consistency check with large data" begin

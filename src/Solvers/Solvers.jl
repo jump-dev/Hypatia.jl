@@ -411,7 +411,7 @@ function resolve_options(solver::Solver{T}) where {T <: Real}
             ArgumentError(
                 "a linear operator `A` or `G` requires `use_dense_model = true`, or a " *
                 "`SymIndefIndirectSystemSolver` with `reduce = false` and, for an " *
-                "operator `A`, `init_use_indirect = true`",
+                "operator `A`, `init_use_indirect = true` and `preprocess = false`",
             ),
         )
     end
