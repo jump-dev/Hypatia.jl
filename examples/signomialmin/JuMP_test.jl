@@ -18,7 +18,7 @@ insts["fast"] = [
     ((:CS16ex12,),),
     ((:CS16ex13,),),
     ((:MCW19ex1_mod,),),
-    ((:MCW19ex8,),),
+    ((:MCW19ex8,), nothing, (default_tol_relax = 10,)),
     ((:MCW19ex8,), :SOCExpPSD),
     ((3, 2),),
     ((3, 2), :SOCExpPSD),

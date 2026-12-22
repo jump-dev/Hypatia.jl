@@ -2290,8 +2290,9 @@ function test_oracles(C::Type{Cones.WSOSInterpNonnegative{T, R}}) where {T, R}
     end
     # only the range of each matrix matters, and linearly dependent columns are an error
     (d, Ps) = rand_interp(1, 2, R)
-    scaled_Ps = [P .* T(10) .^ (-20 .* (0:(size(P, 2) - 1)))' for P in Ps]
+    scaled_Ps = [P .* (eps(T) / 16) .^ (0:(size(P, 2) - 1))' for P in Ps]
     for (Q, scaled_Q) in zip(C(d, Ps).Ps, C(d, scaled_Ps).Ps)
+        @test Q' * Q ≈ I
         @test Q * Q' ≈ scaled_Q * scaled_Q'
     end
     for P in (

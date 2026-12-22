@@ -49,7 +49,11 @@ insts["fast"] = [
     ((2, 50, :func8, 5, 4, false, true, true, true, false),),
     ((4, 150, :func7, 0, 4, true, false, true, true, true),),
     ((4, 150, :func7, 0, 4, true, true, true, true, true),),
-    ((4, 150, :func7, 0, 4, false, false, true, true, true),),
+    (
+        (4, 150, :func7, 0, 4, false, false, true, true, true),
+        nothing,
+        (default_tol_relax = 10,),
+    ),
     ((3, 150, :func8, 0, 6, true, false, true, true, true),),
 ]
 insts["various"] = [

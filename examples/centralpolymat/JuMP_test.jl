@@ -6,7 +6,6 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 relaxed_tols = (default_tol_relax = 100,)
-slightly_relaxed_tols = (default_tol_relax = 10,)
 insts = OrderedDict()
 insts["minimal"] = [
     # rootdet
@@ -17,8 +16,8 @@ insts["minimal"] = [
     ((1, 2, MatNegEntropyConj()),),
     ((1, 2, MatNegEntropyConjEigOrd()),),
     # tr negsqrtconj
-    ((1, 2, MatNegSqrtConj()), nothing, slightly_relaxed_tols),
-    ((1, 2, MatNegSqrtConjDirect()), nothing, slightly_relaxed_tols),
+    ((1, 2, MatNegSqrtConj()),),
+    ((1, 2, MatNegSqrtConjDirect()),),
     # tr negpower01conj
     ((1, 2, MatNegPower01Conj(0.3)),),
     ((1, 2, MatNegPower01ConjEigOrd(0.3)),),
