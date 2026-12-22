@@ -15,7 +15,6 @@ using DocStringExtensions
 using LinearAlgebra
 
 import Combinatorics
-import SpecialFunctions: gamma_inc
 
 include("realdomains.jl")
 include("realinterp.jl")
