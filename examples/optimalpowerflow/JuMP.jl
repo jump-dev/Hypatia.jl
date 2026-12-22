@@ -46,7 +46,9 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     base = parse(Float64, match(r"mpc\.baseMVA\s*=\s*([\d.]+)", text).captures[1])
     (bus, gen, branch, gencost) = read_matpower.(text, ("bus", "gen", "branch", "gencost"))
     (n, ng) = (size(bus, 1), size(gen, 1))
-    @assert all(gen[:, 8] .== 1) && all(branch[:, 11] .== 1) # all in service
+    # all in service
+    @assert all(bus[:, 2] .!= 4) && all(gen[:, 8] .== 1) && all(branch[:, 11] .== 1)
+    @assert all(bus[:, 13] .< bus[:, 12]) # voltage limits
     # a linear cost for each generator, as a polynomial with three coefficients
     @assert size(gencost, 1) == ng && all(gencost[:, 1] .== 2) && all(gencost[:, 4] .== 3)
     @assert all(iszero, gencost[:, [5, 7]])

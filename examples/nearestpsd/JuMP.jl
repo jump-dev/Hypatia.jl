@@ -100,14 +100,15 @@ function test_extra(inst::NearestPSDJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    # the largest eigenvalue of A is the optimal value of (2) and an upper bound for (1)
+    # the largest eigenvalue of A is the optimal value of (2) and an upper bound for (1),
+    # and the largest diagonal element of A is a lower bound for (1)
     tol = eps(T)^0.2
     obj = JuMP.objective_value(model)
     λ_max = eigmax(Symmetric(Matrix(model.ext[:A])))
     if inst.use_completable
         @test obj ≈ λ_max atol = tol rtol = tol
     else
-        @test obj <= λ_max + tol
+        @test maximum(diag(model.ext[:A])) - tol <= obj <= λ_max + tol
     end
     return
 end
