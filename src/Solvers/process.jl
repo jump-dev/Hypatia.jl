@@ -49,11 +49,11 @@ end
 # largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
 # own right-hand side if that exceeds 1, for checking the consistency of the equalities
 function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
-    residual = -rhs
+    lhs = zero(rhs)
     for (M, x) in zip(Ms, xs)
-        mul!(residual, M, x, true, true)
+        mul!(lhs, M, x, true, true)
     end
-    return maximum(abs(r) / max(one(T), abs(b)) for (r, b) in zip(residual, rhs))
+    return maximum(abs(l - r) / max(one(T), abs(r)) for (l, r) in zip(lhs, rhs))
 end
 
 # rescale the rows and columns of the conic data to get an equivalent conic problem
@@ -207,7 +207,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 
     # modify model to remove/reorder some primal variables x
     model.A = A[:, x_keep_idxs]
-    model.G = G[:, x_keep_idxs]
+    model.G = G[1:(model.q), x_keep_idxs] # a UniformScaling does not support colons
     model.n = AG_rank
     solver.x_keep_idxs = x_keep_idxs
     return

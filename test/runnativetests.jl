@@ -181,12 +181,16 @@ end
         # a contradiction in equalities with large terms that cancel, or with huge entries
         A = T[1 1 0; 1 1 0; 0 1/1024 0]
         (b, c) = (T[0, 1 / 8, 1], T[0, 0, 1])
+        # a contradiction that is lost if b is added before terms that cancel
+        A5 = sparse(T[2 0 0; 0 2 0; 1 -1 0; 1 -1 0])
+        b5 = T[2.0 ^ 27, 2.0 ^ 27, 0, 1]
         # the same contradiction next to an unrelated large entry
         A4 = T[1 1 0 0; 1 1 0 0; 0 1/64 0 0; 0 0 1 0]
         b4 = T[0, 1 / 2048, 1 / 16, 4]
         M = floatmax(T)
         for (c, A, b, G, h, status) in (
                 (c, A, b, T[0 0 -1], T[-4096], Solvers.PrimalInconsistent),
+                (T[0, 0, 1], A5, b5, T[0 0 -1], T[0], Solvers.PrimalInconsistent),
                 (T[0, 0, 0, 1], A4, b4, T[0 0 0 -1], T[0], Solvers.PrimalInconsistent),
                 (b, zeros(T, 0, 3), T[], Matrix(A'), ones(T, 3), Solvers.DualInconsistent),
                 (
@@ -202,7 +206,12 @@ end
 
             cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
             model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
-            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce, rescale = false)
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = reduce,
+                rescale = false,
+                use_dense_model = false,
+            )
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
@@ -225,6 +234,21 @@ end
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
         end
+    end
+
+    @testset "dependent dual equalities, G a multiple of I" begin
+        # minimize x₁ subject to x₁ = 1, where x₂ is free with zero cost
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        solver =
+            Solvers.Solver{T}(; verbose = false, rescale = false, syssolver = syssolver)
+        model =
+            Hypatia.Models.Model{T}(T[1, 0], T[1 0], T[1], zero(T) * I, ones(T, 2), cones)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ 1
     end
 
     @testset "QRChol without rescaling, types of A and G" begin
