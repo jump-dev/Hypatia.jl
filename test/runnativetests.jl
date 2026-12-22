@@ -181,14 +181,18 @@ end
         # a contradiction in equalities with large terms that cancel, or with huge entries
         A = T[1 1 0; 1 1 0; 0 1/1024 0]
         (b, c) = (T[0, 1 / 8, 1], T[0, 0, 1])
+        # the same contradiction next to an unrelated large entry
+        A4 = T[1 1 0 0; 1 1 0 0; 0 1/64 0 0; 0 0 1 0]
+        b4 = T[0, 1 / 2048, 1 / 16, 4]
         M = floatmax(T)
         for (c, A, b, G, h, status) in (
                 (c, A, b, T[0 0 -1], T[-4096], Solvers.PrimalInconsistent),
+                (T[0, 0, 0, 1], A4, b4, T[0 0 0 -1], T[0], Solvers.PrimalInconsistent),
                 (b, zeros(T, 0, 3), T[], Matrix(A'), ones(T, 3), Solvers.DualInconsistent),
                 (
                     T[1],
                     ones(T, 2, 1),
-                    T[M / 2, M / 3],
+                    T[3 * (M / 4), 5 * (M / 8)],
                     T[0;;],
                     T[1],
                     Solvers.PrimalInconsistent,

@@ -121,8 +121,8 @@ arguments or set as raw optimizer attributes, and no reload is needed.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
     the QR factorizations used in preprocessing and finding the initial point.
   - `tol_inconsistent::Real = init_tol_qr`: tolerance for detecting inconsistent
-    equality constraints, on each residual relative to the sum of the magnitudes
-    of its terms, between 1 and one plus the largest magnitude in `b` or `c`.
+    equality constraints, on each residual relative to the magnitude of its entry
+    of `b` or `c` if that exceeds 1.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system

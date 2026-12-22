@@ -46,19 +46,14 @@ get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
     end
 end
 
-# largest relative residual of the equalities Σₖ Mₖ xₖ = rhs, for checking their consistency
-# each residual is relative to the magnitudes of its own terms, so that large entries in other
-# equalities do not hide it, but at most to 1 + norm(rhs, Inf) as in the convergence checks,
-# so that large terms that cancel do not hide it either
+# largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
+# own right-hand side if that exceeds 1, for checking the consistency of the equalities
 function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
     residual = -rhs
-    magnitude = abs.(rhs)
     for (M, x) in zip(Ms, xs)
         mul!(residual, M, x, true, true)
-        mul!(magnitude, abs.(M), abs.(x), true, true)
     end
-    max_scale = 1 + norm(rhs, Inf)
-    return maximum(abs(r) / clamp(m, 1, max_scale) for (r, m) in zip(residual, magnitude))
+    return maximum(abs(r) / max(one(T), abs(b)) for (r, b) in zip(residual, rhs))
 end
 
 # rescale the rows and columns of the conic data to get an equivalent conic problem
