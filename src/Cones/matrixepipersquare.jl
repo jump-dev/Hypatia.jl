@@ -316,7 +316,7 @@ are the adjoint of the map to X applied to K S Kᴴ and to (K S)(K S)ᴴ. This a
 cancellation in the derivatives of Z near the boundary.
 =#
 
-# computes S11, Y and E = Y - S11 L⁻¹ W for the direction, and returns v_rel
+# computes S11 and Y for the direction, and returns v_rel
 function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
     v = cone.point[cone.v_idx]
     W = cone.W
@@ -324,7 +324,6 @@ function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
     S11 = cone.tempd1d1
     temp_d1d1 = cone.tempd1d1c
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
 
     @views svec_to_smat!(S11, dir[cone.U_idxs], cone.rt2)
     v_rel = dir[cone.v_idx] / v
@@ -339,9 +338,14 @@ function whiten_dir!(cone::MatrixEpiPerSquare, dir::AbstractVector)
 
     ldiv_tri!(fact_U', Y)
     axpy!(-v_rel / 2, cone.LiW, Y)
-    mul!(E, Hermitian(S11, :U), cone.LiW)
-    axpby!(true, Y, -1, E)
     return v_rel
+end
+
+# computes E = Y - S11 L⁻¹ W from S11 and Y
+function update_whiten_E!(cone::MatrixEpiPerSquare)
+    E = cone.tempd1d2b
+    mul!(E, Hermitian(cone.tempd1d1, :U), cone.LiW)
+    return axpby!(true, cone.tempd1d2, -1, E)
 end
 
 # U: 2v L⁻ᴴ S11 L⁻¹, v: (v_rel - Re⟨L⁻¹ W, E⟩ - Re⟨L⁻¹ W, Y⟩) / v, W: 2 L⁻ᴴ E
@@ -352,10 +356,10 @@ function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::MatrixE
     fact_U = cone.fact_Z.U
     S11 = cone.tempd1d1
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
 
     @inbounds for i in 1:size(arr, 2)
         v_rel = @views whiten_dir!(cone, arr[:, i])
+        E = update_whiten_E!(cone)
         prod[cone.v_idx, i] = (v_rel - real(dot(LiW, E)) - real(dot(LiW, Y))) / v
         rdiv!(ldiv_tri!(fact_U, S11), fact_U')
         @views smat_to_svec!(prod[cone.U_idxs, i], S11, cone.rt2)
@@ -428,11 +432,11 @@ function dder3(cone::MatrixEpiPerSquare, dir::AbstractVector)
     A11 = cone.tempd1d1b
     temp_d1d1 = cone.tempd1d1c
     Y = cone.tempd1d2
-    E = cone.tempd1d2b
     A12 = cone.tempd1d2c
     dder3 = cone.dder3
 
     v_rel = whiten_dir!(cone, dir)
+    E = update_whiten_E!(cone)
     ldiv_tri!(fact_U, copyto!(A11, S11))
     ldiv_tri!(fact_U, copyto!(A12, Y))
 

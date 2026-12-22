@@ -881,6 +881,18 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     As[2] = hermitianpart!(Q * Diagonal(T[1e-10 - 1, 2e-10 - 1, 0, 1]) * Q')
     point = vcat(ones(T, 2), zeros(T, dim - 2))
     @test maximum(inv_hess_errors(C(As), s -> barrier(s, As), point)) < 1e-4
+    if T == Float64 && Hypatia.USE_GPL_LIBS
+        cone = C(sparse.(As))
+        @test maximum(inv_hess_errors(cone, s -> barrier(s, As), point)) < 1e-4
+    end
+    # linearly dependent matrices
+    cone = C([Matrix{R}(I, 2, 2), zeros(R, 2, 2)])
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[1, 0])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test !Cones.update_hess_fact(cone)
+    @test !Cones.use_sqrt_hess_oracles(2, cone)
     return
 end
 
@@ -1313,7 +1325,12 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     nuc = norm(W)
     Cones.load_dual_point(cone, vcat((1 + gap) * nuc, tovec(W)))
     @test Cones.is_dual_feas(cone)
-    Cones.load_dual_point(cone, vcat((1 - gap) * nuc, tovec(W)))
+    # singular values of about √2 and δ / √2
+    δ = sqrt(eps(T))
+    W = E(1, 1) + E(2, 1) + δ * E(2, 2)
+    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + δ, tovec(W)))
+    @test Cones.is_dual_feas(cone)
+    Cones.load_dual_point(cone, vcat(sqrt(T(2)) + δ / 4, tovec(W)))
     @test !Cones.is_dual_feas(cone)
     return
 end
@@ -1379,6 +1396,11 @@ function test_barrier(C::Type{Cones.MatrixEpiPerSquare{T, R}}) where {T, R}
     barrier_b(s) = barrier(s, dr, ds)
     @test maximum(inv_hess_errors(cone, barrier_b, point)) < 1e-6
     @test maximum(local_norm_errors(cone, barrier_b, point)) < 1e-2
+    # the roots S and S⁻ᵀ are inverse in the same basis
+    dim = length(point)
+    S = Cones.sqrt_hess_prod!(zeros(T, dim, dim), Matrix{T}(I, dim, dim), cone)
+    S_inv = Cones.inv_sqrt_hess_prod!(zeros(T, dim, dim), Matrix{T}(I, dim, dim), cone)
+    @test S' * S_inv ≈ I rtol = cbrt(eps(T))
     return
 end
 
