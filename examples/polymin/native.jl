@@ -113,7 +113,6 @@ function build(inst::PolyMinNative{T}) where {T <: Real}
 end
 
 function test_extra(inst::PolyMinNative{T}, solve_stats::NamedTuple, ::NamedTuple) where {T}
-    @test solve_stats.status == Solvers.Optimal
     if solve_stats.status == Solvers.Optimal && !isnan(inst.true_min)
         # check objective value is correct
         tol = eps(T)^0.1

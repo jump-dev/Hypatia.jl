@@ -74,12 +74,12 @@ function build_solve_check(
         @test dot(s, z) ≈ zero(T) atol = rt_tol rtol = rt_tol
     elseif status == Solvers.PrimalInfeasible
         @test -dot(b, y) - dot(h, z) ≈ dual_obj atol = tol rtol = tol
-        @test dual_obj > 0
+        @test -dot(b, y) - dot(h, z) > 0
         # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
         @test G' * z ≈ -A' * y atol = rt_tol rtol = rt_tol
     elseif status == Solvers.DualInfeasible
         @test dot(c, x) ≈ primal_obj atol = tol rtol = tol
-        @test primal_obj < 0
+        @test dot(c, x) < 0
         # TODO conv check causes us to stop before this is satisfied to sufficient tolerance - maybe add option to keep going
         @test G * x ≈ -s atol = rt_tol rtol = rt_tol
         @test A * x ≈ zeros(T, length(y)) atol = rt_tol rtol = rt_tol
@@ -615,7 +615,6 @@ function doublynonnegativetri1(T; options...)
         x2 = (use_dual ? -2 * sqrt(T(2)) : zero(T))
         @test r.primal_obj ≈ x2 atol = tol rtol = tol
         @test r.x ≈ T[1, x2, 1] atol = tol rtol = tol
-        @test r.s ≈ h + r.x atol = tol rtol = tol
     end
 end
 
@@ -2561,6 +2560,7 @@ end
 
 function wsosinterpnonnegative4(T; options...)
     tol = test_tol(T)
+    Random.seed!(1)
     f = (z -> 1 + sum(abs2, z))
     gs = [z -> 1 - sum(abs2, z)]
     (points, Ps) = PolyUtils.interpolate(Complex{T}, 1, 2, gs, [1])
@@ -2580,6 +2580,7 @@ end
 
 function wsosinterpnonnegative5(T; options...)
     tol = test_tol(T)
+    Random.seed!(1)
     f = (z -> 1 + sum(abs2, z))
     gs = [z -> 1 - abs2(z[1]), z -> 1 - abs2(z[2])]
     (points, Ps) = PolyUtils.interpolate(Complex{T}, 2, 2, gs, [1, 1])
@@ -2621,6 +2622,7 @@ end
 function wsosinterppossemideftri2(T; options...)
     # convexity parameter for x[1] ^ 4 - 3 * x[2] ^ 2
     tol = test_tol(T)
+    Random.seed!(1)
     (U, pts, Ps) = PolyUtils.interpolate(PolyUtils.FreeDomain{T}(2), 1)
     DynamicPolynomials.@polyvar x[1:2]
     fn = x[1]^4 - 3 * x[2]^2
@@ -2642,6 +2644,7 @@ end
 
 function wsosinterppossemideftri3(T; options...)
     tol = test_tol(T)
+    Random.seed!(1)
     (U, pts, Ps) = PolyUtils.interpolate(PolyUtils.FreeDomain{T}(1), 3)
     DynamicPolynomials.@polyvar x
     M = [

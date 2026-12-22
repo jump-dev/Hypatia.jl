@@ -11,17 +11,16 @@ common code for native examples
 
 abstract type ExampleInstanceNative{T <: Real} <: ExampleInstance{T} end
 
-# fallback: check optimality conditions
-function test_extra(
-    inst::ExampleInstanceNative{T},
-    solve_stats::NamedTuple,
-    ::NamedTuple,
-) where {T}
+# check optimality conditions
+function test_optimal(solve_stats::NamedTuple, T::Type{<:Real})
     @test solve_stats.status == Solvers.Optimal
     tol = sqrt(sqrt(eps(T)))
     @test max(solve_stats.x_viol, solve_stats.y_viol, solve_stats.z_viol) < tol
     @test abs(solve_stats.rel_obj_diff) < tol
 end
+
+# fallback: no checks specific to the example
+test_extra(::ExampleInstanceNative, ::NamedTuple, ::NamedTuple) = nothing
 
 function run_instance(
     ex_type::Type{<:ExampleInstanceNative{T}}, # an instance of a native example
@@ -52,7 +51,10 @@ function run_instance(
 
         (solve_stats, solution) = process_result(model, solver)
 
-        test && test_extra(inst, solve_stats, solution)
+        if test
+            test_optimal(solve_stats, T)
+            test_extra(inst, solve_stats, solution)
+        end
     end
     flush(stdout)
     flush(stderr)

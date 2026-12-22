@@ -36,7 +36,6 @@ function test_instance_solver(
     test_info = "$inst_name $T $test_info"
     @testset "$test_info" begin
         println(test_info, " ...")
-        Random.seed!(1)
         solver = Solvers.Solver{T}(; options...)
         test_time = @elapsed eval(Symbol(inst_name))(T, solver = solver)
         @printf("%8.2e seconds\n", test_time)
