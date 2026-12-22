@@ -15,6 +15,9 @@ insts["minimal"] = [
     ((1, 5, :func6, 2, 4, false, false, true, true, false),),
     ((1, 5, :func7, 2, 4, false, true, true, true, false), :SOCExpPSD),
     ((1, 5, :func1, 2, 4, false, true, false, false, true), :SOCExpPSD),
+    ((2, 10, :func10, 2, 1, true, false, true, true, false),),
+    ((2, 10, :func10, 2, 2, true, false, true, true, false),),
+    ((2, 10, :func10, 2, 2, false, false, true, true, false),),
 ]
 insts["fast"] = [
     ((:naics5811, 4, true, false, true, true, false),),

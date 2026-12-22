@@ -58,6 +58,7 @@ end
 
 function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     (X, y, deg) = (inst.X, inst.y, inst.deg)
+    @assert deg >= 1
     n = size(X, 2)
     num_points = size(X, 1)
     mono_dom = PolyUtils.BoxDomain{T}(-ones(size(X, 2)), ones(size(X, 2)))

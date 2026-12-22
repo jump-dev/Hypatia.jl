@@ -66,17 +66,18 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
         end
         int_box(pol) = sum(DP.coefficient(t) * int_box_mon(t) for t in DP.terms(pol))
 
+        # the domains have the weights that BoxDomain uses, for the same relaxation
         PolyJuMP.setpolymodule!(model, SumOfSquares)
         JuMP.@objective(model, Min, int_box(w))
 
         JuMP.@constraint(
             model,
             -dvdt >= 0,
-            domain = (SAS.@set -1 <= x && x <= 1 && 0 <= t && t <= 1)
+            domain = (SAS.@set 1 - x^2 >= 0 && t * (1 - t) >= 0)
         )
-        JuMP.@constraint(model, diffwv >= 0, domain = (SAS.@set -1 <= x && x <= 1))
-        JuMP.@constraint(model, vT >= 0, domain = (SAS.@set -0.01 <= x && x <= 0.01))
-        JuMP.@constraint(model, w >= 0, domain = (SAS.@set -1 <= x && x <= 1))
+        JuMP.@constraint(model, diffwv >= 0, domain = (SAS.@set 1 - x^2 >= 0))
+        JuMP.@constraint(model, vT >= 0, domain = (SAS.@set 0.01^2 - x^2 >= 0))
+        JuMP.@constraint(model, w >= 0, domain = (SAS.@set 1 - x^2 >= 0))
     end
 
     return model
