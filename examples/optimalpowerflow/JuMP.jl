@@ -22,8 +22,9 @@ the case files are in the MATPOWER format, from version 23.07 of the Power Grid 
 (https://github.com/power-grid-lib/pglib-opf), under the Creative Commons Attribution 4.0
 license given in their headers; case5_pjm_modified is a modification for testing
 
-only cases with all equipment in service, linear costs, and a flow limit and angle
-difference limits on every branch are supported
+only cases with all equipment in service, linear costs, different lower and upper voltage
+limits at every bus, and a flow limit and angle difference limits on every branch are
+supported
 =#
 
 import DelimitedFiles
