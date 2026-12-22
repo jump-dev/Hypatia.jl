@@ -336,6 +336,14 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         )
         Solvers.solve(solver)
         @test Solvers.get_x(solver) ≈ ones(T, 3)
+
+        # A stays sparse
+        solver = Solvers.Solver{T}(; verbose = false, reduce = false, syssolver)
+        model = Hypatia.Models.Model{T}(ones(T, 3), I, ones(T, 3), T[1 1 0], T[3], cones)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test issparse(solver.model.A) && solver.model.G isa Matrix
     end
 
     @testset "invalid options" begin

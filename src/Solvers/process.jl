@@ -271,7 +271,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     (iszero(p) || solver.init_use_indirect) && return
 
     # factorize A'
-    (A, _) = sparse_diagonals(model)
+    A = (model.A isa Diagonal ? sparse(model.A) : model.A) # its submatrices are dense
     Ap_fact =
         solver.Ap_fact = if issparse(A)
             if !(USE_GPL_LIBS && T <: Float64)
