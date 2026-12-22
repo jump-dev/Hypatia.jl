@@ -58,20 +58,20 @@ function build(inst::ContractionJuMP{T}) where {T <: Float64}
         d_R = div(deg_R + 1, 2)
         (U_R, pts_R, Ps_R) = PolyUtils.interpolate(dom, d_R)
         M_gap = [
-            M[i, j](pts_M[u, :]) - (i == j ? delta : 0.0) for i in 1:n for j in 1:i for
-            u in 1:U_M
+            M[i, j](pt) - (i == j ? delta : 0.0) for i in 1:n for j in 1:i for
+            pt in eachrow(pts_M)
         ]
         R_gap = [
-            -R[i, j](pts_R[u, :]) - (i == j ? delta : 0.0) for i in 1:n for j in 1:i for
-            u in 1:U_R
+            -R[i, j](pt) - (i == j ? delta : 0.0) for i in 1:n for j in 1:i for
+            pt in eachrow(pts_R)
         ]
 
-        wsosmatT = Hypatia.WSOSInterpPosSemidefTriCone{T}
+        wsosmatT = Hypatia.WSOSInterpPosSemidefTriCone
         rt2 = sqrt(2)
         M_scal = Cones.scale_svec_incr!(M_gap, rt2, U_M)
         R_scal = Cones.scale_svec_incr!(R_gap, rt2, U_R)
-        JuMP.@constraint(model, M_scal in wsosmatT(n, U_M, Ps_M))
-        JuMP.@constraint(model, R_scal in wsosmatT(n, U_R, Ps_R))
+        JuMP.@constraint(model, M_scal in wsosmatT(n, Ps_M))
+        JuMP.@constraint(model, R_scal in wsosmatT(n, Ps_R))
     else
         PolyJuMP.setpolymodule!(model, SumOfSquares)
         JuMP.@constraint(model, M - Matrix(delta * I, n, n) in JuMP.PSDCone())
@@ -124,7 +124,7 @@ function get_chebyshev_polys(x::Vector{<:DP.Variable}, deg::Int)
     end
     n = length(x)
     u = get_chebyshev_univ(x, deg)
-    V = Vector(undef, PolyUtils.get_L(n, deg))
+    V = Vector(undef, binomial(n + deg, n))
     V[1] = DP.Monomial(1)
     col = 1
     for t in 1:deg, xp in Combinatorics.multiexponents(n, t)

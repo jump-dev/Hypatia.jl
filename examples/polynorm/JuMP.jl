@@ -50,9 +50,8 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
     dom = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
     rand_U = binomial(n + 2 * rand_halfdeg, n)
     rand_coeffs = rand(-9:9, rand_U, num_polys)
-    (U, pts, Ps, V, w) =
-        PolyUtils.interpolate(dom, epi_halfdeg, calc_V = true, get_quadr = true)
-    polys = V[:, 1:rand_U] * rand_coeffs
+    (; U, pts, Ps, w) = PolyUtils.interpolate(dom, epi_halfdeg, get_quadr = true)
+    polys = PolyUtils.vandermonde(dom, pts, 2 * rand_halfdeg) * rand_coeffs
 
     model = JuMP.Model()
     JuMP.@variable(model, f[1:U])
@@ -66,7 +65,7 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
                 Hypatia.WSOSInterpEpiNormEuclCone
             end
         )
-        JuMP.@constraint(model, vcat(f, vec(polys)) in cone{T}(num_polys + 1, U, Ps))
+        JuMP.@constraint(model, vcat(f, vec(polys)) in cone(num_polys + 1, Ps))
     elseif inst.use_l1
         lhs = one(T) * f
         for i in 1:(inst.num_polys)
@@ -74,16 +73,13 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
             p_minus_i = JuMP.@variable(model, [1:U])
             JuMP.add_to_expression!.(lhs, -1, p_plus_i)
             JuMP.add_to_expression!.(lhs, -1, p_minus_i)
-            JuMP.@constraints(
-                model,
-                begin
-                    polys[:, i] .== p_plus_i - p_minus_i
-                    p_plus_i in Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps)
-                    p_minus_i in Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps)
-                end
-            )
+            JuMP.@constraints(model, begin
+                polys[:, i] .== p_plus_i - p_minus_i
+                p_plus_i in Hypatia.WSOSInterpNonnegativeCone(Ps)
+                p_minus_i in Hypatia.WSOSInterpNonnegativeCone(Ps)
+            end)
         end
-        JuMP.@constraint(model, lhs in Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps))
+        JuMP.@constraint(model, lhs in Hypatia.WSOSInterpNonnegativeCone(Ps))
     else
         R = num_polys + 1
         svec_dim = Cones.svec_length(R)
@@ -99,7 +95,7 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
                 polyvec[Cones.block_idxs(U, idx)] = f
                 idx += 1
             end
-            cone = Hypatia.WSOSInterpPosSemidefTriCone{T}(R, U, Ps)
+            cone = Hypatia.WSOSInterpPosSemidefTriCone(R, Ps)
         else
             ypts = zeros(svec_dim, R)
             ypts[1, 1] = 1
@@ -118,7 +114,7 @@ function build(inst::PolyNormJuMP{T}) where {T <: Float64}
                 idx += 1
             end
             new_Ps = [kron(PolyUtils.orthonormal_basis(ypts), P) for P in Ps]
-            cone = Hypatia.WSOSInterpNonnegativeCone{T, T}(U * svec_dim, new_Ps)
+            cone = Hypatia.WSOSInterpNonnegativeCone(new_Ps)
         end
         JuMP.@constraint(model, polyvec in cone)
     end

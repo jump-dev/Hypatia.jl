@@ -62,11 +62,9 @@ function build(inst::DensityEstNative{T}) where {T <: Real}
 
     # setup interpolation
     halfdeg = div(inst.deg + 1, 2)
-    (U, _, Ps, V, w) =
+    (; U, Ps, V, w) =
         PolyUtils.interpolate(domain, halfdeg, calc_V = true, get_quadr = true)
-    F = qr!(Array(V'), ColumnNorm())
-    V_X = PolyUtils.make_chebyshev_vandermonde(PolyUtils.ref_pts(domain, X), 2halfdeg)
-    X_pts_polys = (F \ V_X')'
+    X_pts_polys = PolyUtils.vandermonde(domain, X, 2 * halfdeg) / V
 
     cones = Cones.Cone{T}[]
 
@@ -75,7 +73,7 @@ function build(inst::DensityEstNative{T}) where {T <: Real}
         # U variables
         h_poly = zeros(T, U)
         b_poly = T[]
-        push!(cones, Cones.WSOSInterpNonnegative{T, T}(U, Ps))
+        push!(cones, Cones.WSOSInterpNonnegative(Ps))
     else
         # U polynomial coefficient variables plus PSD variables
         # there are length(Ps) new PSD variables:

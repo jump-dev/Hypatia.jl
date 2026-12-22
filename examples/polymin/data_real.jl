@@ -16,8 +16,8 @@ import Hypatia.PolyUtils: interpolate, BoxDomain, BallDomain, EllipsoidDomain
 # get interpolation for a predefined real poly
 function get_interp_data(::Type{T}, poly_name::Symbol, halfdeg::Int) where {T <: Real}
     (x, fn, dom, true_min) = real_poly_data(poly_name, T)
-    (U, pts, Ps) = interpolate(dom, halfdeg)
-    interp_vals = T[fn(pts[j, :]...) for j in 1:U]
+    (; pts, Ps) = interpolate(dom, halfdeg)
+    interp_vals = T.(fn.(eachrow(pts)))
     return (interp_vals, Ps, true_min)
 end
 
@@ -29,7 +29,7 @@ function random_interp_data(
     halfdeg::Int,
     dom = BoxDomain{T}(-ones(T, n), ones(T, n)),
 ) where {T <: Real}
-    (U, pts, Ps) = interpolate(dom, halfdeg)
+    (; U, Ps) = interpolate(dom, halfdeg)
     interp_vals = randn(T, U)
     true_min = T(NaN)
     return (interp_vals, Ps, true_min)

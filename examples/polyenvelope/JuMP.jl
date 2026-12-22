@@ -22,18 +22,17 @@ function build(inst::PolyEnvelopeJuMP{T}) where {T <: Float64}
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
 
     # generate interpolation
-    (U, pts, Ps, V, w) =
-        PolyUtils.interpolate(domain, inst.env_halfdeg, calc_V = true, get_quadr = true)
+    (; U, pts, Ps, w) = PolyUtils.interpolate(domain, inst.env_halfdeg, get_quadr = true)
 
     # generate random polynomials
-    L = binomial(n + inst.rand_halfdeg, n)
-    polys = V[:, 1:L] * rand(-9:9, L, inst.num_polys)
+    V = PolyUtils.vandermonde(domain, pts, inst.rand_halfdeg)
+    polys = V * rand(-9:9, size(V, 2), inst.num_polys)
 
     model = JuMP.Model()
     JuMP.@variable(model, fpv[j in 1:U]) # values at Fekete points
     JuMP.@objective(model, Max, dot(fpv, w)) # integral over domain (quadrature)
-    wsosT = Hypatia.WSOSInterpNonnegativeCone{T, T}
-    JuMP.@constraint(model, [i in 1:(inst.num_polys)], polys[:, i] .- fpv in wsosT(U, Ps))
+    cone = Hypatia.WSOSInterpNonnegativeCone(Ps)
+    JuMP.@constraint(model, [i in 1:(inst.num_polys)], polys[:, i] - fpv in cone)
 
     return model
 end

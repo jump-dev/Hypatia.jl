@@ -18,8 +18,8 @@ function get_interp_data(
     halfdeg::Int,
 ) where {T <: Real}
     (n, f, gs, g_halfdegs, true_min) = complex_poly_data[poly_name]
-    (points, Ps) = PolyUtils.interpolate(R, halfdeg, n, gs, g_halfdegs)
-    interp_vals = f.(points)
+    (; pts, Ps) = PolyUtils.interpolate(R, halfdeg, n, gs, g_halfdegs)
+    interp_vals = f.(pts)
     return (interp_vals, Ps, true_min)
 end
 

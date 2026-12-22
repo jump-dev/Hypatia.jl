@@ -26,7 +26,7 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
     svec_dim = Cones.svec_length(R)
 
     domain = PolyUtils.BoxDomain{T}(-ones(T, n), ones(T, n))
-    (U, points, Ps, V, w) =
+    (; U, Ps, V, w) =
         PolyUtils.interpolate(domain, halfdeg, calc_V = true, get_quadr = true)
 
     model = JuMP.Model()
@@ -46,12 +46,11 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
     end
 
     if inst.use_matrixwsos
-        wsosmatT = Hypatia.WSOSInterpPosSemidefTriCone{T}
         JuMP.@constraint(
             model,
             vcat(
                 [full_coeffs[i, j] * (i == j ? 1 : sqrt(2)) for j in 1:R for i in 1:j]...,
-            ) in wsosmatT(R, U, Ps)
+            ) in Hypatia.WSOSInterpPosSemidefTriCone(R, Ps)
         )
     elseif inst.use_wsos
         ypts = zeros(svec_dim, R)
@@ -68,8 +67,7 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
         end
         new_Ps = [kron(PolyUtils.orthonormal_basis(ypts), P) for P in Ps]
         wsos_expr = vcat([full_coeffs[i, j] for j in 1:R for i in 1:j]...)
-        wsosT = Hypatia.WSOSInterpNonnegativeCone{T, T}
-        JuMP.@constraint(model, wsos_expr in wsosT(U * svec_dim, new_Ps))
+        JuMP.@constraint(model, wsos_expr in Hypatia.WSOSInterpNonnegativeCone(new_Ps))
     else
         # one PSD matrix for each weight of the domain
         psd_vars =
