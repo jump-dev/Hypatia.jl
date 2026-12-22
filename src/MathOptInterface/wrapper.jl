@@ -148,6 +148,7 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
         if attr == MOI.Name() || attr == MOI.ObjectiveSense()
             continue
         elseif attr isa MOI.ObjectiveFunction
+            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue # no objective
             F = MOI.get(src, MOI.ObjectiveFunctionType())
             if !(F <: Union{VI, SAF{T}})
                 error("objective function type $F not supported")
@@ -161,8 +162,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
             throw(MOI.UnsupportedAttribute(attr))
         end
     end
-    model_c .*= _obj_factor(opt.obj_sense)
-    obj_offset *= _obj_factor(opt.obj_sense)
+    model_c .*= _sense_val(opt.obj_sense)
+    obj_offset *= _sense_val(opt.obj_sense)
 
     # constraints
     get_src_cons(F, S) = MOI.get(src, MOI.ListOfConstraintIndices{F, S}())

@@ -118,7 +118,7 @@ function check_cone_points(model::Models.Model{T}, stepper::Stepper{T};) where {
     end
     mu = (sum(szk) + taukap) / searcher.nup1
     # used in the directions
-    isfinite(mu / cand.tau[] / cand.tau[]) || return false
+    (0 < mu / cand.tau[] / cand.tau[] < Inf) || return false
 
     taukap_rel = taukap / mu
     (taukap_rel < min_prox) && return false

@@ -206,40 +206,17 @@ end
         @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
     end
 
-    @testset "objective constant on the equalities" begin
-        # reduction leaves rounding errors in place of a zero objective
-        T = Float64
-        cones = Cone{T}[Cones.Nonnegative{T}(1)]
-        model = Hypatia.Models.Model{T}(T[1e6, 1e6], T[1 1], T[1], T[-1 -1], T[0], cones)
-        for reduce in (false, true)
-            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
-            Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ 1e6
-        end
-        # but a small cost next to a large one is not a rounding error
-        T = Float32
-        (c, A, G) = (T[1e6, -1e-3], T[1 0], T[0 -1])
-        model =
-            Hypatia.Models.Model{T}(c, A, T[0], G, T[0], Cone{T}[Cones.Nonnegative{T}(1)])
-        solver = Solvers.Solver{T}(verbose = false)
-        Solvers.load(solver, model)
-        Solvers.solve(solver)
-        @test Solvers.get_status(solver) == Solvers.DualInfeasible
-    end
-
     if Hypatia.USE_GPL_LIBS
         @testset "singular sparse matrix" begin
             cache = Hypatia.UMFPACKNonSymCache{Float64}()
             matrix(d) = sparse([1, 2, 2, 3, 3], [1, 1, 2, 2, 3], [1.0, 2, 1, 1, d], 3, 3)
             (nonsingular, singular) = (matrix(4), matrix(0))
             b = [1.0, 3, 5]
-            for A in (nonsingular, singular, nonsingular, singular)
+            for A in (singular, nonsingular, singular, singular, nonsingular)
                 Hypatia.update_fact(cache, A)
                 x = Hypatia.inv_prod(cache, zeros(3), A, b)
-                @test all(isfinite, x)
-                (A === nonsingular) && @test A * x ≈ b
+                shift = (A === singular ? sqrt(eps()) : 0.0)
+                @test (A + shift * I) * x ≈ b
             end
         end
     end

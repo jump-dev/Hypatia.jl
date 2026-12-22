@@ -46,17 +46,11 @@ end
 
 # largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
 # own right-hand side if that exceeds 1, for checking the consistency of the equalities
-function max_rel_residual(
-    Ms::Tuple,
-    xs::Tuple,
-    rhs::Vector{T},
-    unreduce = identity,
-) where {T <: Real}
+function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
     lhs = zero(rhs)
     for (M, x) in zip(Ms, xs)
         mul!(lhs, M, x, true, true)
     end
-    (lhs, rhs) = (unreduce(lhs), unreduce(rhs))
     return maximum(abs(l - r) / max(one(T), abs(r)) for (l, r) in zip(lhs, rhs))
 end
 
@@ -194,15 +188,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     lmul!(AG_Q, yz_sub)
 
     @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
-    # after a reduction, c can have rounding errors that are only small relative to the
-    # costs of the original variables, so compare those
-    unreduce(c) =
-        if uses_reduction(solver) && !iszero(solver.orig_model.p)
-            lmul!(solver.reduce_Ap_Q, vcat(solver.reduce_cQ1, c))
-        else
-            c
-        end
-    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c, unreduce)
+    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c)
     if residual_max > solver.tol_inconsistent
         if solver.verbose
             println(
