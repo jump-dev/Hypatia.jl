@@ -871,8 +871,17 @@ end
 function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     Random.seed!(1)
     Ps = rand_herms(2, 2, R)
-    barrier(s) = -logdet_pd(Hermitian(sum(s[i] * Ps[i] for i in eachindex(s)), :U))
-    return test_barrier(C(Ps), barrier)
+    barrier(s, As) = -logdet_pd(Hermitian(sum(s[i] * As[i] for i in eachindex(s)), :U))
+    test_barrier(C(Ps), s -> barrier(s, Ps))
+    # near the boundary, where the matrix I + As[2] has eigenvalues 1e-10, 2e-10, 1 and 2
+    dim = Cones.svec_length(R, 4) - 1
+    As = rand_herms(4, dim, R)
+    As[1] = Matrix{R}(I, 4, 4)
+    Q = Matrix(qr(randn(R, 4, 4)).Q)
+    As[2] = hermitianpart!(Q * Diagonal(T[1e-10 - 1, 2e-10 - 1, 0, 1]) * Q')
+    point = vcat(ones(T, 2), zeros(T, dim - 2))
+    @test maximum(inv_hess_errors(C(As), s -> barrier(s, As), point)) < 1e-4
+    return
 end
 
 function show_time_alloc(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
@@ -1298,6 +1307,14 @@ function test_oracles(C::Type{Cones.EpiNormSpectral{T, R}}) where {T, R}
     pair = vcat(zero(T), tovec(E(1, 2) - E(2, 1)))
     null = vcat(zero(T), tovec(E(1, 4)))
     test_spectral_roots(cone, cone_big, point, [steep, pair, null])
+
+    # a dual point near the boundary whose matrix has rank one, as at an optimal solution
+    W = randn(R, 3) * randn(R, 4)'
+    nuc = norm(W)
+    Cones.load_dual_point(cone, vcat((1 + gap) * nuc, tovec(W)))
+    @test Cones.is_dual_feas(cone)
+    Cones.load_dual_point(cone, vcat((1 - gap) * nuc, tovec(W)))
+    @test !Cones.is_dual_feas(cone)
     return
 end
 
@@ -1328,9 +1345,12 @@ function test_oracles(C::Type{<:Cones.MatrixEpiPerSquare})
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
     Cones.grad(cone)
+    @test Cones.use_sqrt_hess_oracles(1, cone)
     prod = similar(point)
     Cones.hess_prod!(prod, point, cone)
     Cones.inv_hess_prod!(prod, point, cone)
+    Cones.sqrt_hess_prod!(prod, point, cone)
+    Cones.inv_sqrt_hess_prod!(prod, point, cone)
     Cones.dder3(cone, point)
     @test !isdefined(cone, :tempd2d2)
     return

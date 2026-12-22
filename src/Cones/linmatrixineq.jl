@@ -40,7 +40,6 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
     hess_fact::Factorization{T}
     use_hess_prod_slow::Bool
     use_hess_prod_slow_updated::Bool
@@ -169,6 +168,22 @@ function update_hess(cone::LinMatrixIneq)
 
     cone.hess_updated = true
     return cone.hess
+end
+
+# with S = Σᵢ xᵢ Aᵢ = L Lᴴ, the Hessian is J' J for the columns svec(L⁻¹ Aᵢ L⁻ᴴ) of J, so the R
+# factor of J is its Cholesky factor, without the squared condition number of J' J
+function update_hess_fact(cone::LinMatrixIneq{T, R}) where {T, R}
+    cone.hess_fact_updated && return true
+    @assert cone.grad_updated
+    rt2 = sqrt(T(2))
+    J = zeros(T, svec_length(R, cone.side), cone.dim)
+    for (J_i, mat_i) in
+        zip(eachcol(J), cone.is_sparse ? cone.sparsesumAinvAs : cone.densesumAinvAs)
+        smat_to_svec!(J_i, mat_i, rt2)
+    end
+    cone.hess_fact = Cholesky(qr!(J).R, 'U', 0)
+    cone.hess_fact_updated = true
+    return true
 end
 
 function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::LinMatrixIneq)
