@@ -64,6 +64,11 @@ function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver,
     return sol
 end
 
+# system solver that cannot be loaded, to test an interrupted setup
+struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
+
+Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
+
 @testset "native tests" begin
     @testset "sparse rescaling $T" for T in all_reals
         c = T[0, -16, 0, 0]
@@ -250,6 +255,18 @@ end
         @test Solvers.get_primal_obj(solver) ≈ 17
         @test (v, w) == (T[1], T[-1])
         @test (model.c, model.b, model.h, model.obj_offset) == (T[1], T[1], T[-1], 0)
+    end
+
+    @testset "modify and solve after an interrupted setup" begin
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], T[-1;;], T[0], cones)
+        solver = Solvers.Solver{T}(verbose = false, syssolver = FailingSystemSolver{T}())
+        Solvers.load(solver, model)
+        @test_throws "load failed" Solvers.solve(solver)
+        # the setup is repeated, not reused
+        Solvers.modify_h(solver, T[-1])
+        @test_throws "load failed" Solvers.solve(solver)
     end
 
     @testset "consistency check with large data" begin

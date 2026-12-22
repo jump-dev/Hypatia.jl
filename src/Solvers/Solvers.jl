@@ -204,7 +204,6 @@ mutable struct Solver{T <: Real}
     reduce_GQ1::Any
     reduce_Ap_R::Any
     reduce_Ap_Q::Any
-    reduce_y_keep_idxs::Any
 
     # current iterate
     point::Point{T}
@@ -545,6 +544,8 @@ function solve(solver::Solver{T}) where {T <: Real}
 end
 
 function setup_loaded(solver::Solver{T}) where {T <: Real}
+    solver.reuse_setup = false # until the setup finishes
+
     # copy original model to solver.model, which may be modified
     orig_model = solver.orig_model
     model =
@@ -563,10 +564,6 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_matrices!(model, use_dense_model)
 
-    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
-    # TODO support the others
-    solver.reuse_setup =
-        solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
     setup_point(solver, true)
     if solver.status != SolveCalled
         return
@@ -578,6 +575,15 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     solver.y_residual = zero(model.b)
     solver.z_residual = zero(model.h)
     solver.tau_residual = 0
+
+    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
+    # TODO support the others
+    can_update = solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
+    # nor does it check removed equalities again, whose consistency depends on b or c
+    (n, p) = (length(solver.result.x), length(solver.result.y))
+    solver.config.reduce && (n -= p)
+    kept_all = (length(solver.x_keep_idxs) == n && length(solver.y_keep_idxs) == p)
+    solver.reuse_setup = can_update && kept_all
     return
 end
 

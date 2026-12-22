@@ -177,7 +177,6 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
-    solver.reuse_setup = false # consistency check below depends on c
     AG_R = solver.AG_R = UpperTriangular(AG_fact.R[1:AG_rank, 1:AG_rank])
     (AG_Q, col_piv) = get_Q_piv(AG_fact)
     x_keep_idxs = col_piv[1:AG_rank]
@@ -298,11 +297,10 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     # preprocess
     (Ap_Q, col_piv) = get_Q_piv(Ap_fact)
     Ap_R = UpperTriangular(Ap_fact.R[1:Ap_rank, 1:Ap_rank])
-    y_keep_idxs = col_piv[1:Ap_rank]
+    y_keep_idxs = solver.y_keep_idxs = col_piv[1:Ap_rank]
 
     if Ap_rank < p
         # some dependent primal equalities, so check if they are consistent
-        solver.reuse_setup = false # consistency check depends on b
         # x_sub = Ap_Q * vcat((Ap_R' \ b_sub), zeros(n - Ap_rank))
         x_sub = zeros(T, model.n)
         @views x_sub1 = x_sub[1:Ap_rank]
@@ -331,7 +329,6 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         # modify model to remove/reorder some dual variables y
         model.A = model.A[y_keep_idxs, :]
         model.p = Ap_rank
-        solver.y_keep_idxs = y_keep_idxs
         solver.Ap_R = Ap_R
         solver.Ap_Q = Ap_Q
         return
@@ -352,7 +349,6 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     solver.reduce_Ap_R = Ap_R
     solver.reduce_Ap_Q = Ap_Q
 
-    solver.reduce_y_keep_idxs = y_keep_idxs
     solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
     solver.Ap_Q = I
     return
@@ -398,7 +394,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     cQ1 = solver.reduce_cQ1 = cQ[1:Ap_rank]
     model.c = cQ[(Ap_rank + 1):end]
 
-    Rpib0 = solver.reduce_Rpib0 = model.b[solver.reduce_y_keep_idxs]
+    Rpib0 = solver.reduce_Rpib0 = model.b[solver.y_keep_idxs]
     ldiv!(solver.reduce_Ap_R', Rpib0)
     # offset = offset0 + cQ1 * (R' \ b0)
     model.obj_offset += dot(cQ1, Rpib0)
@@ -493,12 +489,12 @@ function unreduce_y(solver::Solver{T}, y::Vector{T}) where {T <: Real}
     if !in(solver.status, infeas_statuses)
         ya .+= solver.reduce_cQ1
     end
-    if length(solver.reduce_y_keep_idxs) == 0
+    if length(solver.y_keep_idxs) == 0
         return
     end
-    @views ya_sub = ya[1:length(solver.reduce_y_keep_idxs)]
+    @views ya_sub = ya[1:length(solver.y_keep_idxs)]
     ldiv!(solver.reduce_Ap_R, ya_sub)
-    @views y_sub = solver.result.y[solver.reduce_y_keep_idxs]
+    @views y_sub = solver.result.y[solver.y_keep_idxs]
     @. y_sub = -ya
     return
 end
