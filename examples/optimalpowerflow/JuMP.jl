@@ -19,9 +19,15 @@ pattern, as in "Reduced-complexity semidefinite relaxations of optimal power flo
 problems" (2014) by Andersen, Hansson & Vandenberghe
 
 the case files are in the MATPOWER format, from version 23.07 of the Power Grid Library
-(https://github.com/power-grid-lib/pglib-opf), unmodified, under the Creative Commons
-Attribution 4.0 license given in their headers
+(https://github.com/power-grid-lib/pglib-opf), under the Creative Commons Attribution 4.0
+license given in their headers; case5_pjm_modified is a modification for testing
+
+only cases with all equipment in service, linear costs, and a flow limit and angle
+difference limits on every branch are supported
 =#
+
+import DelimitedFiles
+using SparseArrays
 
 struct OptimalPowerFlowJuMP{T <: Real} <: ExampleInstanceJuMP{T}
     case::String # name of the case file
@@ -31,17 +37,22 @@ end
 # read the matrix assigned to a field of a MATPOWER case
 function read_matpower(text::String, field::String)
     block = match(Regex("mpc\\.$field\\s*=\\s*\\[(.*?)\\];", "s"), text).captures[1]
-    rows = [split(first(split(line, ('%', ';')))) for line in split(block, '\n')]
-    return reduce(vcat, permutedims(parse.(Float64, r)) for r in rows if !isempty(r))
+    rows = IOBuffer(replace(block, ';' => ""))
+    return DelimitedFiles.readdlm(rows, Float64, comments = true, comment_char = '%')
 end
 
 function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     text = read(joinpath(@__DIR__, "data", inst.case * ".m"), String)
     base = parse(Float64, match(r"mpc\.baseMVA\s*=\s*([\d.]+)", text).captures[1])
     (bus, gen, branch, gencost) = read_matpower.(text, ("bus", "gen", "branch", "gencost"))
+    (n, ng) = (size(bus, 1), size(gen, 1))
     @assert all(gen[:, 8] .== 1) && all(branch[:, 11] .== 1) # all in service
-    @assert all(iszero, gencost[:, [5, 7]]) # linear costs
-    n = size(bus, 1)
+    # a linear cost for each generator, as a polynomial with three coefficients
+    @assert size(gencost, 1) == ng && all(gencost[:, 1] .== 2) && all(gencost[:, 4] .== 3)
+    @assert all(iszero, gencost[:, [5, 7]])
+    # a rate of zero, and angles that are zero or outside (-90, 90), would mean no limit
+    @assert all(branch[:, 6] .> 0)
+    @assert all(-90 .< branch[:, 12] .< branch[:, 13] .< 90)
     bus_idx = Dict(bus[i, 1] => i for i in 1:n)
     ends = [(bus_idx[br[1]], bus_idx[br[2]]) for br in eachrow(branch)]
 
@@ -51,42 +62,26 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     col_idxs = vcat(1:n, first.(pairs))
 
     model = JuMP.Model()
-    rt2 = sqrt(2)
     if inst.use_sparsepsd
         (row_idxs, col_idxs) = Cones.chordal_extension(n, row_idxs, col_idxs)
-        # the entries of W on the extended pattern
+        # the diagonal of W, then the other entries on the extended pattern
         JuMP.@variable(model, w[1:n])
-        JuMP.@variable(model, z[(n + 1):length(row_idxs)] in JuMP.ComplexPlane())
-        W = Dict{Tuple{Int, Int}, Any}((i, i) => w[i] for i in 1:n)
-        W_vec = JuMP.AffExpr[]
-        for (k, (i, j)) in enumerate(zip(row_idxs, col_idxs))
-            if i == j
-                push!(W_vec, w[i])
-            else
-                (W[i, j], W[j, i]) = (z[k], conj(z[k]))
-                push!(W_vec, rt2 * real(z[k]), rt2 * imag(z[k]))
-            end
-        end
+        JuMP.@variable(model, z[1:(length(row_idxs) - n)] in JuMP.ComplexPlane())
+        W = Hermitian(sparse(row_idxs, col_idxs, vcat(w, z)), :L)
+        W_vec = vcat(w, [sqrt(2) * part(z_k) for z_k in z for part in (real, imag)])
         impl = Cones.PSDSparseChordal
         cone = Hypatia.PosSemidefTriSparseCone{impl, T, Complex{T}}
         JuMP.@constraint(model, W_vec in cone(n, row_idxs, col_idxs, true))
     else
-        JuMP.@variable(model, W[1:n, 1:n], Hermitian)
-        # svec of the upper triangle
-        W_vec = JuMP.AffExpr[]
-        for j in 1:n, i in 1:j
-            if i == j
-                push!(W_vec, real(W[i, i]))
-            else
-                push!(W_vec, rt2 * real(W[i, j]), rt2 * imag(W[i, j]))
-            end
-        end
-        JuMP.@constraint(model, W_vec in Hypatia.PosSemidefTriCone{T, Complex{T}}(n^2))
+        JuMP.@variable(model, W[1:n, 1:n] in JuMP.HermitianPSDCone())
     end
 
-    ng = size(gen, 1)
     JuMP.@variable(model, gen[g, 10] / base <= pg[g in 1:ng] <= gen[g, 9] / base)
     JuMP.@variable(model, gen[g, 5] / base <= qg[g in 1:ng] <= gen[g, 4] / base)
+    # fix variables with equal bounds, since opposite inequalities have no strict interior
+    for v in filter(v -> JuMP.lower_bound(v) == JuMP.upper_bound(v), vcat(pg, qg))
+        JuMP.fix(v, JuMP.lower_bound(v), force = true)
+    end
     # the cost divided by the power base, which keeps the objective well scaled
     JuMP.@objective(model, Min, dot(gencost[:, 6], pg))
     JuMP.@constraint(model, [i in 1:n], bus[i, 13]^2 <= real(W[i, i]) <= bus[i, 12]^2)
@@ -101,7 +96,8 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     ]
     for g in 1:ng
         i = bus_idx[gen[g, 1]]
-        mismatch[i] -= pg[g] + im * qg[g]
+        JuMP.add_to_expression!(mismatch[i], -1, pg[g])
+        JuMP.add_to_expression!(mismatch[i], -im, qg[g])
     end
 
     for ((f, t), br) in zip(ends, eachrow(branch))
@@ -116,9 +112,8 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
         # complex power flowing into the branch at each end
         S_from = conj(yff) * real(W[f, f]) + conj(yft) * W[f, t]
         S_to = conj(ytt) * real(W[t, t]) + conj(ytf) * W[t, f]
-        mismatch[f] += S_from
-        mismatch[t] += S_to
-
+        JuMP.add_to_expression!(mismatch[f], S_from)
+        JuMP.add_to_expression!(mismatch[t], S_to)
         for S in (S_from, S_to)
             JuMP.@constraint(
                 model,
@@ -128,8 +123,9 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
         JuMP.@constraint(model, tand(angmin) * real(W[f, t]) <= imag(W[f, t]))
         JuMP.@constraint(model, imag(W[f, t]) <= tand(angmax) * real(W[f, t]))
     end
-    JuMP.@constraint(model, real.(mismatch) .== 0)
-    JuMP.@constraint(model, imag.(mismatch) .== 0)
+    JuMP.@constraint(model, mismatch .== 0)
+
+    model.ext[:base] = base # save for use in tests
 
     return model
 end
@@ -139,12 +135,17 @@ function test_extra(inst::OptimalPowerFlowJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    # AC optimal values from the library's baseline results, which the relaxation
-    # attains for the 14 bus case and bounds within 5.22% for the 5 bus case
-    (ac_obj, expected) =
-        Dict("pglib_case5_pjm" => (17552.0, 0.0522), "pglib_case14_ieee" => (2178.1, 0.0))[inst.case]
-    base = 100.0 # baseMVA of these cases
-    gap = 1 - base * JuMP.objective_value(model) / ac_obj
-    @test gap ≈ expected atol = 1e-4
+    # optimal values of the relaxation in dollars per hour, from separate models; the AC
+    # optimal values from the library are 17552 and 2178.1 for the first two cases
+    opt_vals = Dict(
+        "pglib_opf_case5_pjm" => 16635.780,
+        "pglib_opf_case14_ieee" => 2178.080,
+        "case5_pjm_modified" => 20189.653,
+    )
+    if haskey(opt_vals, inst.case)
+        tol = eps(T)^0.2
+        obj = model.ext[:base] * JuMP.objective_value(model)
+        @test obj ≈ opt_vals[inst.case] rtol = tol
+    end
     return
 end

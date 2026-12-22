@@ -29,6 +29,11 @@ Some code for polynomial interpolations (in the PolyUtils module) and several
 sum-of-squares examples (in the examples folder) is adapted from the
 **[Alfonso](https://github.com/dpapp-github/alfonso)** and **[Chebfun](https://github.com/chebfun/chebfun)** packages in MATLAB (licenses below).
 
+The case files in `examples/optimalpowerflow/data` are from the
+**[Power Grid Library](https://github.com/power-grid-lib/pglib-opf)**, under
+**[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**, and one of them is modified;
+their headers name the copyright holders.
+
 **[Alfonso](https://github.com/dpapp-github/alfonso)**:
 
     Copyright (C) 2018, David Papp and Sercan Yildiz.
