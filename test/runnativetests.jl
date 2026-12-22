@@ -258,6 +258,25 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         @test (model.c, model.b, model.h, model.obj_offset) == (T[1], T[1], T[-1], 0)
     end
 
+    @testset "certificate after modifying a reduced model" begin
+        # minimize x₂ subject to x₁ = 1 and x₂ ≥ 0, then maximize x₂
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[0, 1], T[1 0], T[1], T[0 -1], T[0], cones)
+        solver = Solvers.Solver{T}(verbose = false, reduce = true)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_x(solver) ≈ T[1, 0] atol = 1e-6
+        Solvers.modify_c(solver, T[0, -1])
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.DualInfeasible
+        # x₁ is zero in the certificate
+        x = Solvers.get_x(solver)
+        @test x[2] > 0
+        @test abs(x[1]) < 1e-6 * x[2]
+    end
+
     @testset "modify and solve after an interrupted setup" begin
         T = Float64
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
