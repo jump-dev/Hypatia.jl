@@ -55,6 +55,7 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     hess_blocks::Vector{Matrix{T}}
     hess_diags::Vector{Matrix{T}}
     hess_diag_facts::Vector{Factorization{T}}
+    # (Hp + Hm)⁻¹ (Hp - Hm) for each r, see update_inv_hess_prod
     hess_Diz::Matrix{T}
     hess_schur::Matrix{T}
     hess_schur_fact::Factorization{T}
@@ -361,7 +362,7 @@ function sqrt_hess_prod!(
     copyto!(prod, arr)
 
     @inbounds @views begin
-        mul!(prod[(U + 1):end, :], cone.hess_Diz, arr[1:U, :], true, true)
+        mul!(prod[(U + 1):end, :], cone.hess_Diz, prod[1:U, :], true, true)
         lmul!(cone.hess_schur_fact.U, prod[1:U, :])
         for r in 2:(cone.R)
             lmul!(cone.hess_diag_facts[r - 1].U, prod[block_idxs(U, r), :])
@@ -381,7 +382,7 @@ function inv_sqrt_hess_prod!(
     copyto!(prod, arr)
 
     @inbounds @views begin
-        mul!(prod[1:U, :], cone.hess_Diz', arr[(U + 1):end, :], -1, true)
+        mul!(prod[1:U, :], cone.hess_Diz', prod[(U + 1):end, :], -1, true)
         ldiv!(cone.hess_schur_fact.U', prod[1:U, :])
         for r in 2:(cone.R)
             ldiv!(cone.hess_diag_facts[r - 1].U', prod[block_idxs(U, r), :])
