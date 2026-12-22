@@ -115,8 +115,8 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     constraints and detect inconsistent ones before solving.
   - `reduce::Union{Bool, Nothing} = nothing`: eliminate the primal equality
     constraints from the model during preprocessing, which makes `G` dense;
-    requires `preprocess`; by default, only if `syssolver` is a `QRChol` system
-    solver.
+    requires `preprocess`; `nothing` means only if `syssolver` is a `QRChol`
+    system solver.
   - `rescale::Bool = true`: rescale the rows and columns of the model data.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
@@ -131,8 +131,8 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     solver for the search directions; the `QRChol` system solvers require
     `preprocess`.
   - `use_dense_model::Union{Bool, Nothing} = nothing`: convert the constraint
-    matrices `A` and `G` to dense matrices; by default, only if `syssolver` is a
-    `QRCholDenseSystemSolver`.
+    matrices `A` and `G` to dense matrices; `nothing` means only if `syssolver`
+    is a `QRCholDenseSystemSolver`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
@@ -178,7 +178,7 @@ mutable struct Solver{T <: Real}
 
     # model to solve, after rescaling and preprocessing, and its preprocessing data
     model::Models.Model{T}
-    # options that may be `nothing`, resolved by `resolve_options` when setting up `model`
+    # values used for the options that can be `nothing`, kept until the next full setup
     config::@NamedTuple{reduce::Bool, use_dense_model::Bool}
     reuse_setup::Bool # setup is still valid after modifying b, c, or h
     x_keep_idxs::AbstractVector{Int}

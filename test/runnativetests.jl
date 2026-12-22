@@ -166,13 +166,28 @@ end
 
     @testset "setup defaults and repeated setup" begin
         T = Float64
-        solver = Solvers.Solver{T}()
-        @test Solvers.resolve_options(solver) == (; reduce = true, use_dense_model = true)
         # the defaults depend on the current system solver, and given values are kept
-        solver.syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-        @test Solvers.resolve_options(solver) == (; reduce = false, use_dense_model = false)
-        (solver.reduce, solver.use_dense_model) = (true, true)
-        @test Solvers.resolve_options(solver) == (; reduce = true, use_dense_model = true)
+        (c, A, b, G, h) = (T[0, 1], sparse(T[1 0]), T[1], sparse(T[0 -1]), T[0])
+        model = Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[Cones.Nonnegative{T}(1)])
+        solver = Solvers.Solver{T}(verbose = false)
+        symindef = Solvers.SymIndefDenseSystemSolver{T}()
+        for (option, value, reduced, is_dense) in (
+            (:syssolver, solver.syssolver, true, true),
+            (:syssolver, symindef, false, false),
+            (:use_dense_model, true, false, true),
+            (:syssolver, Solvers.QRCholDenseSystemSolver{T}(), true, true),
+            (:reduce, false, false, true),
+            (:use_dense_model, false, false, false),
+            (:reduce, nothing, true, true),
+        )
+            setproperty!(solver, option, value)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test iszero(solver.model.p) == reduced
+            @test (solver.model.G isa Matrix) == is_dense
+        end
+        @test isnothing(solver.reduce)
 
         # a solve that reuses the setup starts from the same state as the first solve
         cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
