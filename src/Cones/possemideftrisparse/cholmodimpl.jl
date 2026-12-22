@@ -33,7 +33,6 @@ mutable struct PSDSparseCholmodCache{T <: BlasReal, R <: RealOrComplex{T}} <:
     sparse_point_map::Vector{Int}
     symb_mat::CHOLMOD.Factor{R, Int}
     parents::Vector{Int}
-    ancestors::Vector{Vector{Int}}
     num_cols::Vector{Int}
     num_rows::Vector{Int}
     L_idxs::Vector{UnitRange{Int}}
@@ -115,18 +114,6 @@ function setup_extra_data!(
             parents[k] = kparent
         end
     end
-    ancestors = cache.ancestors = [Int[] for k in 1:num_super]
-    for k in 1:num_super
-        curr = k
-        while true
-            push!(ancestors[k], curr)
-            curr = parents[curr]
-            if curr == 0
-                break
-            end
-        end
-    end
-
     num_cols = cache.num_cols = Vector{Int}(undef, num_super)
     num_rows = cache.num_rows = Vector{Int}(undef, num_super)
     L_idxs = cache.L_idxs = Vector{UnitRange{Int}}(undef, num_super)
@@ -293,31 +280,8 @@ function update_grad(
     return cone.grad
 end
 
-# get the Hessian products of the unit vectors, each of which is nonzero in one block
-function update_hess(cone::PosSemidefTriSparse{PSDSparseCholmod, T}) where {T}
-    @assert cone.grad_updated
-    isdefined(cone, :hess) || alloc_hess!(cone)
-    cache = get_cache(cone)
-    temp_blocks = cache.temp_blocks
-    H = cone.hess.data
-    e = zeros(T, cone.dim)
-
-    j = 1
-    @inbounds for (super, _, _, scal, _) in cache.map_blocks
-        for _ in 1:((scal && cone.is_complex) ? 2 : 1)
-            e[j] = 1
-            svec_to_smat_sparse!(temp_blocks, e, cone)
-            e[j] = 0
-            _hess_step1(cone, cache.ancestors[super])
-            _hess_step2(cone, cache.ancestors[super], false)
-            _hess_step3(cone)
-            @views smat_to_svec_sparse!(H[:, j], temp_blocks, cone)
-            j += 1
-        end
-    end
-
-    cone.hess_updated = true
-    return cone.hess
+function inv_matrix(cone::PosSemidefTriSparse{PSDSparseCholmod, T, R}) where {T, R}
+    return get_cache(cone).symb_mat \ Matrix{R}(I, cone.side, cone.side)
 end
 
 function hess_prod_slow!(
@@ -334,8 +298,8 @@ function hess_prod_slow!(
 
     @inbounds for i in 1:size(arr, 2)
         @views svec_to_smat_sparse!(temp_blocks, arr[:, i], cone)
-        _hess_step1(cone, eachindex(cache.num_cols))
-        _hess_step2(cone, eachindex(cache.num_cols), false)
+        _hess_step1(cone)
+        _hess_step2(cone, false)
         _hess_step3(cone)
         @views smat_to_svec_sparse!(prod[:, i], temp_blocks, cone)
     end
@@ -343,15 +307,12 @@ function hess_prod_slow!(
     return prod
 end
 
-function _hess_step1(
-    cone::PosSemidefTriSparse{PSDSparseCholmod},
-    supernode_list::AbstractVector{Int},
-)
+function _hess_step1(cone::PosSemidefTriSparse{PSDSparseCholmod})
     @assert cone.grad_updated
     cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
-    @inbounds for k in supernode_list
+    @inbounds for k in eachindex(cache.num_cols)
         num_col = cache.num_cols[k]
         num_row = cache.num_rows[k]
         idxs_n = 1:num_col
@@ -363,7 +324,7 @@ function _hess_step1(
         @views F_block[:, idxs_n] .= temp_block
     end
 
-    @inbounds for k in supernode_list
+    @inbounds for k in eachindex(cache.num_cols)
         num_col = cache.num_cols[k]
         num_row = cache.num_rows[k]
         idxs_n = 1:num_col
@@ -388,15 +349,11 @@ function _hess_step1(
     return temp_blocks
 end
 
-function _hess_step2(
-    cone::PosSemidefTriSparse{PSDSparseCholmod},
-    supernode_list::AbstractVector{Int},
-    save_L_pr::Bool,
-)
+function _hess_step2(cone::PosSemidefTriSparse{PSDSparseCholmod}, save_L_pr::Bool)
     cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
 
-    @inbounds for k in supernode_list
+    @inbounds for k in eachindex(cache.num_cols)
         num_col = cache.num_cols[k]
         num_row = cache.num_rows[k]
         idxs_n = 1:num_col
@@ -490,8 +447,8 @@ function dder3(cone::PosSemidefTriSparse{PSDSparseCholmod}, dir::AbstractVector)
     temp_blocks = cache.temp_blocks
 
     @views svec_to_smat_sparse!(temp_blocks, dir, cone)
-    _hess_step1(cone, eachindex(cache.num_cols))
-    _hess_step2(cone, eachindex(cache.num_cols), true)
+    _hess_step1(cone)
+    _hess_step2(cone, true)
     _hess_step3(cone)
     @inbounds for k in eachindex(cache.num_cols)
         idxs_a = (cache.num_cols[k] + 1):cache.num_rows[k]

@@ -164,12 +164,13 @@ end
 
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::PosSemidefTri)
     @assert is_feas(cone)
+    Ui = inv(cone.fact_mat.U)
 
     @inbounds for i in 1:size(arr, 2)
         svec_to_smat!(cone.mat4, view(arr, :, i), cone.rt2)
         copytri!(cone.mat4, 'U', true)
-        rdiv!(cone.mat4, cone.fact_mat.U)
-        ldiv!(cone.fact_mat.U', cone.mat4)
+        rmul!(cone.mat4, Ui)
+        lmul!(Ui', cone.mat4)
         smat_to_svec!(view(prod, :, i), cone.mat4, cone.rt2)
     end
 

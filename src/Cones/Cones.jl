@@ -409,7 +409,13 @@ end
 # value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
 # indexed by idxs, so h - a x grows none of those entries
 function radial_multiple(x::AbstractVector{T}, h::AbstractVector{T}, idxs) where {T <: Real}
-    (lo, hi) = extrema(i -> h[i] / x[i], Iterators.filter(i -> !iszero(x[i]), idxs))
+    (lo, hi) = (T(Inf), T(-Inf))
+    @inbounds for i in idxs
+        iszero(x[i]) && continue
+        ratio = h[i] / x[i]
+        (lo, hi) = (min(lo, ratio), max(hi, ratio))
+        lo <= 0 <= hi && return zero(T)
+    end
     return clamp(zero(T), lo, hi)
 end
 
@@ -430,10 +436,7 @@ end
 
 # the midpoint of the range of real(v); subtracted before a mean, the mean sums small
 # residuals rather than nearly equal large values
-function midrange(v::AbstractVector)
-    (lo, hi) = extrema(real, v)
-    return lo / 2 + hi / 2
-end
+midrange(v::AbstractVector) = minimum(real, v) / 2 + maximum(real, v) / 2
 
 function update_use_hess_prod_slow(cone::Cone{T}) where {T <: Real}
     cone.hess_updated || update_hess(cone)

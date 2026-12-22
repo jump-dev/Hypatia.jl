@@ -176,11 +176,10 @@ function check_cone_prox(
        !(
            searcher.screen_cones[k] &&
            aggfun(agg_proxsqr, Cones.proxsqr_lower_bound(cone_k, irtmu)) >= proxsqr_bound
-       ) &&
-       Cones.check_numerics(cone_k)
+       )
         proxsqr_k = Cones.get_proxsqr(cone_k, irtmu, use_max_prox)
         agg_proxsqr = T(aggfun(agg_proxsqr, proxsqr_k))
-        in_prox_k = (agg_proxsqr < proxsqr_bound)
+        in_prox_k = (agg_proxsqr < proxsqr_bound) && Cones.check_numerics(cone_k)
         # if the exact check factorized the Hessian, try the cheaper lower bound first
         # at later trials
         searcher.screen_cones[k] =

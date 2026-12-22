@@ -61,13 +61,16 @@ function update_grad(cone::PosSemidefTriSparse{PSDSparseDense})
     return cone.grad
 end
 
-function update_hess(cone::PosSemidefTriSparse{PSDSparseDense, T, T}) where {T <: Real}
+inv_matrix(cone::PosSemidefTriSparse{PSDSparseDense}) = get_cache(cone).inv_mat
+
+# for any implementation, from the dense inverse, which is no larger than the Hessian
+function update_hess(cone::PosSemidefTriSparse{<:PSDSparseImpl, T, T}) where {T <: Real}
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
     rt2 = cone.rt2
     H = cone.hess.data
     fill!(H, 0)
-    Λi = get_cache(cone).inv_mat
+    Λi = inv_matrix(cone)
 
     @inbounds for (idx2, (i2, j2)) in enumerate(zip(cone.row_idxs, cone.col_idxs))
         for idx1 in 1:idx2
@@ -89,14 +92,14 @@ function update_hess(cone::PosSemidefTriSparse{PSDSparseDense, T, T}) where {T <
 end
 
 function update_hess(
-    cone::PosSemidefTriSparse{PSDSparseDense, T, Complex{T}},
+    cone::PosSemidefTriSparse{<:PSDSparseImpl, T, Complex{T}},
 ) where {T <: Real}
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
     rt2 = cone.rt2
     H = cone.hess.data
     fill!(H, 0)
-    Λi = get_cache(cone).inv_mat
+    Λi = inv_matrix(cone)
 
     idx2 = 1
     @inbounds for (i2, j2) in zip(cone.row_idxs, cone.col_idxs)

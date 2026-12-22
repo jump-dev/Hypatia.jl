@@ -271,27 +271,24 @@ end
 
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
     @assert cone.grad_updated
-    v_idxs = cone.v_idxs
-    w_idxs = cone.w_idxs
-    @views v = cone.point[v_idxs]
-    @views w = cone.point[w_idxs]
+    @views v = cone.point[cone.v_idxs]
+    @views w = cone.point[cone.w_idxs]
     z = cone.z
     sigma = cone.sigma
     tau = cone.tau
 
-    @inbounds @views begin
-        u_arr = arr[1, :]
-        u_prod = prod[1, :]
-        v_arr = arr[v_idxs, :]
-        v_prod = prod[v_idxs, :]
-        w_arr = arr[w_idxs, :]
-        w_prod = prod[w_idxs, :]
-        mul!(u_prod, v_arr', sigma)
-        mul!(u_prod, w_arr', tau, true, true)
-        @. u_prod += u_arr / z
-        @. v_prod = sigma * u_prod' + (sigma * v_arr + v_arr / v - w_arr / z) / v
-        @. w_prod = tau * u_prod' + (w_arr / z + w_arr / w) / w - v_arr / v / z
-        @. u_prod /= z
+    @inbounds @views for j in 1:size(arr, 2)
+        v_arr = arr[cone.v_idxs, j]
+        w_arr = arr[cone.w_idxs, j]
+        v_prod = prod[cone.v_idxs, j]
+        w_prod = prod[cone.w_idxs, j]
+        y = arr[1, j] / z + dot(sigma, v_arr) + dot(tau, w_arr)
+        for i in eachindex(v)
+            (a, b) = (v_arr[i], w_arr[i])
+            v_prod[i] = sigma[i] * y + (sigma[i] * a + a / v[i] - b / z) / v[i]
+            w_prod[i] = tau[i] * y + (b / z + b / w[i]) / w[i] - a / v[i] / z
+        end
+        prod[1, j] = y / z
     end
 
     return prod

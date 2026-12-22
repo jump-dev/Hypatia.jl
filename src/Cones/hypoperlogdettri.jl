@@ -327,24 +327,20 @@ function sqrt_hess_prod!(
 )
     @assert cone.grad_updated
     v = cone.point[2]
-    FU = cone.fact_W.U
+    Ui = inv(cone.fact_W.U)
     d = cone.d
     ζ = cone.ζ
     σ = cone.ϕ - d
     ζvi = inv(ζ + v)
     (rta, rtk) = hypoperlog_root_scalars(ζ, v, d)
-    x_aux = cone.mat3
     w_aux = cone.mat4
 
     @inbounds for j in 1:size(arr, 2)
         q = arr[2, j]
-        @views svec_to_smat!(x_aux, arr[3:end, j], cone.rt2)
-        copytri!(x_aux, 'U', true)
-        # U⁻ᴴ R U⁻¹ is Hermitian, so it equals Xᴴ U⁻¹ for X = R U⁻¹; right solves avoid
-        # LinearAlgebra's slower path for a left solve by U' when U is diagonal
-        rdiv!(x_aux, FU)
-        adjoint!(w_aux, x_aux)
-        rdiv!(w_aux, FU)
+        @views svec_to_smat!(w_aux, arr[3:end, j], cone.rt2)
+        copytri!(w_aux, 'U', true)
+        rmul!(w_aux, Ui)
+        lmul!(Ui', w_aux)
         prod[1, j] = (v * real(tr(w_aux)) + σ * q - arr[1, j]) / ζ
         prod[2, j] = rtk * q
         for i in 1:d
