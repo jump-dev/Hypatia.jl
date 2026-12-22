@@ -38,7 +38,8 @@ end
 function inv_fact!(mat::Matrix{T}, fact::BunchKaufman{T, Matrix{T}}) where {T <: BlasReal}
     @assert fact.rook
     copyto!(mat, fact.LD)
-    LAPACK.sytri_rook!(fact.uplo, mat, fact.ipiv), return mat
+    LAPACK.sytri_rook!(fact.uplo, mat, fact.ipiv)
+    return mat
 end
 
 # LU, BlasReal
@@ -126,19 +127,8 @@ end
 # helpers for spectral outer products
 
 function spectral_outer!(
-    mat::AbstractMatrix{T},
-    vecs::Union{Matrix{T}, Adjoint{T, Matrix{T}}},
-    diag::AbstractVector{T},
-    temp::Matrix{T},
-) where {T <: Real}
-    mul!(temp, vecs, Diagonal(diag))
-    mul!(mat, temp, vecs')
-    return mat
-end
-
-function spectral_outer!(
     mat::AbstractMatrix{R},
-    vecs::Union{Matrix{R}, Adjoint{T, Matrix{R}}},
+    vecs::Union{Matrix{R}, Adjoint{R, Matrix{R}}},
     diag::AbstractVector{T},
     temp::Matrix{R},
 ) where {T <: Real, R <: RealOrComplex{T}}

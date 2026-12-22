@@ -21,9 +21,10 @@ $(TYPEDEF)
 
 Real symmetric or complex Hermitian sparse positive semidefinite cone of side
 dimension `side` and sparse lower triangle row and column indices `rows`, `cols`
-in svec format. Note all diagonal elements must be present.
+in svec format, using the implementation `I`, a subtype of `PSDSparseImpl`. All
+diagonal elements must be present, and no element can be repeated.
 
-    $(FUNCTIONNAME){T, R}(side::Int, rows::Vector{Int}, cols::Vector{Int}, use_dual::Bool = false)
+    $(FUNCTIONNAME){I, T, R}(side::Int, rows::Vector{Int}, cols::Vector{Int}; use_dual::Bool = false)
 """
 mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrComplex{T}} <:
                Cone{T}
@@ -66,12 +67,11 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         # check validity of inputs
         num_nz = length(row_idxs)
         @assert length(col_idxs) == num_nz
-        # TODO maybe also check no off-diags appear twice?
+        @assert allunique(zip(row_idxs, col_idxs)) # no repeated elements
         diag_present = falses(side)
         for (row_idx, col_idx) in zip(row_idxs, col_idxs)
-            @assert col_idx <= row_idx <= side
+            @assert 1 <= col_idx <= row_idx <= side
             if row_idx == col_idx
-                @assert !diag_present[row_idx] # don't count element twice
                 diag_present[row_idx] = true
             end
         end
@@ -125,8 +125,6 @@ end
 
 include("denseimpl.jl")
 @static if USE_GPL_LIBS
-    # cholmod implementation only works after this commit
-    # see https://github.com/JuliaLang/julia/pull/40560
     include("cholmodimpl.jl")
     const PSDSparseImplList =
         [(PSDSparseDense, Real), (PSDSparseCholmod, LinearAlgebra.BlasReal)]

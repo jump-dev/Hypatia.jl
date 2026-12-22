@@ -6,7 +6,6 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 using Documenter
-using DocStringExtensions
 using Hypatia
 
 makedocs(

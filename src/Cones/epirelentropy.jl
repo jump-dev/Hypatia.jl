@@ -10,7 +10,7 @@ $(TYPEDEF)
 
 Epigraph of vector relative entropy cone of dimension `dim`.
 
-    $(FUNCTIONNAME){T}(dim::Int, use_dual::Bool = false)
+    $(FUNCTIONNAME){T}(dim::Int; use_dual::Bool = false)
 """
 mutable struct EpiRelEntropy{T <: Real} <: Cone{T}
     use_dual_barrier::Bool
