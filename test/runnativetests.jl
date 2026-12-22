@@ -44,6 +44,27 @@ function test_instance_solver(
     return nothing
 end
 
+# system solver with inaccurate solutions, to test the refinement of the directions
+struct InaccurateSystemSolver{T <: Real} <: Solvers.SystemSolver{T}
+    syssolver::Solvers.SymIndefDenseSystemSolver{T}
+    perturb!::Function # of the solution, given whether it is for the refinement
+end
+
+function Solvers.load(s::InaccurateSystemSolver, solver::Solvers.Solver)
+    Solvers.load(s.syssolver, solver)
+    return s
+end
+
+function Solvers.update_lhs(s::InaccurateSystemSolver, solver::Solvers.Solver)
+    return Solvers.update_lhs(s.syssolver, solver)
+end
+
+function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver, sol, rhs)
+    Solvers.solve_system(s.syssolver, solver, sol, rhs)
+    s.perturb!(sol, rhs === solver.stepper.temp)
+    return sol
+end
+
 @testset "native tests" begin
     @testset "sparse rescaling $T" for T in all_reals
         c = T[0, -16, 0, 0]
@@ -326,6 +347,35 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
+        end
+    end
+
+    @testset "refinement of the directions, $T" for T in all_reals
+        # minimize the norm of x subject to sum(x) = 6
+        model() = Hypatia.Models.Model{T}(
+            T[1, 0, 0, 0],
+            T[0 1 1 1],
+            T[6],
+            -one(T) * I,
+            zeros(T, 4),
+            Cone{T}[Cones.EpiNormEucl{T}(4)],
+        )
+        # fixed point refinement diverges for the first perturbation, and no refinement is
+        # possible for the second
+        scale_x!(sol, is_refinement) = (sol.x .*= 2:5)
+        function make_nonfinite!(sol, is_refinement)
+            sol.x .*= (is_refinement ? T(NaN) : 1 + eps(T)^T(0.75))
+            return sol
+        end
+        for perturb! in (scale_x!, make_nonfinite!)
+            syssolver =
+                InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), perturb!)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = false, syssolver)
+            Solvers.load(solver, model())
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
+            @test Solvers.get_num_iters(solver) <= 20
         end
     end
 

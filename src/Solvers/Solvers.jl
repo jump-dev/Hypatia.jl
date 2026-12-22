@@ -213,7 +213,7 @@ mutable struct Solver{T <: Real}
 
     # direction solving helpers
     res_norm_cutoff::T # desired worst-case residual norm (inf) on direction
-    max_ref_steps::Int # maximum number of iterative refinement steps
+    max_ref_steps::Int # maximum number of steps in each cycle of iterative refinement
 
     # convergence parameters
     primal_obj_t::T
@@ -576,6 +576,7 @@ function setup_stepping(solver::Solver{T}) where {T <: Real}
     solver.prev_is_slow = false
     solver.prev2_is_slow = false
     solver.worst_dir_res = 0
+    solver.max_ref_steps = 5
     load(solver.stepper, solver)
     return
 end
@@ -597,7 +598,6 @@ function setup_solver(solver::Solver{T}) where {T <: Real}
     solver.time_search = 0
 
     solver.res_norm_cutoff = 0
-    solver.max_ref_steps = 5
 
     solver.x_norm_res_t = NaN
     solver.y_norm_res_t = NaN
@@ -658,9 +658,10 @@ function step_and_check(solver::Solver{T}) where {T <: Real}
         end
     end
 
+    # the direction is added to the point, so undo the division of the residuals by tau
+    worst_norm_res = max(solver.x_norm_res, solver.y_norm_res, solver.z_norm_res)
     solver.res_norm_cutoff =
-        T(1e-4) *
-        max(solver.x_norm_res, solver.y_norm_res, solver.z_norm_res, solver.tau_feas)
+        T(1e-4) * max(solver.point.tau[] * worst_norm_res, solver.tau_feas)
     solver.worst_dir_res = 0
 
     step(stepper, solver) || return true
@@ -843,6 +844,8 @@ get_mu(solver::Solver) = solver.mu
 include("process.jl")
 
 include("search.jl")
+
+include("refinement.jl")
 
 include("steppers/common.jl")
 
