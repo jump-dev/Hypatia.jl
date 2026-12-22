@@ -208,9 +208,8 @@ function update_hess(
     return cone.hess
 end
 
-# svec format for the element of a sparse Hermitian matrix at an index of a vector, for any
-# implementation: returns the element, and the index after it
-@inline function get_svec(
+# reads the matrix element stored at an index of a svec, and returns it and the next index
+Base.@propagate_inbounds function get_svec(
     ::Type{R},
     vec::AbstractVector{T},
     idx::Int,
@@ -222,8 +221,8 @@ end
     return (Complex(vec[idx], vec[idx + 1]) / rt2, idx + 2)
 end
 
-# sets the element, and returns the index after it
-@inline function set_svec!(
+# writes a matrix element at an index of a svec, and returns the next index
+Base.@propagate_inbounds function set_svec!(
     vec::AbstractVector{T},
     x::RealOrComplex{T},
     idx::Int,
