@@ -59,10 +59,21 @@ mutable struct WSOSInterpNonnegative{T <: Real, R <: RealOrComplex{T}} <: Cone{T
         cone = new{T, R}()
         cone.use_dual_barrier = !use_dual # using dual barrier
         cone.dim = U
-        cone.Ps = Ps
+        cone.Ps = orthonormal_basis.(Ps)
         cone.nu = sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
+end
+
+# orthonormal basis of the range of P: the WSOS cones and (up to a constant) their
+# barriers depend only on this range, and with an orthonormal basis the matrix
+# P' * Diagonal(s) * P is no worse conditioned than Diagonal(s) for positive s
+function orthonormal_basis(P::Matrix{<:RealOrComplex})
+    F = independent_cols_qr!(copy(P))
+    if isnothing(F)
+        throw(ArgumentError("columns of WSOS cone matrices must be linearly independent"))
+    end
+    return Matrix(F.Q)
 end
 
 function reset_data(cone::WSOSInterpNonnegative)
