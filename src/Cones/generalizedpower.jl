@@ -29,12 +29,9 @@ mutable struct GeneralizedPower{T <: Real} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     u_idxs::UnitRange{Int}
     w_idxs::UnitRange{Int}
@@ -406,43 +403,39 @@ function inv_sqrt_hess_prod!(
     return prod
 end
 
+# with ρ = w / √z, δ = 1 - ‖ρ‖² = zw / z and μ = α'(p ./ u), the barrier is -log(δ) plus
+# logarithms of u, and ρ has the derivative ρ' = (r - μ w) / √z along (p, r); the terms below
+# are products of ratios to √δ, which are bounded for directions of unit local norm, so that
+# large terms do not cancel near the boundary
 function dder3(cone::GeneralizedPower, dir::AbstractVector)
     @assert cone.grad_updated
-    u_idxs = cone.u_idxs
-    w_idxs = cone.w_idxs
-    @views u = cone.point[u_idxs]
-    @views w = cone.point[cone.w_idxs]
+    (u_idxs, w_idxs) = (cone.u_idxs, cone.w_idxs)
+    @views (u, w) = (cone.point[u_idxs], cone.point[w_idxs])
     dder3 = cone.dder3
-    @views u_dder3 = dder3[u_idxs]
-    @views w_dder3 = dder3[cone.w_idxs]
-    @views u_dir = dir[u_idxs]
-    @views w_dir = dir[cone.w_idxs]
+    @views (u_dder3, w_dder3) = (dder3[u_idxs], dder3[w_idxs])
     α = cone.α
-    z = cone.z
-    zw = cone.zw
-    w2 = cone.w2
+    rtz = sqrt(cone.z)
+    δ = cone.zw / cone.z
     zwzwi = cone.zwzwi
-    zzwi = 2 * z / zw
-    zwi = 2 / zw
+
     udu = cone.tempu1
-    @. udu = u_dir / u
+    @views @. udu = dir[u_idxs] / u
+    μ = dot(α, udu)
+    # ρ' is stored in w_dder3
+    @views @. w_dder3 = (dir[w_idxs] - μ * w) / rtz
+    ρdρ = dot(w, w_dder3) / rtz / δ
+    dρ2 = sum(abs2, w_dder3) / δ
+    var = sum(α_i * abs2(udu_i - μ) for (α_i, udu_i) in zip(α, udu)) / δ
+    c1 = dρ2 + abs2(2 * ρdρ - μ)
+    c2 = 2 * (c1 + var) / δ
 
-    wwd = 2 * dot(w, w_dir)
-    c15 = wwd / zw
-    audu = dot(α, udu)
-    sumaudu2 = sum(α_i * abs2(udu_i) for (α_i, udu_i) in zip(α, udu))
-    c1 = 2 * zwzwi * abs2(audu) + sumaudu2
-    c10 = sum(abs2, w_dir) + wwd * c15
+    c3 = 2 * c1 - abs2(μ) + cone.w2 / cone.z * c2
+    c4 = 2 * μ * zwzwi - 4 * ρdρ / δ
+    @. u_dder3 = (α * (c3 + (zwzwi * (udu - μ) + c4) * (udu - μ)) + abs2(udu)) / u
+    c5 = 4 * (μ - ρdρ) / δ
+    @. w_dder3 = (c5 * w_dder3 - c2 * (w / rtz)) / rtz
 
-    c13 = zzwi * (w2 * c1 - 2 * wwd * zwzwi * audu + c10) / zw
-    c14 = zzwi * (2 * audu * w2 - wwd) / zw
-    @. u_dder3 = (c13 * α + ((c14 + zwzwi * udu) * α + udu) * udu) / u
-
-    c6 = zwi * (z * (4 * audu * c15 - c1) - c10) / zw
-    c7 = zwi * (2 * z * audu - wwd) / zw
-    @. w_dder3 = c7 * w_dir + c6 * w
-
-    return cone.dder3
+    return dder3
 end
 
 function pretty_name(cone::GeneralizedPower)

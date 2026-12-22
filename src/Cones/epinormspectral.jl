@@ -32,14 +32,10 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     hess_aux_updated::Bool
-    inv_hess_aux_updated::Bool
-    hess_fact_updated::Bool
     sqrt_hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     W_svd::SVD{R, T, Matrix{R}, Vector{T}}
     s::Vector{T}
@@ -50,10 +46,6 @@ mutable struct EpiNormSpectral{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     Urzi::Matrix{R}
     mrziVt::Matrix{R}
     cu::T
-    Uz::Matrix{R}
-    sVt::Matrix{R}
-    umzdd::Matrix{T}
-    simdot::Matrix{T}
     Ah::Vector{T}
     Bh::Vector{T}
     inv_c::Vector{T}
@@ -98,9 +90,7 @@ function reset_data(cone::EpiNormSpectral)
             cone.grad_updated =
                 cone.hess_updated =
                     cone.inv_hess_updated =
-                        cone.hess_aux_updated =
-                            cone.inv_hess_aux_updated =
-                                cone.sqrt_hess_aux_updated = cone.hess_fact_updated = false
+                        cone.hess_aux_updated = cone.sqrt_hess_aux_updated = false
     )
 end
 
@@ -340,106 +330,7 @@ function hess_prod!(
     return prod
 end
 
-function update_inv_hess_aux(cone::EpiNormSpectral{T}) where {T}
-    @assert !cone.inv_hess_aux_updated
-    @assert cone.grad_updated
-    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
-
-    return cone.inv_hess_aux_updated = true
-end
-
-function update_inv_hess(cone::EpiNormSpectral{T, R}) where {T, R}
-    @assert cone.grad_updated
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    if !isdefined(cone, :Uz)
-        (d1, d2) = (cone.d1, cone.d2)
-        cone.Uz = zeros(R, d1, d1)
-        cone.sVt = zeros(R, d1, d2)
-        cone.umzdd = zeros(T, d1, d1)
-        cone.simdot = zeros(T, d1, d1)
-    end
-    u = cone.point[1]
-    s = cone.s
-    zeta = cone.zeta
-    umzdd = cone.umzdd
-    simdot = cone.simdot
-
-    mul!(cone.sVt, Diagonal(s), cone.Vt)
-    mul!(cone.Uz, cone.U, Diagonal(zeta))
-
-    Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
-
-    # umzdd = 0.5 * (u .+ mu * s')
-    # simdot = zeta ./ (u .- mu * s')
-    @inbounds for j in 1:(cone.d1)
-        mu_j = cone.mu[j]
-        z_j = zeta[j]
-        for i in 1:(j - 1)
-            mus_ij = mu_j * s[i]
-            umzdd[i, j] = umzdd[j, i] = T(0.5) * (u + mus_ij)
-            umus_ij = u - mus_ij
-            simdot[i, j] = zeta[i] / umus_ij
-            simdot[j, i] = z_j / umus_ij
-        end
-        umzdd[j, j] = u - z_j
-        simdot[j, j] = T(0.5)
-    end
-
-    d1 = cone.d1
-    d2 = cone.d2
-    U = cone.U
-    Uz = cone.Uz
-    sVt = cone.sVt
-    s1 = cone.s1
-    w1 = cone.w1
-    w2 = cone.w2
-    U1 = cone.U1
-    U2 = cone.U2
-    Hi = cone.inv_hess.data
-
-    # u, u
-    hiuu = Hi[1, 1] = u / Zu
-
-    # w, w
-    Ut = copyto!(cone.U3, U')
-    c_idx = 2
-    @inbounds for j in 1:d2, i in 1:d1
-        @views U_i = Ut[:, i]
-        @views @. U1 = U_i * sVt[:, j]' / umzdd * cone.simdot
-
-        @. U2 = U1 + U1'
-        mul!(w2, U2, sVt, -1, false)
-        @. @views w2[:, j] += u * U_i
-        mul!(w1, Uz, w2)
-        @views vec_copyto!(Hi[2:end, c_idx], w1)
-        c_idx += 1
-
-        if cone.is_complex
-            U1 .*= im
-            @. U2 = U1 + U1'
-            mul!(w2, U2, sVt, -1, false)
-            @. @views w2[:, j] += u * im * U_i
-            mul!(w1, Uz, w2)
-            @views vec_copyto!(Hi[2:end, c_idx], w1)
-            c_idx += 1
-        end
-    end
-
-    # u, w and w, w
-    rthiuu = sqrt(hiuu)
-    @inbounds for i in 1:d1
-        s1[i] = rthiuu / umzdd[i, i]
-    end
-    mul!(U1, U, Diagonal(s1))
-    mul!(w1, U1, sVt)
-    @views Hiuwvec = Hi[1, 2:end]
-    vec_copyto!(Hiuwvec, w1)
-    @views mul!(Hi[2:end, 2:end], Hiuwvec, Hiuwvec', true, true)
-    Hiuwvec .*= rthiuu
-
-    cone.inv_hess_updated = true
-    return cone.inv_hess
-end
+update_inv_hess(cone::EpiNormSpectral) = update_inv_hess_from_prod(cone)
 
 # with the thin SVD W = U Diagonal(σ) V', Y = Uᴴ Ẇ and X = Y V, the Hessian's quadratic form
 # is the norm cone kernel's on the first entry and the real diagonal of X (see _norm_diag!),
@@ -458,8 +349,9 @@ end
 
 # the roots' scales, and the pair weights √P above and √M below the diagonal
 function update_sqrt_hess_aux(cone::EpiNormSpectral{T}) where {T}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     @assert !cone.sqrt_hess_aux_updated
+    @assert cone.grad_updated
+    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
     Ah = cone.Ah
     Bh = cone.Bh
     rt2i = inv(sqrt(T(2)))

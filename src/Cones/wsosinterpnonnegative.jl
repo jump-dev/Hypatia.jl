@@ -46,7 +46,6 @@ mutable struct WSOSInterpNonnegative{T <: Real, R <: RealOrComplex{T}} <: Cone{T
     tempUU::Matrix{R}
     tempKU::Matrix{T}
     ΛF::Vector{Cholesky{R, Matrix{R}}}
-    Ps_times::Vector{Float64}
     Ps_order::Vector{Int}
 
     function WSOSInterpNonnegative{T, R}(
@@ -91,8 +90,8 @@ function setup_extra_data!(
     cone.tempKU = zeros(T, count(==(1), Ls), dim)
     K = length(Ls)
     cone.ΛF = Vector{Cholesky{R, Matrix{R}}}(undef, K)
-    cone.Ps_times = zeros(K)
-    cone.Ps_order = collect(1:K)
+    # check feasibility for the smallest Ps first
+    cone.Ps_order = sortperm(Ls)
     return cone
 end
 
@@ -100,28 +99,22 @@ set_initial_point!(arr::AbstractVector, cone::WSOSInterpNonnegative) = (arr .= 1
 
 function update_feas(cone::WSOSInterpNonnegative)
     @assert !cone.feas_updated
-    D = Diagonal(cone.point)
-
-    # order the Ps by how long it takes to check feasibility, to improve efficiency
-    sortperm!(cone.Ps_order, cone.Ps_times, initialized = true) # stochastic
 
     cone.is_feas = true
-    for k in cone.Ps_order
-        cone.Ps_times[k] = @elapsed @inbounds begin
-            Pk = cone.Ps[k]
-            LUk = cone.tempLU[k]
-            LLk = cone.tempLL[k]
+    @inbounds for k in cone.Ps_order
+        Pk = cone.Ps[k]
+        LUk = cone.tempLU[k]
+        LLk = cone.tempLL[k]
 
-            # Λ = Pk' * Diagonal(point) * Pk
-            # TODO for complex case, can do sqrt and outer product
-            @. LUk = Pk' * cone.point' # currently faster than mul!(LUk, Pk', D)
-            mul!(LLk, LUk, Pk)
+        # Λ = Pk' * Diagonal(point) * Pk
+        # TODO for complex case, can do sqrt and outer product
+        @. LUk = Pk' * cone.point'
+        mul!(LLk, LUk, Pk)
 
-            ΛFk = cone.ΛF[k] = cholesky!(Hermitian(LLk, :L), check = false)
-            if !isposdef(ΛFk)
-                cone.is_feas = false
-                break
-            end
+        ΛFk = cone.ΛF[k] = cholesky!(Hermitian(LLk, :L), check = false)
+        if !isposdef(ΛFk)
+            cone.is_feas = false
+            break
         end
     end
 

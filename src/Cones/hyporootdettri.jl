@@ -30,12 +30,9 @@ mutable struct HypoRootdetTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     di::T
     ϕ::T
@@ -301,7 +298,6 @@ function dder3(cone::HypoRootdetTri{T}, dir::AbstractVector{T}) where {T <: Real
     p = dir[1]
     @views r = dir[2:end]
     ζ = cone.ζ
-    ϕ = cone.ϕ
     di = cone.di
     η = cone.η
     FU = cone.fact_W.U

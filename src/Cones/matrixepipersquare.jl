@@ -42,7 +42,6 @@ mutable struct MatrixEpiPerSquare{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     U_idxs::UnitRange{Int}
     v_idx::Int
     W_idxs::UnitRange{Int}
-    U::Hermitian{R, Matrix{R}}
     W::Matrix{R}
     Z::Hermitian{R, Matrix{R}}
     fact_Z::Cholesky{R, Matrix{R}}
@@ -81,7 +80,6 @@ function setup_extra_data!(
     cone::MatrixEpiPerSquare{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
     (d1, d2) = (cone.d1, cone.d2)
-    cone.U = Hermitian(zeros(R, d1, d1), :U)
     cone.W = zeros(R, d1, d2)
     cone.Z = Hermitian(zeros(R, d1, d1), :U)
     cone.Zi = Hermitian(zeros(R, d1, d1), :U)
@@ -118,9 +116,8 @@ function update_feas(cone::MatrixEpiPerSquare{T}) where {T}
     v = cone.point[cone.v_idx]
 
     if v > eps(T)
-        @views U = svec_to_smat!(cone.U.data, cone.point[cone.U_idxs], cone.rt2)
+        @views svec_to_smat!(cone.Z.data, cone.point[cone.U_idxs], cone.rt2)
         @views W = vec_copyto!(cone.W, cone.point[cone.W_idxs])
-        copyto!(cone.Z.data, U)
         mul!(cone.Z.data, cone.W, cone.W', -1, 2 * v)
         cone.fact_Z = cholesky!(cone.Z, check = false)
         cone.is_feas = isposdef(cone.fact_Z)
@@ -148,17 +145,16 @@ end
 
 function update_grad(cone::MatrixEpiPerSquare)
     @assert cone.is_feas
-    U = cone.U
     W = cone.W
-    dim = cone.dim
     v = cone.point[cone.v_idx]
 
     Zi = cone.Zi
     inv_fact!(Zi.data, cone.fact_Z)
     @views smat_to_svec!(cone.grad[cone.U_idxs], Zi, cone.rt2)
     @views cone.grad[cone.U_idxs] .*= -2 * v
-    cone.grad[cone.v_idx] = -2 * dot(Zi, U) + (cone.d1 - 1) / v
     ldiv_tri!(cone.fact_Z.U', copyto!(cone.LiW, W))
+    # equals -2 * dot(Zi, U) + (d1 - 1) / v, without its cancellation
+    cone.grad[cone.v_idx] = -(1 + sum(abs2, cone.LiW)) / v
     ldiv_tri!(cone.fact_Z.U, copyto!(cone.ZiW, cone.LiW))
     @views vec_copyto!(cone.grad[cone.W_idxs], cone.ZiW)
     @. @views cone.grad[cone.W_idxs] *= 2
@@ -260,19 +256,7 @@ end
 
 # build the inverse Hessian from its closed form, since factorizing the Hessian loses
 # accuracy near the boundary
-function update_inv_hess(cone::MatrixEpiPerSquare{T}) where {T}
-    @assert cone.is_feas
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    Hi = cone.inv_hess.data
-    e = zeros(T, cone.dim)
-    for j in 1:(cone.dim)
-        e[j] = 1
-        @views inv_hess_prod!(Hi[:, j], e, cone)
-        e[j] = 0
-    end
-    cone.inv_hess_updated = true
-    return cone.inv_hess
-end
+update_inv_hess(cone::MatrixEpiPerSquare) = update_inv_hess_from_prod(cone)
 
 # solving the Hessian product below for the direction gives, with
 # B = Z (arr_W + arr_U W / v) / 2 + v_prod / (2v) * W:

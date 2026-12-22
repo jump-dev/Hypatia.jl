@@ -26,12 +26,9 @@ mutable struct HypoGeoMean{T <: Real} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     di::T
     ϕ::T
@@ -168,7 +165,6 @@ function update_inv_hess(cone::HypoGeoMean{T}) where {T <: Real}
     @assert cone.grad_updated
     @assert !cone.inv_hess_updated
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    u = cone.point[1]
     @views w = cone.point[2:end]
     Hi = cone.inv_hess.data
     ζ = cone.ζ
@@ -288,7 +284,6 @@ function dder3(cone::HypoGeoMean{T}, dir::AbstractVector{T}) where {T <: Real}
     @views r = dir[2:end]
     ζ = cone.ζ
     di = cone.di
-    ϕ = cone.ϕ
     η = cone.η
     θ = 1 + η
     rwi = cone.tempw

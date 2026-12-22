@@ -256,7 +256,6 @@ end
 
 function dder3(cone::EpiPerSquare, dir::AbstractVector)
     @assert cone.grad_updated
-    dim = cone.dim
     dder3 = cone.dder3
     point = cone.point
     u = point[1]

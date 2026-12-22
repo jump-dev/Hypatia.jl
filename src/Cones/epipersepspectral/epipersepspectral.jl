@@ -49,12 +49,9 @@ mutable struct EpiPerSepSpectral{Q <: ConeOfSquares, T <: Real} <: Cone{T}
     hess_aux_updated::Bool
     inv_hess_aux_updated::Bool
     dder3_aux_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     w_view::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
     # read with get_cache, which asserts the concrete cache type
@@ -82,8 +79,7 @@ function reset_data(cone::EpiPerSepSpectral)
                 cone.hess_updated =
                     cone.inv_hess_updated =
                         cone.hess_aux_updated =
-                            cone.inv_hess_aux_updated =
-                                cone.dder3_aux_updated = cone.hess_fact_updated = false
+                            cone.inv_hess_aux_updated = cone.dder3_aux_updated = false
     )
 end
 

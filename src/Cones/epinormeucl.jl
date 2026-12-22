@@ -41,13 +41,6 @@ end
 
 use_dual_barrier(::EpiNormEucl) = false
 
-function reset_data(cone::EpiNormEucl)
-    return (
-        cone.feas_updated =
-            cone.grad_updated = cone.hess_updated = cone.inv_hess_updated = false
-    )
-end
-
 use_sqrt_hess_oracles(::Int, cone::EpiNormEucl) = true
 
 get_nu(cone::EpiNormEucl) = 2
@@ -200,7 +193,6 @@ end
 
 function dder3(cone::EpiNormEucl, dir::AbstractVector)
     @assert cone.grad_updated
-    dim = cone.dim
     dder3 = cone.dder3
     point = cone.point
     u = point[1]
