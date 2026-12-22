@@ -32,13 +32,10 @@ mutable struct PSDSparseCholmodCache{T <: BlasReal, R <: RealOrComplex{T}} <:
     sparse_point::CHOLMOD.Sparse{R, Int}
     sparse_point_map::Vector{Int}
     symb_mat::CHOLMOD.Factor{R, Int}
-    supers::Vector{Int}
-    super_map::Vector{Int}
     parents::Vector{Int}
     ancestors::Vector{Vector{Int}}
     num_cols::Vector{Int}
     num_rows::Vector{Int}
-    J_rows::Vector{Vector{Int}}
     L_idxs::Vector{UnitRange{Int}}
     F_blocks::Vector{Matrix{R}}
     L_blocks::Vector{Matrix{R}}
@@ -87,7 +84,7 @@ function setup_extra_data!(
     @assert f.n == cone.side
     @assert f.is_super != 0
     num_super = Int(f.nsuper)
-    supers = cache.supers = [_unsafe_load(Int, f.super, i) + 1 for i in 1:num_super]
+    supers = [_unsafe_load(Int, f.super, i) + 1 for i in 1:num_super]
     push!(supers, side + 1)
     fs = [_unsafe_load(Int, f.s, i) + 1 for i in 1:Int(f.ssize)]
     fpi = [_unsafe_load(Int, f.pi, i) + 1 for i in 1:num_super]
@@ -96,7 +93,7 @@ function setup_extra_data!(
 
     # construct super_map
     # super_map[k] = s if column k is in supernode s
-    super_map = cache.super_map = zeros(Int, side)
+    super_map = zeros(Int, side)
     for s in 1:num_super, k in supers[s]:(supers[s + 1] - 1)
         super_map[k] = s
     end
@@ -133,7 +130,7 @@ function setup_extra_data!(
     num_cols = cache.num_cols = Vector{Int}(undef, num_super)
     num_rows = cache.num_rows = Vector{Int}(undef, num_super)
     L_idxs = cache.L_idxs = Vector{UnitRange{Int}}(undef, num_super)
-    J_rows = cache.J_rows = Vector{Vector{Int}}(undef, num_super)
+    J_rows = Vector{Vector{Int}}(undef, num_super)
     F_blocks = cache.F_blocks = Vector{Matrix{R}}(undef, num_super)
     L_blocks = cache.L_blocks = Vector{Matrix{R}}(undef, num_super)
     L_pr_blocks = cache.L_pr_blocks = Vector{Matrix{R}}(undef, num_super)
@@ -296,87 +293,26 @@ function update_grad(
     return cone.grad
 end
 
-# for each column in identity, get hess prod to build explicit hess
-function update_hess(cone::PosSemidefTriSparse{PSDSparseCholmod})
+# get the Hessian products of the unit vectors, each of which is nonzero in one block
+function update_hess(cone::PosSemidefTriSparse{PSDSparseCholmod, T}) where {T}
     @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
     cache = get_cache(cone)
     temp_blocks = cache.temp_blocks
-    rt2 = cone.rt2
-    invrt2 = inv(rt2)
     H = cone.hess.data
+    e = zeros(T, cone.dim)
 
-    H_idx_j = 1
-    @inbounds for (j, (super_j, row_idx_j, col_idx_j, scal_j, swapped_j)) in
-                  enumerate(cache.map_blocks)
-        for H_block in temp_blocks
-            H_block .= 0
-        end
-
-        if cone.is_complex
-            # real part j
-            temp_blocks[super_j][row_idx_j, col_idx_j] = (scal_j ? invrt2 : 1)
-            _hess_step1(cone, cache.ancestors[super_j])
-            _hess_step2(cone, cache.ancestors[super_j], false)
-            out_blocks = _hess_step3(cone)
-            H_idx_i = 1
-            for i in 1:j
-                (super_i, row_idx_i, col_idx_i, scal_i, swapped_i) = cache.map_blocks[i]
-                HijR = out_blocks[super_i][row_idx_i, col_idx_i]
-                if scal_i
-                    HijR *= rt2
-                end
-                H[H_idx_i, H_idx_j] = real(HijR) # real part i
-                H_idx_i += 1
-                if row_idx_i != col_idx_i
-                    # complex part i
-                    H[H_idx_i, H_idx_j] = swapped_i ? -imag(HijR) : imag(HijR)
-                    H_idx_i += 1
-                end
-            end
-            H_idx_j += 1
-
-            if row_idx_j != col_idx_j
-                # complex part j
-                for H_block in temp_blocks
-                    H_block .= 0
-                end
-                temp_blocks[super_j][row_idx_j, col_idx_j] = (scal_j ? invrt2 : 1) * im
-                _hess_step1(cone, cache.ancestors[super_j])
-                _hess_step2(cone, cache.ancestors[super_j], false)
-                out_blocks = _hess_step3(cone)
-                H_idx_i = 1
-                for i in 1:j
-                    (super_i, row_idx_i, col_idx_i, scal_i, swapped_i) = cache.map_blocks[i]
-                    HijR = out_blocks[super_i][row_idx_i, col_idx_i]
-                    if scal_i
-                        HijR *= rt2
-                    end
-                    # real part i
-                    H[H_idx_i, H_idx_j] = swapped_j ? -real(HijR) : real(HijR)
-                    H_idx_i += 1
-                    if row_idx_i != col_idx_i
-                        # complex part i
-                        H[H_idx_i, H_idx_j] =
-                            xor(swapped_i, swapped_j) ? -imag(HijR) : imag(HijR)
-                        H_idx_i += 1
-                    end
-                end
-                H_idx_j += 1
-            end
-        else
-            temp_blocks[super_j][row_idx_j, col_idx_j] = (scal_j ? invrt2 : 1)
-            _hess_step1(cone, cache.ancestors[super_j])
-            _hess_step2(cone, cache.ancestors[super_j], false)
-            out_blocks = _hess_step3(cone)
-
-            for i in 1:j
-                (super_i, row_idx_i, col_idx_i, scal_i, swapped_i) = cache.map_blocks[i]
-                H[i, j] = out_blocks[super_i][row_idx_i, col_idx_i]
-                if scal_i
-                    H[i, j] *= rt2
-                end
-            end
+    j = 1
+    @inbounds for (super, _, _, scal, _) in cache.map_blocks
+        for _ in 1:((scal && cone.is_complex) ? 2 : 1)
+            e[j] = 1
+            svec_to_smat_sparse!(temp_blocks, e, cone)
+            e[j] = 0
+            _hess_step1(cone, cache.ancestors[super])
+            _hess_step2(cone, cache.ancestors[super], false)
+            _hess_step3(cone)
+            @views smat_to_svec_sparse!(H[:, j], temp_blocks, cone)
+            j += 1
         end
     end
 

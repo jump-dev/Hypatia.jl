@@ -30,15 +30,11 @@ mutable struct EpiNormSpectralTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     grad_updated::Bool
     hess_updated::Bool
     inv_hess_updated::Bool
-    hess_fact_updated::Bool
     hess_aux_updated::Bool
-    inv_hess_aux_updated::Bool
     sqrt_hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     s::Vector{T}
     V::Matrix{R}
@@ -47,9 +43,7 @@ mutable struct EpiNormSpectralTri{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     Vrzi::Matrix{R}
     Vmrzi::Matrix{R}
     cu::T
-    sumzi::Vector{T}
     umzzzi::Matrix{T}
-    zumziz::Matrix{T}
     Ah::Vector{T}
     Bh::Vector{T}
     inv_c::Vector{T}
@@ -90,9 +84,7 @@ function reset_data(cone::EpiNormSpectralTri)
             cone.grad_updated =
                 cone.hess_updated =
                     cone.inv_hess_updated =
-                        cone.hess_aux_updated =
-                            cone.inv_hess_aux_updated =
-                                cone.sqrt_hess_aux_updated = cone.hess_fact_updated = false
+                        cone.hess_aux_updated = cone.sqrt_hess_aux_updated = false
     )
 end
 
@@ -314,65 +306,7 @@ function hess_prod!(
     return prod
 end
 
-function update_inv_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
-    @assert !cone.inv_hess_aux_updated
-    @assert cone.grad_updated
-    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
-
-    return cone.inv_hess_aux_updated = true
-end
-
-function update_inv_hess(cone::EpiNormSpectralTri{T}) where {T}
-    @assert cone.grad_updated
-    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
-    if !isdefined(cone, :sumzi)
-        cone.sumzi = zeros(T, cone.d)
-        cone.zumziz = zeros(T, cone.d, cone.d)
-    end
-    u = cone.point[1]
-    s = cone.s
-    zeta = cone.zeta
-    zumziz = cone.zumziz
-
-    Zu = -cone.cu + sum(inv, u - z_i for z_i in zeta)
-
-    @. cone.sumzi = s / (u - zeta)
-
-    @inbounds for j in 1:(cone.d)
-        mu_j = cone.mu[j]
-        z_j = zeta[j]
-        for i in 1:(j - 1)
-            zumziz[i, j] = zumziz[j, i] = 2 * zeta[i] / (u + mu_j * s[i]) * z_j
-        end
-        zumziz[j, j] = z_j / (u - z_j) * z_j
-    end
-
-    V = cone.V
-    s1 = cone.s1
-    w1 = cone.w1
-    w2 = cone.w2
-    Hi = cone.inv_hess.data
-
-    # u, u
-    hiuu = Hi[1, 1] = u / Zu
-
-    # w, w
-    @views Hiww = Hi[2:end, 2:end]
-    eig_dot_kron!(Hiww, cone.zumziz, V, w1, w2, cone.w3, cone.rt2)
-
-    # u, w and w, w
-    rthiuu = sqrt(hiuu)
-    @. s1 = rthiuu * cone.sumzi
-    mul!(w2, V, Diagonal(s1))
-    mul!(w1, w2, V')
-    @views Hiuwvec = Hi[1, 2:end]
-    smat_to_svec!(Hiuwvec, w1, cone.rt2)
-    mul!(Hiww, Hiuwvec, Hiuwvec', true, u)
-    Hiuwvec .*= rthiuu
-
-    cone.inv_hess_updated = true
-    return cone.inv_hess
-end
+update_inv_hess(cone::EpiNormSpectralTri) = update_inv_hess_from_prod(cone)
 
 # in the eigenbasis V of W, X = Vᴴ Ẇ V, the Hessian is the norm cone kernel on the first
 # entry and the diagonal of X (see _norm_diag!) and weights each pair i ≠ j by
@@ -390,8 +324,9 @@ end
 # the pair weights √(1 / ((u - λᵢ) (u - λⱼ)) + 1 / ((u + λᵢ) (u + λⱼ))) above the diagonal,
 # and the roots' scales
 function update_sqrt_hess_aux(cone::EpiNormSpectralTri{T}) where {T}
-    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
     @assert !cone.sqrt_hess_aux_updated
+    @assert cone.grad_updated
+    cone.schur = _norm_inv_data!(cone, cone.s, cone.point[1])
     Ah = cone.Ah
     Bh = cone.Bh
     @inbounds for j in 1:(cone.d)

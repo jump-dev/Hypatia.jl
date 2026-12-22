@@ -186,11 +186,12 @@ function alloc_inv_hess!(cone::Cone{T}) where {T <: Real}
 end
 
 function reset_data(cone::Cone)
-    return (
-        cone.feas_updated =
-            cone.grad_updated =
-                cone.hess_updated = cone.inv_hess_updated = cone.hess_fact_updated = false
-    )
+    cone.feas_updated = cone.grad_updated = false
+    cone.hess_updated = cone.inv_hess_updated = false
+    if hasproperty(cone, :hess_fact_updated)
+        cone.hess_fact_updated = false
+    end
+    return
 end
 
 # decide whether to use sqrt oracles
@@ -434,8 +435,6 @@ function midrange(v::AbstractVector)
     return lo / 2 + hi / 2
 end
 
-update_hess_aux(cone::Cone) = nothing
-
 function update_use_hess_prod_slow(cone::Cone{T}) where {T <: Real}
     cone.hess_updated || update_hess(cone)
     @assert cone.hess_updated
@@ -469,6 +468,20 @@ function update_inv_hess(cone::Cone)
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
     update_hess_fact(cone)
     inv_fact!(cone.inv_hess.data, cone.hess_fact)
+    cone.inv_hess_updated = true
+    return cone.inv_hess
+end
+
+# fill the inverse Hessian from its products with the unit vectors
+function update_inv_hess_from_prod(cone::Cone{T}) where {T <: Real}
+    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    Hi = cone.inv_hess.data
+    e = zeros(T, dimension(cone))
+    for j in eachindex(e)
+        e[j] = 1
+        @views inv_hess_prod!(Hi[:, j], e, cone)
+        e[j] = 0
+    end
     cone.inv_hess_updated = true
     return cone.inv_hess
 end

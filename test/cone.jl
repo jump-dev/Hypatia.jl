@@ -218,7 +218,8 @@ function test_barrier(
     @test Cones.inv_hess(cone) * fd_hess_dir ≈ dir atol = tol rtol = tol
     prod_vec = zero(dir)
     @test Cones.hess_prod!(prod_vec, dir, cone) ≈ fd_hess_dir atol = tol rtol = tol
-    @test Cones.inv_hess_prod!(prod_vec, fd_hess_dir, cone) ≈ dir atol = tol rtol = tol
+    # a cone may only define its product for a direction of element type T
+    @test Cones.inv_hess_prod!(prod_vec, T.(fd_hess_dir), cone) ≈ dir atol = tol rtol = tol
 
     if Cones.use_dder3(cone)
         fd_third_dir = ForwardDiff.gradient(
@@ -708,6 +709,16 @@ function test_barrier(C::Type{Cones.PosSemidefTri{T, R}}) where {T, R}
     Random.seed!(1)
     point = rand_herm_near_boundary(dW, R)
     @test maximum(local_norm_errors(C(length(point)), barrier, point)) < 1e-6
+    # inv_hess does not need grad to be called first
+    invs = map((false, true)) do call_grad
+        cone = C(length(point))
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, point)
+        @test Cones.is_feas(cone)
+        call_grad && Cones.grad(cone)
+        return Matrix(Cones.inv_hess(cone))
+    end
+    @test invs[1] ≈ invs[2]
     return
 end
 
@@ -1419,6 +1430,8 @@ function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
     cone = C(α, dw)
     @test maximum(inv_hess_errors(cone, s -> barrier(s, β), point)) < 1e-6
     @test Cones.check_numerics(cone)
+    point = vcat(u0, T.(fill(sqrt(z * (1 - big(1e-7)) / dw), dw)))
+    @test local_norm_errors(cone, s -> barrier(s, β), point).dder3 < 1e-6
     return
 end
 
@@ -1951,6 +1964,14 @@ function test_oracles(C::Type{Cones.EpiRelEntropy{T}}) where {T}
         cone_big = Cones.EpiRelEntropy{BigFloat}(length(point))
         test_oracle_range(C(length(point)), cone_big, point, dir, oracles)
     end
+
+    # dder3 where w / z overflows
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[1 / 4, m, m])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.dder3(cone, T[1 / 4, 0, 0]) ≈ T[4, 4, -4]
     return
 end
 
@@ -1991,7 +2012,12 @@ function test_barrier(C::Type{Cones.EpiRelEntropy{T}}) where {T}
         return -log(u - sum(wi * log(wi / vi) for (vi, wi) in zip(v, w))) - sum(log, v) -
                sum(log, w)
     end
-    return test_barrier(C(5), barrier)
+    test_barrier(C(5), barrier)
+    # near the boundary
+    (v, w) = (T[1.5, 0.75], T[0.7, 1.3])
+    point = vcat(dot(w, log.(w ./ v)) + T(1e-7), v, w)
+    @test local_norm_errors(C(5), barrier, point).dder3 < 1e-6
+    return
 end
 
 show_time_alloc(C::Type{<:Cones.EpiRelEntropy}) = show_time_alloc(C(9))

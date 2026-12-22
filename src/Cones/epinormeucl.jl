@@ -41,13 +41,6 @@ end
 
 use_dual_barrier(::EpiNormEucl) = false
 
-function reset_data(cone::EpiNormEucl)
-    return (
-        cone.feas_updated =
-            cone.grad_updated = cone.hess_updated = cone.inv_hess_updated = false
-    )
-end
-
 use_sqrt_hess_oracles(::Int, cone::EpiNormEucl) = true
 
 get_nu(cone::EpiNormEucl) = 2
@@ -79,7 +72,6 @@ function is_dual_feas(cone::EpiNormEucl{T}) where {T}
     u = cone.dual_point[1]
 
     if u > eps(T)
-        w = view(cone.dual_point, 2:(cone.dim))
         @views dual_dist = abs2(u) - sum(abs2, cone.dual_point[2:end])
         return (dual_dist > 2 * eps(T))
     end
@@ -207,7 +199,6 @@ end
 
 function dder3(cone::EpiNormEucl, dir::AbstractVector)
     @assert cone.grad_updated
-    dim = cone.dim
     dder3 = cone.dder3
     point = cone.point
     u = point[1]

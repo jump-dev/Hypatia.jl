@@ -30,12 +30,9 @@ mutable struct EpiRelEntropy{T <: Real} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     inv_hess_aux_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, SparseMatrixCSC{T, Int}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
     lwv::Vector{T}
     tau::Vector{T}
@@ -68,8 +65,7 @@ function reset_data(cone::EpiRelEntropy)
         cone.feas_updated =
             cone.grad_updated =
                 cone.hess_updated =
-                    cone.inv_hess_updated =
-                        cone.inv_hess_aux_updated = cone.hess_fact_updated = false
+                    cone.inv_hess_updated = cone.inv_hess_aux_updated = false
     )
 end
 
@@ -336,25 +332,33 @@ function relent_pair_rhs(cone::EpiRelEntropy, arr::AbstractVecOrMat, j::Int, l::
     return (a, b)
 end
 
+# z' / z along dir = (du, dv, dw), for the slack z = u - Σ wᵢ log(wᵢ / vᵢ) and
+# z' = du + Σ ((wᵢ dvᵢ / vᵢ - dwᵢ) - log(wᵢ / vᵢ) dwᵢ); the inner difference is exactly zero for
+# a radial pair (dv, dw) = (v, w), the sum is compensated since its terms cancel near the
+# boundary, and halves cannot overflow
+function relent_rel_slack_dir(cone::EpiRelEntropy{T}, dir::AbstractVector) where {T <: Real}
+    pair_terms = cone.temp1
+    @inbounds for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
+        dw2 = dir[k] / 2
+        pair_terms[l] =
+            (cone.point[k] * (dir[i] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
+    end
+    return 2 * (relent_compensated_sum(T(dir[1] / 2), pair_terms) / cone.z)
+end
+
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
     @assert cone.grad_updated
-    z = cone.z
     scal = relent_diff_scales(cone)
     rt2 = sqrt(eltype(prod)(2))
-    pair_terms = cone.temp1
     @inbounds for j in axes(arr, 2)
+        dz_z = @views relent_rel_slack_dir(cone, arr[:, j])
         for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
             q = arr[i, j] / cone.point[i] / 2
             r = arr[k, j] / cone.point[k] / 2
-            w = cone.point[k]
-            # σ dv + τ dw times z / 2, grouped so that a radial pair (dv, dw) = (v, w)
-            # cancels exactly before the single division by z; halves cannot overflow
-            dw2 = arr[k, j] / 2
-            pair_terms[l] = (w * (arr[i, j] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
             prod[i, j] = rt2 * (q + r)
             prod[k, j] = 2 * scal[l] * (q - r)
         end
-        prod[1, j] = 2 * (relent_compensated_sum(arr[1, j] / 2, pair_terms) / z)
+        prod[1, j] = dz_z
     end
     return prod
 end
@@ -404,45 +408,25 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
     return prod
 end
 
+# with dᵢ = rᵢ / wᵢ - qᵢ / vᵢ along (p, q, r), the slack has z'' = -Σ wᵢ dᵢ²
 function dder3(cone::EpiRelEntropy, dir::AbstractVector)
     @assert cone.grad_updated
-    tau = cone.tau
     z = cone.z
-    v_idxs = cone.v_idxs
-    w_idxs = cone.w_idxs
-    @views v = cone.point[v_idxs]
-    @views w = cone.point[w_idxs]
-    u_dir = dir[1]
-    @views v_dir = dir[v_idxs]
-    @views w_dir = dir[w_idxs]
+    @views (v, w) = (cone.point[cone.v_idxs], cone.point[cone.w_idxs])
+    @views (v_dir, w_dir) = (dir[cone.v_idxs], dir[cone.w_idxs])
     dder3 = cone.dder3
-    @views v_dder3 = dder3[v_idxs]
-    @views w_dder3 = dder3[w_idxs]
-    wdw = cone.temp1
-    vdv = cone.temp2
+    @views (v_dder3, w_dder3) = (dder3[cone.v_idxs], dder3[cone.w_idxs])
 
-    i2z = inv(2 * z)
-    @. wdw = w_dir / w
-    @. vdv = v_dir / v
-    const0 = (u_dir + dot(w, vdv)) / z + dot(tau, w_dir)
-    const1 =
-        abs2(const0) +
-        sum(w[i] * abs2(vdv[i]) + w_dir[i] * (wdw[i] - 2 * vdv[i]) for i in eachindex(w)) /
-        (2 * z)
-    dder3[1] = const1 / z
+    c = relent_rel_slack_dir(cone, dir)
+    vdv = @. cone.temp1 = v_dir / v
+    wdw = @. cone.temp2 = w_dir / w
+    # square roots since w / z can overflow
+    rtz = sqrt(z)
+    c1 = abs2(c) + sum(abs2(sqrt(w[i]) / rtz * (wdw[i] - vdv[i])) for i in eachindex(w)) / 2
 
-    # v
-    v_dder3 .= const1
-    @. v_dder3 += (const0 + vdv) * vdv - i2z * wdw * w_dir
-    @. v_dder3 *= w
-    @. v_dder3 += (z * vdv - w_dir) * vdv + (-const0 + i2z * w_dir) * w_dir
-    @. v_dder3 /= v
-    @. v_dder3 /= z
-
-    # w
-    @. w_dder3 = const1 * tau
-    @. w_dder3 += ((const0 - w * vdv / z) / z + (inv(w) + i2z) * wdw) * wdw
-    @. w_dder3 += (-const0 + w_dir / z - vdv / 2) / z * vdv
+    dder3[1] = c1 / z
+    @. v_dder3 = w / v * ((c1 - (wdw - vdv) * (c + vdv)) / z) + abs2(vdv) / v
+    @. w_dder3 = c1 * cone.tau + (wdw - vdv) * (c + (wdw + vdv) / 2) / z + abs2(wdw) / w
 
     return dder3
 end

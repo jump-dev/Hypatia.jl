@@ -53,13 +53,6 @@ end
 
 use_dual_barrier(::PosSemidefTri) = false
 
-function reset_data(cone::PosSemidefTri)
-    return (
-        cone.feas_updated =
-            cone.grad_updated = cone.hess_updated = cone.inv_hess_updated = false
-    )
-end
-
 use_sqrt_hess_oracles(::Int, cone::PosSemidefTri) = true
 
 function setup_extra_data!(
@@ -109,7 +102,6 @@ function update_grad(cone::PosSemidefTri)
     inv_fact!(cone.inv_mat, cone.fact_mat)
     smat_to_svec!(cone.grad, cone.inv_mat, cone.rt2)
     cone.grad .*= -1
-    copytri!(cone.mat, 'U', true)
 
     cone.grad_updated = true
     return cone.grad
@@ -127,6 +119,7 @@ end
 function update_inv_hess(cone::PosSemidefTri)
     @assert is_feas(cone)
     isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    copytri!(cone.mat, 'U', true)
     symm_kron!(cone.inv_hess.data, cone.mat, cone.rt2)
     cone.inv_hess_updated = true
     return cone.inv_hess
