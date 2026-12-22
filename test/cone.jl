@@ -1964,6 +1964,14 @@ function test_oracles(C::Type{Cones.EpiRelEntropy{T}}) where {T}
         cone_big = Cones.EpiRelEntropy{BigFloat}(length(point))
         test_oracle_range(C(length(point)), cone_big, point, dir, oracles)
     end
+
+    # dder3 where w / z overflows
+    cone = C(3)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, T[1 / 4, m, m])
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    @test Cones.dder3(cone, T[1 / 4, 0, 0]) ≈ T[4, 4, -4]
     return
 end
 

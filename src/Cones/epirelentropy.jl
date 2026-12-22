@@ -332,17 +332,18 @@ function relent_pair_rhs(cone::EpiRelEntropy, arr::AbstractVecOrMat, j::Int, l::
     return (a, b)
 end
 
-# z' / z along dir for the slack z = u - Σ wᵢ log(wᵢ / vᵢ), where z' sums the terms σ dv + τ dw
-# grouped so that a radial pair (dv, dw) = (v, w) cancels exactly before the single division
-# by z, with compensation since the terms cancel near the boundary; halves cannot overflow
-function relent_rel_slack_dir(cone::EpiRelEntropy, dir::AbstractVector)
+# z' / z along dir = (du, dv, dw), for the slack z = u - Σ wᵢ log(wᵢ / vᵢ) and
+# z' = du + Σ ((wᵢ dvᵢ / vᵢ - dwᵢ) - log(wᵢ / vᵢ) dwᵢ); the inner difference is exactly zero for
+# a radial pair (dv, dw) = (v, w), the sum is compensated since its terms cancel near the
+# boundary, and halves cannot overflow
+function relent_rel_slack_dir(cone::EpiRelEntropy{T}, dir::AbstractVector) where {T <: Real}
     pair_terms = cone.temp1
     @inbounds for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
         dw2 = dir[k] / 2
         pair_terms[l] =
             (cone.point[k] * (dir[i] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
     end
-    return 2 * (relent_compensated_sum(dir[1] / 2, pair_terms) / cone.z)
+    return 2 * (relent_compensated_sum(T(dir[1] / 2), pair_terms) / cone.z)
 end
 
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
@@ -408,7 +409,7 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
 end
 
 # with dᵢ = rᵢ / wᵢ - qᵢ / vᵢ along (p, q, r), the slack has z'' = -Σ wᵢ dᵢ²
-function dder3(cone::EpiRelEntropy{T}, dir::AbstractVector{T}) where {T <: Real}
+function dder3(cone::EpiRelEntropy, dir::AbstractVector)
     @assert cone.grad_updated
     z = cone.z
     @views (v, w) = (cone.point[cone.v_idxs], cone.point[cone.w_idxs])
@@ -419,7 +420,9 @@ function dder3(cone::EpiRelEntropy{T}, dir::AbstractVector{T}) where {T <: Real}
     c = relent_rel_slack_dir(cone, dir)
     vdv = @. cone.temp1 = v_dir / v
     wdw = @. cone.temp2 = w_dir / w
-    c1 = abs2(c) + sum(w[i] / z * abs2(wdw[i] - vdv[i]) for i in eachindex(w)) / 2
+    # square roots since w / z can overflow
+    rtz = sqrt(z)
+    c1 = abs2(c) + sum(abs2(sqrt(w[i]) / rtz * (wdw[i] - vdv[i])) for i in eachindex(w)) / 2
 
     dder3[1] = c1 / z
     @. v_dder3 = w / v * ((c1 - (wdw - vdv) * (c + vdv)) / z) + abs2(vdv) / v
