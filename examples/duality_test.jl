@@ -1,6 +1,7 @@
 import Dualization
 
 function run_duality_test(conetype::Type{<:Hypatia.HypatiaCones{T}}) where {T}
+    Random.seed!(1)
     model = JuMP.GenericModel{T}(Hypatia.Optimizer{T})
     JuMP.@variable(model, t)
     conepars, x = initialize_cone(conetype)

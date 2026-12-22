@@ -16,8 +16,8 @@ insts["minimal"] = [
     ((1, 2, MatNegEntropyConj()),),
     ((1, 2, MatNegEntropyConjEigOrd()),),
     # tr negsqrtconj
-    ((1, 2, MatNegSqrtConj()),),
-    ((1, 2, MatNegSqrtConjDirect()),),
+    ((1, 2, MatNegSqrtConj()), nothing, (default_tol_relax = 10,)),
+    ((1, 2, MatNegSqrtConjDirect()), nothing, (default_tol_relax = 10,)),
     # tr negpower01conj
     ((1, 2, MatNegPower01Conj(0.3)),),
     ((1, 2, MatNegPower01ConjEigOrd(0.3)),),

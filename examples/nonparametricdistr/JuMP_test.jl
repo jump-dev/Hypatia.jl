@@ -38,7 +38,6 @@ insts["fast"] = [
     ((500, VecLogCone()),),
     ((200, VecNegLogEF()),),
     ((1000, VecNegEntropy()),),
-    ((200, VecNegLogEF()),),
     ((1000, VecNegPower01(0.3)),),
     ((1000, VecPower12(1.5)),),
 ]

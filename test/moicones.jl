@@ -19,6 +19,8 @@ import Hypatia
 import Hypatia.Cones
 
 function test_moi_cones(T::Type{<:Real})
+    Random.seed!(1)
+
     # MOI predefined cones
 
     @testset "PositiveSemidefiniteConeTriangle" begin
@@ -185,7 +187,6 @@ function test_moi_cones(T::Type{<:Real})
         for (psdsparseimpl, realtypes) in Cones.PSDSparseImplList
             (T <: realtypes) || continue
 
-            Random.seed!(1)
             side = 5
             (row_idxs, col_idxs, _) =
                 SparseArrays.findnz(tril!(SparseArrays.sprand(Bool, side, side, 0.3)) + I)
