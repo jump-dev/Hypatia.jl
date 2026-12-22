@@ -8,7 +8,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 function nearestpsd_insts(use_nat::Bool)
     return [
         [
-            (side, use_completable, false, use_nat, Cones.PSDSparseCholmod) for
+            (side, use_completable, false, use_nat, true) for
             side in vcat(30, 50:50:200, 300:100:800)
         ] # includes compile run
         for use_completable in (false, true)
