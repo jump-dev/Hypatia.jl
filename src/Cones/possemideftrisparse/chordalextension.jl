@@ -22,8 +22,9 @@ Returns the row and column indices of the extended pattern: the given elements f
 the given order, then the added elements. With the default minimum fill algorithm, a
 chordal pattern gains no elements.
 
-At the added elements, a point of the cone of sparse PSD matrices must be zero, and a
-point of its dual cone (`use_dual = true`), the PSD-completable matrices, must be free.
+At the added elements, use zeros for the cone of sparse PSD matrices, and new variables for
+its dual cone (`use_dual = true`), the PSD-completable matrices. An added element takes two
+entries of a complex cone.
 """
 function chordal_extension end
 

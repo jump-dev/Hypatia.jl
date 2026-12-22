@@ -64,18 +64,8 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         col_idxs::Vector{Int};
         use_dual::Bool = false,
     ) where {I <: PSDSparseImpl, T <: Real, R <: RealOrComplex{T}}
-        # check validity of inputs
+        check_pattern(side, row_idxs, col_idxs)
         num_nz = length(row_idxs)
-        @assert length(col_idxs) == num_nz
-        @assert allunique(zip(row_idxs, col_idxs)) # no repeated elements
-        diag_present = falses(side)
-        for (row_idx, col_idx) in zip(row_idxs, col_idxs)
-            @assert 1 <= col_idx <= row_idx <= side
-            if row_idx == col_idx
-                diag_present[row_idx] = true
-            end
-        end
-        @assert all(diag_present)
         cone = new{I, T, R}()
         if R <: Real
             cone.dim = num_nz
@@ -92,6 +82,21 @@ mutable struct PosSemidefTriSparse{I <: PSDSparseImpl, T <: Real, R <: RealOrCom
         cone.rt2 = sqrt(T(2))
         return cone
     end
+end
+
+# check that the elements are in the lower triangle, not repeated, and include the diagonal
+function check_pattern(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
+    @assert length(row_idxs) == length(col_idxs)
+    @assert allunique(zip(row_idxs, col_idxs))
+    diag_present = falses(side)
+    for (row_idx, col_idx) in zip(row_idxs, col_idxs)
+        @assert 1 <= col_idx <= row_idx <= side
+        if row_idx == col_idx
+            diag_present[row_idx] = true
+        end
+    end
+    @assert all(diag_present)
+    return
 end
 
 function reset_data(cone::PosSemidefTriSparse)

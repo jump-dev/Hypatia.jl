@@ -61,10 +61,12 @@ CurrentModule = Hypatia.Cones
 A sparse cone [`PosSemidefTriSparse`](@ref) has several implementations, compared in [Helpers for PosSemidefTriSparse](@ref).
 [`PSDSparseChordal`](@ref) needs a chordal sparsity pattern.
 A pattern that is not chordal can be extended to a chordal one with [`chordal_extension`](@ref), which requires loading [CliqueTrees.jl](https://github.com/AlgebraicJulia/CliqueTrees.jl).
-The constraint on the extended pattern is equivalent to the original one if, at the added elements:
+The constraint on the extended pattern is equivalent to the original one if the added elements are:
 
-  - for the sparse PSD cone, the point is zero,
-  - for the PSD-completable cone (`use_dual = true`), the point is free, so these elements need new variables. Fixing them to zero instead cuts off feasible points, so the solver may converge to a wrong optimal value without any warning.
+  - zero, for the sparse PSD cone,
+  - new variables, for the PSD-completable cone (`use_dual = true`).
+
+Exchanging the two can give a wrong optimal value without any warning.
 
 For example, a cycle of four vertices is not chordal, and its extension has one added element:
 
@@ -78,9 +80,15 @@ num_new = length(rows) - length(row_idxs)
 
 cone = Hypatia.PosSemidefTriSparseCone{Hypatia.Cones.PSDSparseChordal, Float64, Float64}
 # x is in svec format on the original pattern
-@constraint(model, vcat(x, zeros(num_new)) in cone(4, rows, cols)) # sparse PSD
+
+# for a sparse PSD matrix
+@constraint(model, vcat(x, zeros(num_new)) in cone(4, rows, cols))
+
+# or, for a PSD-completable matrix
 @variable(model, w[1:num_new])
-@constraint(model, vcat(x, w) in cone(4, rows, cols, true)) # PSD-completable
+@constraint(model, vcat(x, w) in cone(4, rows, cols, true))
 ```
+
+For a complex cone, each added element takes two entries, so it needs `2 * num_new` zeros or variables.
 
 The `alg` keyword selects another elimination ordering of CliqueTrees.jl, which may add fewer elements to a large pattern.

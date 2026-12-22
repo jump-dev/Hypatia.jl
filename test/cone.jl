@@ -434,18 +434,31 @@ function is_chordal(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
 end
 
 function test_chordal_extension()
-    # a cycle of k vertices gains k - 3 elements
+    # a cycle of k vertices, next to an isolated vertex, gains k - 3 elements
     for k in 3:8
-        row_idxs = vcat(1:k, 2:k, k)
-        col_idxs = vcat(1:k, 1:(k - 1), 1)
-        (rows, cols) = Cones.chordal_extension(k, row_idxs, col_idxs)
-        @test length(rows) == length(row_idxs) + max(k - 3, 0)
-        @test is_chordal(k, rows, cols)
+        row_idxs = vcat(1:(k + 1), 2:k, k)
+        col_idxs = vcat(1:(k + 1), 1:(k - 1), 1)
+        (rows, cols) = Cones.chordal_extension(k + 1, row_idxs, col_idxs)
+        @test length(rows) == length(row_idxs) + k - 3
+        @test is_chordal(k + 1, rows, cols)
+    end
+
+    # eliminating the middle vertex of a path first joins its ends
+    (row_idxs, col_idxs) = ([1, 2, 3, 2, 3], [1, 2, 3, 1, 2])
+    (rows, cols) = Cones.chordal_extension(3, row_idxs, col_idxs; alg = [2, 1, 3])
+    @test (rows, cols) == (vcat(row_idxs, 3), vcat(col_idxs, 1))
+
+    # an element in the upper triangle, a repeated element, and a missing diagonal element
+    for (row_idxs, col_idxs) in
+        (([1, 2, 1], [1, 2, 2]), ([1, 2, 2, 2], [1, 2, 1, 1]), ([1, 2], [1, 1]))
+        @test_throws AssertionError Cones.chordal_extension(2, row_idxs, col_idxs)
     end
 
     for side in [1, 2, 5, 10, 25], density in [0.1, 0.3, 0.6], _ in 1:5
         pattern = tril!(sprand(Bool, side, side, density) + I)
         (row_idxs, col_idxs, _) = findnz(pattern)
+        order = Random.randperm(length(row_idxs))
+        (row_idxs, col_idxs) = (row_idxs[order], col_idxs[order])
         (rows_in, cols_in) = (copy(row_idxs), copy(col_idxs))
         (rows, cols) = Cones.chordal_extension(side, row_idxs, col_idxs)
         num_nz = length(row_idxs)
@@ -454,9 +467,6 @@ function test_chordal_extension()
         @test all(rows .>= cols) && allunique(zip(rows, cols))
         @test is_chordal(side, rows, cols)
         @test (length(rows) == num_nz) == is_chordal(side, row_idxs, col_idxs)
-        # another elimination ordering also gives a chordal pattern
-        alg = CliqueTrees.AMF()
-        @test is_chordal(side, Cones.chordal_extension(side, row_idxs, col_idxs; alg)...)
         # the extended pattern gains no more elements
         @test Cones.chordal_extension(side, rows, cols) == (rows, cols)
     end

@@ -33,8 +33,8 @@ its adjoint and their inverses, each in one pass over the tree.
 $(TYPEDEF)
 
 Implementation for the sparse positive semidefinite cone [`PosSemidefTriSparse`](@ref) with
-a chordal sparsity pattern, with closed-form inverse Hessian and square root oracles. The
-symbolic pattern of a sparse Cholesky factor, including fill, is chordal.
+a chordal sparsity pattern, with closed-form inverse Hessian and square root oracles. For
+other patterns, see [`chordal_extension`](@ref).
 """
 struct PSDSparseChordal <: PSDSparseImpl end
 
@@ -133,11 +133,9 @@ function setup_extra_data!(
     if isnothing(tree)
         throw(
             ArgumentError(
-                "PSDSparseChordal needs a chordal sparsity pattern; use PSDSparseDense or " *
-                "PSDSparseCholmod, which take any pattern, or load CliqueTrees.jl and extend " *
-                "the pattern with `Cones.chordal_extension`, where the added elements must be " *
-                "zero for a sparse PSD matrix and are free for a PSD-completable matrix " *
-                "(`use_dual = true`)",
+                "PSDSparseChordal needs a chordal sparsity pattern; extend the pattern with " *
+                "`Cones.chordal_extension`, whose docstring says how to set the added " *
+                "elements, or use another implementation, such as PSDSparseDense",
             ),
         )
     end

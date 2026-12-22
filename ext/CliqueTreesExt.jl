@@ -21,11 +21,13 @@ function Cones.chordal_extension(
     col_idxs::Vector{Int};
     alg = CliqueTrees.MF(),
 )
+    Cones.check_pattern(side, row_idxs, col_idxs)
     pattern = sparse(row_idxs, col_idxs, true, side, side)
     (label, tree) = CliqueTrees.cliquetree(pattern .| pattern'; alg)
     present = Set(zip(row_idxs, col_idxs))
     (new_rows, new_cols) = (copy(row_idxs), copy(col_idxs))
-    for clique in tree, a in clique, b in clique
+    # each element is in the clique where one of its vertices is new
+    for clique in tree, a in CliqueTrees.residual(clique), b in clique
         (j, i) = minmax(label[a], label[b])
         if i != j && !((i, j) in present)
             push!(present, (i, j))
