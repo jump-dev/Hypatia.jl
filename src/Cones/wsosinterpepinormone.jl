@@ -34,42 +34,29 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     inv_hess_updated::Bool
     hess_prod_updated::Bool
     inv_hess_prod_updated::Bool
-    hess_fact_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
-    hess_fact_mat::Symmetric{T, Matrix{T}}
-    hess_fact::Factorization{T}
 
+    # for Λ(y) = P' * Diagonal(y) * P, the barrier is the sum over Ps of
+    # (R - 2) logdet(Λ(x₁)) - ∑ᵣ (logdet(Λ(x₁ + xᵣ)) + logdet(Λ(x₁ - xᵣ))), r = 2, ..., R;
+    # the terms are indexed as x₁, x₁ + x₂, x₁ - x₂, x₁ + x₃, ..., see signed_sums
+    Λ1::Vector{Matrix{T}}
     mats::Vector{Vector{Matrix{T}}}
     matfact::Vector{Vector{Cholesky{T, Matrix{T}}}}
-    ΛLi_Λ::Vector{Vector{Matrix{T}}}
-    Λ11::Vector{Matrix{T}}
-    tempΛ11::Vector{Matrix{T}}
+    # L \ P' for each term, where L is the Cholesky factor of Λ
+    ΛLiP::Vector{Vector{Matrix{T}}}
     tempLL::Vector{Matrix{T}}
     tempLU::Vector{Matrix{T}}
-    Λ11LiP::Vector{Matrix{T}}
-    PΛ11iP::Matrix{T}
+    tempU::Vector{T}
     tempUU::Matrix{T}
     tempUU2::Matrix{T}
-    tempURU2::Matrix{T}
-    # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
-    # P * inv(Λ)[1, 1] * P' = P * inv(Λ)[2, 2] * P'
-    PΛiP1::Matrix{T}
-    # for the (2, 2)-block pertaining to (lambda_1, lambda_i) being processed,
-    # P * inv(Λ)[2, 1] * P' = P * inv(Λ)[1, 2]' * P'
-    PΛiP2::Matrix{T}
-    ΛLiPs11::Vector{Vector{Matrix{T}}}
-    ΛLiPs12::Vector{Vector{Matrix{T}}}
-    ΛLiP_dir11::Vector{Vector{Matrix{T}}}
-    ΛLiP_dir12::Vector{Vector{Matrix{T}}}
-    ΛLiP_dir21::Vector{Vector{Matrix{T}}}
-    dder3_half::Vector{Vector{Matrix{T}}}
-    Λfact::Vector{Cholesky{T, Matrix{T}}}
-    hess_edge_blocks::Vector{Matrix{T}}
-    hess_diag_blocks::Vector{Matrix{T}}
-    hess_diag_facts::Vector{Factorization{T}}
+    # Hessian of each term with respect to its own argument (without the factor 2 - R)
+    hess_blocks::Vector{Matrix{T}}
     hess_diags::Vector{Matrix{T}}
+    hess_diag_facts::Vector{Factorization{T}}
+    hess_Diz::Matrix{T}
+    hess_schur::Matrix{T}
     hess_schur_fact::Factorization{T}
     point_views::Vector{SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}}
     Ps_order::Vector{Int}
@@ -99,34 +86,22 @@ function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}
     U = cone.U
     R = cone.R
     Ps = cone.Ps
-    K = length(Ps)
-    Ls = [size(Pk, 2) for Pk in cone.Ps]
-    cone.mats = [[zeros(T, L, L) for _ in 1:(R - 1)] for L in Ls]
-    # TODO preallocate better
-    cone.matfact = [[cholesky(hcat([one(T)])) for _ in 1:R] for _ in cone.Ps]
-    cone.hess_edge_blocks = [zeros(T, U, U) for _ in 1:(R - 1)]
-    cone.hess_diag_blocks = [zeros(T, U, U) for _ in 1:R]
-    cone.hess_diag_facts = Vector{Factorization{T}}(undef, R - 1)
-    cone.hess_diags = [zeros(T, U, U) for _ in 1:(R - 1)]
-    cone.ΛLi_Λ = [[zeros(T, L, L) for _ in 1:(R - 1)] for L in Ls]
-    cone.Λ11 = [zeros(T, L, L) for L in Ls]
-    cone.tempΛ11 = [zeros(T, L, L) for L in Ls]
+    J = 2 * R - 1
+    Ls = [size(Pk, 2) for Pk in Ps]
+    cone.Λ1 = [zeros(T, L, L) for L in Ls]
+    cone.mats = [[zeros(T, L, L) for _ in 1:J] for L in Ls]
+    cone.matfact = [Vector{Cholesky{T, Matrix{T}}}(undef, J) for _ in Ls]
+    cone.ΛLiP = [[zeros(T, L, U) for _ in 1:J] for L in Ls]
     cone.tempLL = [zeros(T, L, L) for L in Ls]
     cone.tempLU = [zeros(T, L, U) for L in Ls]
-    cone.Λ11LiP = [zeros(T, L, U) for L in Ls]
-    cone.PΛ11iP = zeros(T, U, U)
+    cone.tempU = zeros(T, U)
     cone.tempUU = zeros(T, U, U)
     cone.tempUU2 = zeros(T, U, U)
-    cone.tempURU2 = zeros(T, U * (R - 1), U)
-    cone.PΛiP1 = zeros(T, U, U)
-    cone.PΛiP2 = zeros(T, U, U)
-    cone.ΛLiPs11 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.ΛLiPs12 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.ΛLiP_dir11 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.ΛLiP_dir12 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.ΛLiP_dir21 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.dder3_half = [[zeros(T, 2 * L, 2 * U) for _ in 1:(R - 1)] for L in Ls]
-    cone.Λfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
+    cone.hess_blocks = [zeros(T, U, U) for _ in 1:J]
+    cone.hess_diags = [zeros(T, U, U) for _ in 1:(R - 1)]
+    cone.hess_diag_facts = Vector{Factorization{T}}(undef, R - 1)
+    cone.hess_Diz = zeros(T, U * (R - 1), U)
+    cone.hess_schur = zeros(T, U, U)
     cone.point_views = [view(cone.point, block_idxs(U, i)) for i in 1:R]
     # check feasibility for the smallest Ps first
     cone.Ps_order = sortperm(Ls)
@@ -139,8 +114,7 @@ function reset_data(cone::WSOSInterpEpiNormOne)
             cone.grad_updated =
                 cone.hess_updated =
                     cone.inv_hess_updated =
-                        cone.hess_fact_updated =
-                            cone.hess_prod_updated = cone.inv_hess_prod_updated = false
+                        cone.hess_prod_updated = cone.inv_hess_prod_updated = false
     )
 end
 
@@ -150,54 +124,40 @@ function set_initial_point!(arr::AbstractVector, cone::WSOSInterpEpiNormOne)
     return arr
 end
 
+# indices and signs of the terms at x₁ + xᵣ and x₁ - xᵣ
+signed_sums(r::Int) = ((2 * r - 2, 1), (2 * r - 1, -1))
+
 function update_feas(cone::WSOSInterpEpiNormOne)
     @assert !cone.feas_updated
-    R = cone.R
-    Λfact = cone.Λfact
-    point_views = cone.point_views
+    cone.feas_updated = true
+    cone.is_feas = false
 
-    cone.is_feas = true
     @inbounds for k in cone.Ps_order
         Pk = cone.Ps[k]
-        Λ11j = cone.Λ11[k]
-        tempΛ11j = cone.tempΛ11[k]
-        LLk = cone.tempLL[k]
+        Λ1 = cone.Λ1[k]
+        Λr = cone.tempLL[k]
         LUk = cone.tempLU[k]
-        ΛLi_Λ = cone.ΛLi_Λ[k]
         matsk = cone.mats[k]
         factk = cone.matfact[k]
 
-        # first lambda
-        @. LUk = Pk' * point_views[1]'
-        mul!(tempΛ11j, LUk, Pk)
-        copyto!(Λ11j, tempΛ11j)
-        Λfact[k] = cholesky!(Symmetric(tempΛ11j, :U), check = false)
-        if !isposdef(Λfact[k])
-            cone.is_feas = false
-            break
-        end
+        @. LUk = Pk' * cone.point_views[1]'
+        mul!(Λ1, LUk, Pk)
+        copyto!(matsk[1], Λ1)
+        factk[1] = cholesky!(Symmetric(matsk[1], :L), check = false)
+        isposdef(factk[1]) || return false
 
-        for r in 2:R
-            r1 = r - 1
-            matr = matsk[r1]
-            @. LUk = Pk' * point_views[r]'
-            mul!(LLk, LUk, Pk)
-
-            ldiv!(ΛLi_Λ[r1], Λfact[k].L, LLk)
-            copyto!(matr, Λ11j)
-            mul!(matr, ΛLi_Λ[r1]', ΛLi_Λ[r1], -1, 1)
-
-            factk[r1] = cholesky!(Symmetric(matr, :U), check = false)
-            if !isposdef(factk[r1])
-                cone.is_feas = false
-                cone.feas_updated = true
-                return cone.is_feas
+        for r in 2:(cone.R)
+            @. LUk = Pk' * cone.point_views[r]'
+            mul!(Λr, LUk, Pk)
+            for (j, s) in signed_sums(r)
+                @. matsk[j] = Λ1 + s * Λr
+                factk[j] = cholesky!(Symmetric(matsk[j], :L), check = false)
+                isposdef(factk[j]) || return false
             end
         end
     end
 
-    cone.feas_updated = true
-    return cone.is_feas
+    return cone.is_feas = true
 end
 
 function is_dual_feas(cone::WSOSInterpEpiNormOne{T}) where {T}
@@ -210,35 +170,25 @@ function update_grad(cone::WSOSInterpEpiNormOne)
     @assert cone.is_feas
     U = cone.U
     R = cone.R
-    Λfact = cone.Λfact
-    matfact = cone.matfact
     grad = cone.grad
     grad .= 0
 
     @inbounds for k in eachindex(cone.Ps)
         Pk = cone.Ps[k]
-        Λ11LiP = cone.Λ11LiP[k]
-        ΛLi_Λ = cone.ΛLi_Λ[k]
+        ΛLiP = cone.ΛLiP[k]
         factk = cone.matfact[k]
-        ΛLiPs11 = cone.ΛLiPs11[k]
-        ΛLiPs12 = cone.ΛLiPs12[k]
 
-        # prep ΛLiPs
-        ldiv!(Λ11LiP, cone.Λfact[k].L, Pk')
-
-        for r in 1:(R - 1)
-            mul!(ΛLiPs12[r], ΛLi_Λ[r]', Λ11LiP, -1, false)
-            ldiv!(factk[r].L, ΛLiPs12[r])
-            ldiv!(ΛLiPs11[r], factk[r].L, Pk')
+        ldiv!(ΛLiP[1], factk[1].L, Pk')
+        @views for u in 1:U
+            grad[u] += (R - 2) * sum(abs2, ΛLiP[1][:, u])
         end
 
-        @views for u in 1:U
-            grad[u] -= sum(abs2, Λ11LiP[:, u]) * R
-            idx = u + U
-            for r in 1:(R - 1)
-                grad[u] -= 2 * sum(abs2, ΛLiPs12[r][:, u])
-                grad[idx] -= 2 * dot(ΛLiPs12[r][:, u], ΛLiPs11[r][:, u])
-                idx += U
+        for r in 2:R, (j, s) in signed_sums(r)
+            ldiv!(ΛLiP[j], factk[j].L, Pk')
+            @views for u in 1:U
+                g = sum(abs2, ΛLiP[j][:, u])
+                grad[u] -= g
+                grad[(r - 1) * U + u] -= s * g
             end
         end
     end
@@ -252,14 +202,18 @@ function update_hess(cone::WSOSInterpEpiNormOne)
     isdefined(cone, :hess) || alloc_hess!(cone)
     H = cone.hess.data
     U = cone.U
+    R = cone.R
+    blocks = cone.hess_blocks
     H .= 0
 
-    @. @views H[1:U, 1:U] = cone.hess_diag_blocks[1]
-    @inbounds for r in 1:(cone.R - 1)
-        idxs = block_idxs(U, r + 1)
-        LinearAlgebra.copytri!(cone.hess_edge_blocks[r], 'U')
-        @. @views H[1:U, idxs] = cone.hess_edge_blocks[r]
-        @. @views H[idxs, idxs] = cone.hess_diag_blocks[r + 1]
+    @views H11 = H[1:U, 1:U]
+    @. H11 = (2 - R) * blocks[1]
+    @inbounds for r in 2:R
+        (Hp, Hm) = (blocks[2 * r - 2], blocks[2 * r - 1])
+        idxs = block_idxs(U, r)
+        @. H11 += Hp + Hm
+        @. @views H[1:U, idxs] = Hp - Hm
+        @. @views H[idxs, idxs] = Hp + Hm
     end
 
     cone.hess_updated = true
@@ -269,49 +223,21 @@ end
 function update_hess_prod(cone::WSOSInterpEpiNormOne)
     @assert cone.grad_updated
     U = cone.U
-    R = cone.R
-    R2 = R - 2
-    diag_blocks = cone.hess_diag_blocks
-    edge_blocks = cone.hess_edge_blocks
+    UU = cone.tempUU
 
-    @inbounds for r in 1:(R - 1)
-        diag_blocks[r] .= 0
-        edge_blocks[r] .= 0
-    end
-    diag_blocks[R] .= 0
-
-    # each (k, r) pair of blocks is added to the Hessian blocks as soon as it
-    # is formed, so all pairs share the same U x U buffers
-    PΛ11iP = cone.PΛ11iP
-    PΛiP1 = cone.PΛiP1
-    PΛiP2 = cone.PΛiP2
-    @inbounds for k in eachindex(cone.Ps)
-        Λ11LiP = cone.Λ11LiP[k]
-        ΛLiPs11 = cone.ΛLiPs11[k]
-        ΛLiPs12 = cone.ΛLiPs12[k]
-
-        # P * inv(Λ_11) * P' for (1, 1) hessian block and adding to PΛiP1
-        mul!(PΛ11iP, Λ11LiP', Λ11LiP)
-        for r in 1:(R - 1)
-            mul!(PΛiP2, ΛLiPs12[r]', ΛLiPs11[r])
-            mul!(PΛiP1, ΛLiPs12[r]', ΛLiPs12[r])
-            @. PΛiP1 += PΛ11iP
-            for j in 1:U, i in 1:j
-                ij1 = PΛiP1[i, j]
-                ij2 = PΛiP2[i, j]
-                uu = 2 * (abs2(ij1) + abs2(ij2))
-                diag_blocks[1][i, j] += uu
-                diag_blocks[r + 1][i, j] += uu
-                edge_blocks[r][i, j] += 4 * (ij1 * ij2)
+    @inbounds for (j, Hj) in enumerate(cone.hess_blocks)
+        Hj .= 0
+        for k in eachindex(cone.Ps)
+            outer_prod!(cone.ΛLiP[k][j], UU, true, false)
+            for i2 in 1:U, i1 in 1:i2
+                Hj[i1, i2] += abs2(UU[i1, i2])
             end
         end
-        for j in 1:U, i in 1:j
-            diag_blocks[1][i, j] -= abs2(PΛ11iP[i, j]) * R2
-        end
+        copytri!(Hj, 'U')
     end
 
     cone.hess_prod_updated = true
-    return prod
+    return
 end
 
 function hess_prod!(
@@ -319,61 +245,78 @@ function hess_prod!(
     arr::AbstractVecOrMat,
     cone::WSOSInterpEpiNormOne,
 )
-    if !cone.hess_prod_updated
-        update_hess_prod(cone)
-    end
+    cone.hess_prod_updated || update_hess_prod(cone)
     U = cone.U
     R = cone.R
-    prod .= 0
-    diag_blocks = cone.hess_diag_blocks
+    blocks = cone.hess_blocks
 
-    @views mul!(prod[1:U, :], Symmetric(diag_blocks[1], :U), arr[1:U, :])
-    @inbounds @views for r in 1:(R - 1)
-        idxs = block_idxs(U, r + 1)
-        edge_r = Symmetric(cone.hess_edge_blocks[r], :U)
-        arr_r = arr[idxs, :]
-        mul!(prod[1:U, :], edge_r, arr_r, true, true)
-        mul!(prod[idxs, :], edge_r, arr[1:U, :])
-        mul!(prod[idxs, :], Symmetric(diag_blocks[r + 1], :U), arr_r, true, true)
+    # at most U columns at a time, to use the U x U buffers
+    @inbounds @views for cols in Iterators.partition(axes(arr, 2), U)
+        arr_s = cone.tempUU[:, 1:length(cols)]
+        prod_m = cone.tempUU2[:, 1:length(cols)]
+        arr_1 = arr[1:U, cols]
+        prod_1 = prod[1:U, cols]
+        mul!(prod_1, blocks[1], arr_1, 2 - R, false)
+        for r in 2:R
+            arr_r = arr[block_idxs(U, r), cols]
+            prod_r = prod[block_idxs(U, r), cols]
+            @. arr_s = arr_1 + arr_r
+            mul!(prod_r, blocks[2 * r - 2], arr_s)
+            @. arr_s = arr_1 - arr_r
+            mul!(prod_m, blocks[2 * r - 1], arr_s)
+            @. prod_1 += prod_r + prod_m
+            prod_r .-= prod_m
+        end
     end
 
     return prod
 end
 
-function update_inv_hess_prod(cone::WSOSInterpEpiNormOne{T}) where {T}
-    if !cone.hess_prod_updated
-        update_hess_prod(cone)
-    end
+# for the Hessian blocks Hp at x₁ + xᵣ and Hm at x₁ - xᵣ, eliminating xᵣ leaves
+# Hp + Hm - (Hp - Hm) (Hp + Hm)⁻¹ (Hp - Hm) = 4 Hp (Hp + Hm)⁻¹ Hm in the Schur complement;
+# the left side cancels near the boundary, where one block can be much larger than the other.
+# Each of these R - 1 terms is at least the block at x₁ (in the semidefinite order), so
+# subtracting R - 2 times that block leaves at least 1 / (R - 1) of their sum
+function update_inv_hess_prod(cone::WSOSInterpEpiNormOne)
+    cone.hess_prod_updated || update_hess_prod(cone)
     U = cone.U
     R = cone.R
+    blocks = cone.hess_blocks
+    UU = cone.tempUU
     schur = cone.tempUU2
-    diag_facts = cone.hess_diag_facts
-    diag_blocks = cone.hess_diag_blocks
-    Diz = cone.tempURU2
-    schur_backup = cone.tempUU
 
-    copyto!(schur, diag_blocks[1])
-
+    @. schur = (2 - R) * blocks[1]
     @inbounds for r in 2:R
-        r1 = r - 1
-        diag_facts[r1] = posdef_fact_copy!(
-            Symmetric(cone.hess_diags[r1], :U),
-            Symmetric(diag_blocks[r], :U),
-            false,
-        )
-
-        z = cone.hess_edge_blocks[r1]
-        LinearAlgebra.copytri!(z, 'U')
-        @views Dizi = Diz[block_idxs(U, r1), :]
-        ldiv!(Dizi, diag_facts[r1], z)
-        mul!(schur, z', Dizi, -1, true)
+        (Hp, Hm) = (blocks[2 * r - 2], blocks[2 * r - 1])
+        @. UU = Hp + Hm
+        fact =
+            cone.hess_diag_facts[r - 1] = posdef_fact_copy!(
+                Symmetric(cone.hess_diags[r - 1], :U),
+                Symmetric(UU, :U),
+                false,
+            )
+        @views Diz = cone.hess_Diz[block_idxs(U, r - 1), :]
+        ldiv!(Diz, fact, Hm)
+        mul!(schur, Hp, Diz, 4, true)
+        # (Hp + Hm)⁻¹ (Hp - Hm) = I - 2 (Hp + Hm)⁻¹ Hm
+        Diz .*= -2
+        @views Diz[diagind(Diz)] .+= 1
     end
 
     cone.hess_schur_fact =
-        posdef_fact_copy!(Symmetric(schur_backup, :U), Symmetric(schur, :U), false)
+        posdef_fact_copy!(Symmetric(cone.hess_schur, :U), Symmetric(schur, :U), false)
 
     cone.inv_hess_prod_updated = true
     return
+end
+
+function update_inv_hess(cone::WSOSInterpEpiNormOne)
+    isdefined(cone, :inv_hess) || alloc_inv_hess!(cone)
+    Hi = cone.inv_hess.data
+    copyto!(Hi, I)
+    inv_hess_prod!(Hi, Hi, cone) # works in place
+    cone.inv_hess_updated = true
+    return cone.inv_hess
 end
 
 function inv_hess_prod!(
@@ -381,27 +324,68 @@ function inv_hess_prod!(
     arr::AbstractVecOrMat,
     cone::WSOSInterpEpiNormOne,
 )
-    if !cone.inv_hess_prod_updated
-        update_inv_hess_prod(cone)
-    end
+    cone.inv_hess_prod_updated || update_inv_hess_prod(cone)
     U = cone.U
-    R = cone.R
-    Diz = cone.tempURU2
-    s_fact = cone.hess_schur_fact
+    Diz = cone.hess_Diz
+    copyto!(prod, arr)
 
-    @inbounds for r in 2:R
-        idxs = block_idxs(U, r)
-        @views ldiv!(prod[idxs, :], cone.hess_diag_facts[r - 1], arr[idxs, :])
-    end
-    # prod += u * inv(schur) * u' * arr
     @inbounds @views begin
-        p1 = prod[1:U, :]
-        copyto!(p1, arr[1:U, :])
-        for r in 2:R
-            mul!(p1, cone.hess_edge_blocks[r - 1], prod[block_idxs(U, r), :], -1, true)
+        prod_1 = prod[1:U, :]
+        prod_2 = prod[(U + 1):end, :]
+        mul!(prod_1, Diz', prod_2, -1, true)
+        ldiv!(cone.hess_schur_fact, prod_1)
+        for r in 2:(cone.R)
+            ldiv!(cone.hess_diag_facts[r - 1], prod[block_idxs(U, r), :])
         end
-        ldiv!(s_fact, p1)
-        mul!(prod[(U + 1):end, :], Diz, p1, -1, true)
+        mul!(prod_2, Diz, prod_1, -1, true)
+    end
+
+    return prod
+end
+
+# the roots use the factorizations of the inverse Hessian product, so that they agree with it
+# near the boundary, where the Hessian is too ill-conditioned for two factorizations to agree
+function use_sqrt_hess_oracles(::Int, cone::WSOSInterpEpiNormOne)
+    cone.inv_hess_prod_updated || update_inv_hess_prod(cone)
+    return cone.hess_schur_fact isa Cholesky &&
+           all(fact -> fact isa Cholesky, cone.hess_diag_facts)
+end
+
+function sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::WSOSInterpEpiNormOne,
+)
+    @assert cone.inv_hess_prod_updated
+    U = cone.U
+    copyto!(prod, arr)
+
+    @inbounds @views begin
+        mul!(prod[(U + 1):end, :], cone.hess_Diz, arr[1:U, :], true, true)
+        lmul!(cone.hess_schur_fact.U, prod[1:U, :])
+        for r in 2:(cone.R)
+            lmul!(cone.hess_diag_facts[r - 1].U, prod[block_idxs(U, r), :])
+        end
+    end
+
+    return prod
+end
+
+function inv_sqrt_hess_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::WSOSInterpEpiNormOne,
+)
+    @assert cone.inv_hess_prod_updated
+    U = cone.U
+    copyto!(prod, arr)
+
+    @inbounds @views begin
+        mul!(prod[1:U, :], cone.hess_Diz', arr[(U + 1):end, :], -1, true)
+        ldiv!(cone.hess_schur_fact.U', prod[1:U, :])
+        for r in 2:(cone.R)
+            ldiv!(cone.hess_diag_facts[r - 1].U', prod[block_idxs(U, r), :])
+        end
     end
 
     return prod
@@ -409,90 +393,30 @@ end
 
 function dder3(cone::WSOSInterpEpiNormOne, dir::AbstractVector)
     @assert cone.grad_updated
+    U = cone.U
+    R = cone.R
+    dir_s = cone.tempU
     dder3 = cone.dder3
     dder3 .= 0
-    R = cone.R
-    U = cone.U
+    @views dir_1 = dir[1:U]
 
-    # TODO refactor with other WSOS cones
     @inbounds for k in eachindex(cone.Ps)
-        Pk = cone.Ps[k]
         LUk = cone.tempLU[k]
         LLk = cone.tempLL[k]
-        ΛFLPk = cone.Λ11LiP[k]
+        ΛLiP = cone.ΛLiP[k]
 
-        @views mul!(LUk, ΛFLPk, Diagonal(dir[1:U]))
-        mul!(LLk, LUk, ΛFLPk')
-        mul!(LUk, Hermitian(LLk), ΛFLPk)
+        partial_lambda!(LUk, dir_1, LLk, ΛLiP[1])
         @views for u in 1:U
-            dder3[u] += sum(abs2, LUk[:, u])
-        end
-    end
-    @. dder3[1:U] *= 2 - R
-
-    @inbounds for k in eachindex(cone.Ps)
-        L = size(cone.Ps[k], 2)
-        ΛLiPs11 = cone.ΛLiPs11[k]
-        ΛLiPs12 = cone.ΛLiPs12[k]
-        Λ11LiP = cone.Λ11LiP[k]
-        LUk = cone.tempLU[k]
-        ΛLiP_dir11 = cone.ΛLiP_dir11[k]
-        ΛLiP_dir12 = cone.ΛLiP_dir12[k]
-        ΛLiP_dir21 = cone.ΛLiP_dir21[k]
-        dder3_half = cone.dder3_half[k]
-        LLk = cone.tempLL[k]
-
-        @views ΛLiP_dir22 = mul!(LUk, Λ11LiP, Diagonal(dir[1:U]))
-        @views for r in 2:R
-            D = Diagonal(dir[block_idxs(U, r)])
-            mul!(ΛLiP_dir11[r - 1], ΛLiPs11[r - 1], Diagonal(dir[1:U]))
-            mul!(ΛLiP_dir11[r - 1], ΛLiPs12[r - 1], D, true, true)
-            mul!(ΛLiP_dir12[r - 1], ΛLiPs11[r - 1], D)
-            mul!(ΛLiP_dir12[r - 1], ΛLiPs12[r - 1], Diagonal(dir[1:U]), true, true)
-            mul!(ΛLiP_dir21[r - 1], Λ11LiP, D)
+            dder3[u] -= (R - 2) * sum(abs2, LUk[:, u])
         end
 
-        @views for s in 1:(R - 1)
-            mul!(LLk, ΛLiP_dir11[s], ΛLiPs12[s]')
-            mul!(dder3_half[s][1:L, 1:U], LLk, ΛLiPs12[s])
-            mul!(dder3_half[s][1:L, (U + 1):(2 * U)], LLk, ΛLiPs11[s])
-
-            mul!(LLk, ΛLiP_dir12[s], ΛLiPs12[s]')
-            mul!(dder3_half[s][1:L, 1:U], LLk, ΛLiPs11[s], true, true)
-            mul!(dder3_half[s][1:L, (U + 1):(2 * U)], LLk, ΛLiPs12[s], true, true)
-
-            mul!(LLk, ΛLiP_dir21[s], ΛLiPs12[s]')
-            mul!(dder3_half[s][(L + 1):(2 * L), 1:U], LLk, ΛLiPs12[s])
-            mul!(dder3_half[s][(L + 1):(2 * L), (U + 1):(2 * U)], LLk, ΛLiPs11[s])
-
-            mul!(LLk, ΛLiP_dir22, ΛLiPs12[s]')
-            mul!(dder3_half[s][(L + 1):(2 * L), 1:U], LLk, ΛLiPs11[s], true, true)
-            mul!(
-                dder3_half[s][(L + 1):(2 * L), (U + 1):(2 * U)],
-                LLk,
-                ΛLiPs12[s],
-                true,
-                true,
-            )
-
-            mul!(LLk, ΛLiP_dir11[s], Λ11LiP')
-            mul!(dder3_half[s][1:L, 1:U], LLk, Λ11LiP, true, true)
-            mul!(LLk, ΛLiP_dir12[s], Λ11LiP')
-            mul!(dder3_half[s][1:L, (U + 1):(2 * U)], LLk, Λ11LiP, true, true)
-            mul!(LLk, ΛLiP_dir21[s], Λ11LiP')
-            mul!(dder3_half[s][(L + 1):(2 * L), 1:U], LLk, Λ11LiP, true, true)
-        end
-        mul!(LLk, ΛLiP_dir22, Λ11LiP')
-        mul!(LUk, LLk, Λ11LiP)
-
-        idx = U + 1
-        @views for s in 1:(R - 1)
-            @. dder3_half[s][(L + 1):(2 * L), (U + 1):(2 * U)] += LUk
-            for u in 1:U
-                dder3[u] += sum(abs2, dder3_half[s][:, u])
-                dder3[u] += sum(abs2, dder3_half[s][:, U + u])
-                dder3[idx] += 2 * dot(dder3_half[s][:, U + u], dder3_half[s][:, u])
-                idx += 1
+        for r in 2:R, (j, s) in signed_sums(r)
+            @views @. dir_s = dir_1 + s * dir[block_idxs(U, r)]
+            partial_lambda!(LUk, dir_s, LLk, ΛLiP[j])
+            @views for u in 1:U
+                d = sum(abs2, LUk[:, u])
+                dder3[u] += d
+                dder3[(r - 1) * U + u] += s * d
             end
         end
     end

@@ -2303,7 +2303,8 @@ function test_oracles(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
     Cones.grad(cone)
     prod_vec = zero(point)
     Cones.hess_prod!(prod_vec, point, cone)
-    cone.hess_diag_blocks[2] .*= -1
+    cone.hess_blocks[2] .*= -1
+    cone.hess_blocks[3] .*= -1
     Cones.inv_hess_prod!(prod_vec, point, cone)
     @test !isa(cone.hess_diag_facts[1], Cholesky)
     @test Cones.hess_prod!(zero(point), prod_vec, cone) ≈ point
