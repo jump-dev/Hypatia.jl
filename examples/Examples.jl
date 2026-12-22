@@ -68,6 +68,7 @@ const JuMP_examples = [
     "matrixcompletion",
     "matrixquadratic",
     "matrixregression",
+    "maxcut",
     "maxvolume",
     "nearestcorrelation",
     "nearestpolymat",
