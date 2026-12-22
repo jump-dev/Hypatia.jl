@@ -82,17 +82,12 @@ function test_extra(inst::ConvexityParameterJuMP{T}, model::JuMP.Model) where {T
 end
 
 # construct domain inequalities for SumOfSquares models from Hypatia domains
-bss() = SAS.FullSpace()
-
 function get_domain_inequalities(dom::PolyUtils.BoxDomain, x)
-    box = bss()
-    for (xi, ui, li) in zip(x, dom.u, dom.l)
-        SAS.add_inequality!(box, (-xi + ui) * (xi - li))
-    end
-    return box
+    ineqs = [(ui - xi) * (xi - li) for (xi, ui, li) in zip(x, dom.u, dom.l)]
+    return SAS.basic_semialgebraic_set(SAS.FullSpace(), ineqs)
 end
 
-get_domain_inequalities(dom::PolyUtils.FreeDomain, x) = bss()
+get_domain_inequalities(dom::PolyUtils.FreeDomain, x) = SAS.FullSpace()
 
 convexityparameter_data = Dict(
     :poly1 => (x -> (x[1] + 1)^2 * (x[1] - 1)^2),

@@ -55,15 +55,6 @@ function Hypatia.inv_prod(
     copyto!(x, b)
     HSL.ma57_solve!(cache.ma57, x, cache.work)
 
-    # info we could print
-    # ma57.info.backward_error1
-    # ma57.info.backward_error2
-    # ma57.info.matrix_inf_norm
-    # ma57.info.scaled_residuals
-    # ma57.info.cond1
-    # ma57.info.cond2
-    # ma57.info.error_inf_norm
-
     return x
 end
 

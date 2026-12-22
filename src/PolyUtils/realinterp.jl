@@ -99,20 +99,11 @@ function interp_box(
 ) where {T <: Real}
     (U, pts, P0, P0sub, V, w) = interp_box(T, n, d, calc_V, get_quadr)
 
-    # TODO refactor/cleanup below
     # scale and shift points, get WSOS matrices
-    pscale = [
-        T(0.5) *
-        (dom.u[mod(j - 1, dimension(dom)) + 1] - dom.l[mod(j - 1, dimension(dom)) + 1])
-        for j in 1:n
-    ]
-    pshift = [
-        T(0.5) *
-        (dom.u[mod(j - 1, dimension(dom)) + 1] + dom.l[mod(j - 1, dimension(dom)) + 1])
-        for j in 1:n
-    ]
+    pscale = (dom.u - dom.l) / 2
+    pshift = (dom.u + dom.l) / 2
     @views Wtsfun = (j -> sqrt.(1 .- abs2.(pts[:, j])) * pscale[j])
-    PWts = Matrix{T}[Wtsfun(j) .* P0sub for j in 1:dimension(dom)]
+    PWts = Matrix{T}[Wtsfun(j) .* P0sub for j in 1:n]
     trpts = pts .* pscale' .+ pshift'
 
     return (U = U, pts = trpts, Ps = Matrix{T}[P0, PWts...], V = V, w = w)
@@ -336,11 +327,8 @@ function choose_interp_pts(cand_pts::Matrix{T}, d::Int, get_quadr::Bool) where {
 
     V = make_chebyshev_vandermonde(cand_pts, 2d)
 
-    if !get_quadr && size(cand_pts, 1) == U && U > 35_000
-        # large matrix and don't need to perform QR procedure, so don't
-        # TODO this is hacky; later the interpolate function and functions it
-        # calls should take options (and have better defaults) for whether to
-        # perform the QR or not
+    if !get_quadr && size(cand_pts, 1) == U
+        # all points are kept, so the QR factorization is not needed
         return (V, 1:U, T[])
     end
 
@@ -353,7 +341,7 @@ function choose_interp_pts(cand_pts::Matrix{T}, d::Int, get_quadr::Bool) where {
         m = zeros(T, U)
         for (col, xp) in enumerate(n_deg_exponents(n, 2d))
             if all(iseven, xp)
-                @inbounds m[col] = prod(2 / (1 - xp[j]^2) for j in 1:n)
+                @inbounds m[col] = prod(T(2) / (1 - xp[j]^2) for j in 1:n)
             end
         end
         Qtm = F.Q' * m
