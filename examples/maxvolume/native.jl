@@ -7,7 +7,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 #=
 find the maximum volume box with edges parallel to the axes and opposite corners at
-the origin and x, where x satisfies linear equalities
+the origin and x >= 0, where x satisfies linear equalities
 =#
 
 struct MaxVolumeNative{T <: Real} <: ExampleInstanceNative{T}

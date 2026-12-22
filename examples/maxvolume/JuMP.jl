@@ -7,7 +7,7 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 #=
 find the maximum volume box with edges parallel to the axes and opposite corners at
-the origin and x, where x is in a polyhedron or an ellipsoid defined with l_1 and
+the origin and x >= 0, where x is in a polyhedron or an ellipsoid defined with l_1 and
 l_infty, or l_2, ball constraints
 =#
 

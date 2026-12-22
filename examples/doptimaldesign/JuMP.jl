@@ -18,7 +18,8 @@ if logdet_obj or rootdet_obj is true, F is the logdet or rootdet function
 if geomean_obj is true, we use a formulation with second order cones,
 maximize    geomean(diag(L))
 subject to  L = V × W is lower triangular
-            ∑ₖ ‖Wₖ‖² / npₖ <= q, where Wₖ is the kth row of W
+            ∑ₖ ‖Wₖ‖² / npₖ <= q, where Wₖ is the kth row of W and is
+            zero if npₖ is zero
 whose optimal value is the square root of the optimal value for rootdet, since
 det(L)² <= det(V × Diagonal(np) × V') × det(∑ₖ Wₖ' × Wₖ / npₖ), where the last
 factor is at most 1, and both are equalities if L is the Cholesky factor of

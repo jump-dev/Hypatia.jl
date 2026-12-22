@@ -96,14 +96,18 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
         pq = p * q
         c = vcat(-one(T), zeros(T, 2p + pq))
 
-        # L[i, j] as a function of W
-        L_coefs(i, j) = vec([(l == j ? V[i, k] : zero(T)) for l in 1:q, k in 1:p])'
-        A_L = reduce(
-            vcat,
-            L_coefs(i, j) for i in 1:q for j in (i + 1):q;
-            init = zeros(T, 0, pq),
-        )
-        num_zeros = size(A_L, 1)
+        # rows are the entries of L above and on the diagonal, as functions of W
+        num_zeros = Cones.svec_length(q - 1)
+        A_L = zeros(T, num_zeros, pq)
+        G_geo = zeros(T, q, pq)
+        row_idx = 1
+        for i in 1:q
+            @views G_geo[i, i:q:end] .= -V[i, :]
+            for j in (i + 1):q
+                @views A_L[row_idx, j:q:end] .= V[i, :]
+                row_idx += 1
+            end
+        end
         A = [
             zero(T) A zeros(T, 1, p + pq)
             zeros(T, 1, 1 + p) ones(T, 1, p) zeros(T, 1, pq) # sum(u) == q
@@ -111,7 +115,6 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
         ]
         b = vcat(b, T(q), zeros(T, num_zeros))
 
-        G_geo = -reduce(vcat, L_coefs(i, i) for i in 1:q)
         push!(cones, Cones.HypoGeoMean{T}(1 + q))
         # np[i] * u[i] >= ||W[i, :]||^2
         G_soc_np = zeros(T, pq + 2p, p)
