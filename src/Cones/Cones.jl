@@ -242,6 +242,15 @@ function _add2(s::T, c::T, a::T, r::T = zero(T)) where {T <: Real}
     return _two_sum(s, c + (err + r))
 end
 
+# init + Σ f(x) over xs, compensated, for sums of many large, nearly equal terms
+function _add2_sum(f::F, init::T, xs) where {F, T <: Real}
+    (s, c) = (init, zero(T))
+    @inbounds for x in xs
+        (s, c) = _add2(s, c, f(x))
+    end
+    return s + c
+end
+
 # Σ α - 1 from the pair sum (s, c), where s - 1 is exact for s near 1
 function _sum_minus_one(α::AbstractVector{T}) where {T <: Real}
     s = c = zero(T)
@@ -294,6 +303,106 @@ function _quotient_dot2!(v::AbstractVector{T}, α, p, u) where {T <: Real}
     return (_dot2(α, v)..., r)
 end
 
+# The norm cones' barrier terms -log(A B), with A = u - s and B = u + s for s an entry's
+# modulus, a singular value or an eigenvalue's modulus, are formed from the halves
+# Ah = u / 2 - s / 2 and Bh = u / 2 + s / 2 so that B cannot overflow. With r = A / B,
+# Q² = A² + B² and q = 1 / (1 + r²), per term the Hessian on (p, ρ) is
+# (p - ρ)² / A² + (p + ρ)² / B². The inverse's data: c = (B² - A²) / Q²,
+# 1 - c = 2 A² / Q² = 2 r² q, the radial scale (A B / Q)² = 4 Ah² q, and the term
+# 2 A B / Q² = 2 r q of the scaled Schur complement 1 + Σ 2 A B / Q² ≤ 1 + d of u
+function _norm_inv_entry(Ah::T, Bh::T, s::T, u::T) where {T <: Real}
+    r = Ah / Bh
+    q = inv(1 + abs2(r))
+    return ((s / Bh) * (u / Bh) * q, 2 * abs2(r) * q, 4 * Ah * (Ah * q), 2 * r * q)
+end
+
+# the factor's scales, with A / Q = r √q and B / Q = √q: 2 A / (B Q), 2 B / (A Q), A B / Q and
+# √(A B / 2)
+function _norm_root_entry(Ah::T, Bh::T) where {T <: Real}
+    r = Ah / Bh
+    BQ = inv(sqrt(1 + abs2(r)))
+    AQ = r * BQ
+    return (AQ / Bh, BQ / Ah, 2 * (AQ * Bh), sqrt(2 * Ah) * sqrt(Bh))
+end
+
+# the root's radial row (A² (p + ρ) - B² (p - ρ)) / (A B Q) from y = 2 A / (B Q), x = 2 B / (A Q)
+function _norm_root_row(y::T, x::T, p::T, ρ::T, ρ_lo::T) where {T <: Real}
+    return y * (p / 2 + ρ / 2) - x * ((p / 2 - ρ / 2) - ρ_lo / 2)
+end
+
+# fill the per-entry inverse data from _norm_inv_entry for entries of modulus |s[i]|, and
+# return the Schur denominator 1 + Σ hᵢ, compensated since it sums over many entries
+function _norm_inv_data!(cone::Cone{T}, s::AbstractVector, u::T) where {T <: Real}
+    (schur, e) = (one(T), zero(T))
+    @inbounds for i in eachindex(s)
+        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+            _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
+        (schur, e) = _add2(schur, e, h)
+    end
+    return schur + e
+end
+
+# p + Σ c ρ for the norm cones' inverse, with (ρ, ρ_lo) = frame(i) the radial part of entry i
+# as a pair; this cancels along the directions in which H is large: each c ρ with c ≥ 1 / 2 is
+# split as ρ - (1 - c) ρ, and those ρ are added to p with their rounding errors kept apart
+# (Ogita, Rump and Oishi's Sum2)
+function _norm_first(
+    frame::Function,
+    p::T,
+    inv_c::AbstractVector{T},
+    inv_a::AbstractVector{T},
+) where {T <: Real}
+    s = p
+    c = k = ck = zero(T)
+    @inbounds for i in eachindex(inv_c)
+        (ρ, ρ_lo) = frame(i)
+        if inv_c[i] >= T(0.5)
+            (s, c) = _add2(s, c, ρ, ρ_lo)
+            (k, ck) = _add2(k, ck, -inv_a[i] * ρ)
+        else
+            (k, ck) = _add2(k, ck, inv_c[i] * ρ)
+        end
+    end
+    return first(_add2(s, c, k, ck))
+end
+
+# √(1 / (Aᵢ Aⱼ) + 1 / (Bᵢ Bⱼ)), the spectral norm cones' pair weight, from halves
+function _norm_pair(Ah_i::T, Bh_i::T, Ah_j::T, Bh_j::T) where {T <: Real}
+    return hypot(inv(sqrt(Ah_i) * sqrt(Ah_j)), inv(sqrt(Bh_i) * sqrt(Bh_j))) / 2
+end
+
+_with_real(::Real, v::Real) = v
+_with_real(z::Complex, v::Real) = complex(v, imag(z))
+_with_imag(z::Real, ::Real) = z
+_with_imag(z::Complex, t::Real) = complex(real(z), t * imag(z))
+
+# The spectral norm cones' diagonal block: in place on the real parts of the diagonal of the
+# rotated direction Z, the inverse Hessian (mode 1), root S (2) or S⁻ᵀ (3) of the
+# norm cone kernel above with the (d - 1) log u term, for the values cone.s; returns the first
+# entry. A negative eigenvalue λ enters as |λ| with the sign of its diagonal entry flipped, so
+# that A = u - |λ| ≤ B as for the other entries
+function _norm_diag!(Z::AbstractMatrix, p::T, cone::Cone{T}, mode::Int) where {T}
+    u = cone.point[1]
+    Ah = cone.Ah
+    λ = cone.s
+    rad(i) = @inbounds flipsign(real(Z[i, i]), λ[i])
+    if mode == 2
+        @inbounds for i in eachindex(Ah)
+            v = _norm_root_row(cone.rt_y[i], cone.rt_x[i], p, rad(i), zero(T))
+            Z[i, i] = _with_real(Z[i, i], v)
+        end
+        return cone.rt_u * (p / u)
+    end
+    f = _norm_first(i -> (rad(i), zero(T)), p, cone.inv_c, cone.inv_a)
+    y = (mode == 1 ? u / cone.schur * u * f : (u / cone.rt_u) * f)
+    @inbounds for i in eachindex(Ah)
+        ρ = rad(i)
+        v = (mode == 1 ? cone.inv_rad[i] * ρ + cone.inv_c[i] * y : cone.rt_inv[i] * ρ)
+        Z[i, i] = _with_real(Z[i, i], mode == 1 ? flipsign(v, λ[i]) : v)
+    end
+    return y
+end
+
 # the multiple a of x that the uniform-power cones' forward roots remove from h for the slack
 # row, so radial directions do not cancel there (HypoGeoMean removes it from all of h): the
 # value nearest zero between the ratios hᵢ / xᵢ over u (if nonzero) and the diagonal of W,
@@ -343,7 +452,7 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Co
 end
 
 function update_hess_fact(cone::Cone{T}) where {T <: Real}
-    cone.hess_fact_updated && return true
+    cone.hess_fact_updated && return issuccess(cone.hess_fact)
     cone.hess_updated || update_hess(cone)
     if !isdefined(cone, :hess_fact_mat)
         cone.hess_fact_mat = zero(cone.hess)

@@ -183,13 +183,16 @@ function update_stepper_points(
         copyto!(cand, point.ztsk)
         dir_noadj = stepper.dir_noadj.ztsk
     else
-        cand = point.vec
-        dir_noadj = stepper.dir_noadj.vec
+        # views of the whole vectors have the same type as the ztsk views
+        @views begin
+            cand = point.vec[1:end]
+            dir_noadj = stepper.dir_noadj.vec[1:end]
+        end
     end
 
     @. cand += alpha * dir_noadj
     if !stepper.unadj_only
-        dir_adj = (ztsk_only ? stepper.dir_adj.ztsk : stepper.dir_adj.vec)
+        @views dir_adj = (ztsk_only ? stepper.dir_adj.ztsk : stepper.dir_adj.vec[1:end])
         adj_factor = (stepper.use_curve_search ? abs2(alpha) : alpha * stepper.unadj_alpha)
         @. cand += adj_factor * dir_adj
     end

@@ -16,6 +16,27 @@ import LowRankOpt as LRO
 import Hypatia
 include(joinpath(@__DIR__, "moicones.jl"))
 
+# a set defined outside Hypatia, solved as a second-order cone
+module ExternalSets
+import Hypatia
+import MathOptInterface as MOI
+
+struct SOCSet{T <: Real} <: Hypatia.HypatiaCones{T}
+    dim::Int
+end
+
+MOI.dimension(set::SOCSet) = set.dim
+
+function Hypatia.cone_from_moi(::Type{T}, set::SOCSet{T}) where {T <: Real}
+    return Hypatia.Cones.EpiNormEucl{T}(set.dim)
+end
+
+# not a bits type and without a copy method
+struct WeightedSet{T <: Real} <: Hypatia.HypatiaCones{T}
+    w::Vector{T}
+end
+end
+
 @testset "MathOptInterface wrapper tests" begin
     @testset "MOI cone tests" begin
         println("starting MOI wrapper cone tests")
@@ -71,6 +92,76 @@ include(joinpath(@__DIR__, "moicones.jl"))
             @test MOI.get(model, attr, ci) ≈ MOI.get(model, MOI.VariablePrimal(), x) - h atol =
                 1e-6
         end
+    end
+
+    @testset "Supports $T" for T in [Float64, BigFloat]
+        model = Hypatia.Optimizer{T}()
+        F = MOI.VectorAffineFunction{T}
+        ext = Base.get_extension(Hypatia, :LowRankOptExt)
+        for S in [
+            ext._PrimalRankOnePSD{T, Vector{T}}
+            ext._DualRankOnePSD{T, Vector{T}}
+        ]
+            @test MOI.supports_constraint(model, F, S)
+        end
+        # sets are supported only with the optimizer's number type
+        U = (T == Float64 ? BigFloat : Float64)
+        for S in (Hypatia.EpiNormEuclCone, ExternalSets.SOCSet)
+            @test MOI.supports_constraint(model, F, S{T})
+            @test !MOI.supports_constraint(model, F, S{U})
+        end
+        @test_throws ErrorException copy(ExternalSets.WeightedSet{T}(ones(T, 2)))
+    end
+
+    # min t subject to (t, 3, 4) and then (t, 5, 12) in the set
+    @testset "external set $T" for T in [Float64, BigFloat]
+        src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}())
+        t = MOI.add_variable(src)
+        f = MOI.VectorAffineFunction(
+            [MOI.VectorAffineTerm(1, MOI.ScalarAffineTerm(one(T), t))],
+            T[0, 3, 4],
+        )
+        set = ExternalSets.SOCSet{T}(3)
+        @test MOI.dimension(set) == Hypatia.Cones.dimension(Hypatia.cone_from_moi(T, set))
+        ci = MOI.add_constraint(src, f, set)
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), t)
+        tol = sqrt(sqrt(eps(T)))
+        for model in (
+            Hypatia.Optimizer{T}(),
+            MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T),
+        )
+            MOI.set(model, MOI.Silent(), true)
+            c = MOI.copy_to(model, src)[ci]
+            for (k, (h, opt)) in enumerate(((T[0, 3, 4], 5), (T[0, 5, 12], 13)))
+                if k > 1
+                    MOI.modify(model, c, MOI.VectorConstantChange(h))
+                end
+                MOI.optimize!(model)
+                @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+                @test MOI.get(model, MOI.ObjectiveValue()) ≈ opt atol = tol
+                @test MOI.get(model, MOI.ConstraintPrimal(), c) ≈ vcat(opt, h[2:3]) atol =
+                    tol
+                @test MOI.get(model, MOI.ConstraintDual(), c) ≈ vcat(1, -h[2:3] / opt) atol =
+                    tol
+            end
+        end
+    end
+
+    # min x[1] subject to x in the set and x[2:3] = (3, 4), as a JuMP model adds it
+    @testset "external set of variables $T" for T in [Float64, BigFloat]
+        model = MOI.instantiate(Hypatia.Optimizer{T}, with_bridge_type = T)
+        MOI.set(model, MOI.Silent(), true)
+        x = MOI.add_variables(model, 3)
+        c = MOI.add_constraint(model, MOI.VectorOfVariables(x), ExternalSets.SOCSet{T}(3))
+        MOI.add_constraint.(model, x[2:3], MOI.EqualTo.(T[3, 4]))
+        MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        MOI.set(model, MOI.ObjectiveFunction{MOI.VariableIndex}(), x[1])
+        MOI.optimize!(model)
+        tol = sqrt(sqrt(eps(T)))
+        @test MOI.get(model, MOI.TerminationStatus()) == MOI.OPTIMAL
+        @test MOI.get(model, MOI.VariablePrimal(), x) ≈ T[5, 3, 4] atol = tol
+        @test MOI.get(model, MOI.ConstraintDual(), c) ≈ vcat(1, -T[3, 4] / 5) atol = tol
     end
 
     @testset "tall $S with multi-term entries" for (S, f) in [

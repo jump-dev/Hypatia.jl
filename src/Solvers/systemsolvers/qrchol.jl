@@ -20,25 +20,25 @@ TODO iterative refinement for 3x3 solution
 
 abstract type QRCholSystemSolver{T <: Real} <: SystemSolver{T} end
 
-function setup_rhs3(
+# per-cone part of the subsystem 3 right-hand side, separate so the cone has a concrete type
+function setup_rhs3_k(
     ::QRCholSystemSolver{T},
-    model::Models.Model{T},
+    cone_k::Cones.Cone{T},
+    k::Int,
     rhs::Point{T},
     sol::Point{T},
     rhs_sub::Point{T},
 ) where {T <: Real}
-    @inbounds for (k, cone_k) in enumerate(model.cones)
-        rhs_z_k = rhs.z_views[k]
-        rhs_s_k = rhs.s_views[k]
-        rhs_sub_z_k = rhs_sub.z_views[k]
-        if Cones.use_dual_barrier(cone_k)
-            z_temp_k = sol.z_views[k]
-            @. z_temp_k = -rhs_z_k - rhs_s_k
-            Cones.inv_hess_prod!(rhs_sub_z_k, z_temp_k, cone_k)
-        else
-            Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
-            axpby!(-1, rhs_s_k, -1, rhs_sub_z_k)
-        end
+    rhs_z_k = rhs.z_views[k]
+    rhs_s_k = rhs.s_views[k]
+    rhs_sub_z_k = rhs_sub.z_views[k]
+    if Cones.use_dual_barrier(cone_k)
+        z_temp_k = sol.z_views[k]
+        @. z_temp_k = -rhs_z_k - rhs_s_k
+        Cones.inv_hess_prod!(rhs_sub_z_k, z_temp_k, cone_k)
+    else
+        Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
+        axpby!(-1, rhs_s_k, -1, rhs_sub_z_k)
     end
     return
 end
@@ -65,7 +65,9 @@ function solve_subsystem3(
 
         if !isempty(syssolver.Q2div)
             mul!(syssolver.GQ1x, syssolver.GQ1, y)
-            block_hess_prod!.(syssolver.HGQ1x_k, syssolver.GQ1x_k, model.cones)
+            for (k, cone_k) in enumerate(model.cones)
+                block_hess_prod_k!(syssolver.HGQ1x_k, syssolver.GQ1x_k, k, cone_k)
+            end
             mul!(syssolver.Q2div, syssolver.GQ2', syssolver.HGQ1x, -1, true)
         end
     end
@@ -78,7 +80,9 @@ function solve_subsystem3(
     lmul!(solver.Ap_Q, x)
 
     mul!(syssolver.Gx, model.G, x)
-    block_hess_prod!.(syssolver.HGx_k, syssolver.Gx_k, model.cones)
+    for (k, cone_k) in enumerate(model.cones)
+        block_hess_prod_k!(syssolver.HGx_k, syssolver.Gx_k, k, cone_k)
+    end
 
     axpby!(true, syssolver.HGx, -1, z)
 
@@ -104,9 +108,25 @@ function block_hess_prod!(
     return
 end
 
+# block_hess_prod! on the k-th views, taking the vectors of views so that the views
+# are not allocated to pass them to a call that dispatches on the cone type
+function block_hess_prod_k!(
+    prods::Vector{<:AbstractMatrix{T}},
+    arrs::Vector{<:AbstractMatrix{T}},
+    k::Int,
+    cone_k::Cones.Cone{T},
+) where {T <: Real}
+    block_hess_prod!(prods[k], arrs[k], cone_k)
+    return
+end
+
 #=
 direct dense
 =#
+
+# rows of a dense matrix for one cone
+const BlockView{T} =
+    SubArray{T, 2, Matrix{T}, Tuple{UnitRange{Int}, Base.Slice{Base.OneTo{Int}}}, false}
 
 mutable struct QRCholDenseSystemSolver{T <: Real} <: QRCholSystemSolver{T}
     lhs_sub::Symmetric{T, Matrix{T}}
@@ -122,19 +142,19 @@ mutable struct QRCholDenseSystemSolver{T <: Real} <: QRCholSystemSolver{T}
     GQ1::AbstractMatrix{T}
     GQ2::AbstractMatrix{T}
     QpbxGHbz::Vector{T}
-    Q1pbxGHbz::SubArray
-    Q2div::SubArray
+    Q1pbxGHbz::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
+    Q2div::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
     GQ1x::Vector{T}
     HGQ1x::Vector{T}
     HGQ2::Matrix{T}
     Gx::Vector{T}
     HGx::Vector{T}
-    HGQ1x_k::Vector
-    GQ1x_k::Vector
-    HGQ2_k::Vector
+    HGQ1x_k::Vector{BlockView{T}}
+    GQ1x_k::Vector{BlockView{T}}
+    HGQ2_k::Vector{BlockView{T}}
     GQ2_k::Vector
-    HGx_k::Vector
-    Gx_k::Vector
+    HGx_k::Vector{BlockView{T}}
+    Gx_k::Vector{BlockView{T}}
 
     function QRCholDenseSystemSolver{T}() where {T <: Real}
         syssolver = new{T}()
@@ -230,7 +250,7 @@ function update_lhs_fact(
             use_sqrt_hess_cones[k] || continue
             cone_k = cones[k]
             arr_k = GQ2_k[k]
-            q_k = size(arr_k, 1)
+            q_k = length(model.cone_idxs[k])
             @views prod_k = HGQ2[idx:(idx + q_k - 1), :]
             if Cones.use_dual_barrier(cone_k)
                 Cones.inv_sqrt_hess_prod!(prod_k, arr_k, cone_k)

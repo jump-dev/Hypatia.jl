@@ -51,22 +51,8 @@ function solve_subsystem4(
     dim4 = length(rhs_sub.vec)
     rhs_sub.vec .= rhs.vec[1:dim4]
 
-    @inbounds for (k, cone_k) in enumerate(solver.model.cones)
-        rhs_z_k = rhs.z_views[k]
-        rhs_s_k = rhs.s_views[k]
-        rhs_sub_z_k = rhs_sub.z_views[k]
-        if Cones.use_dual_barrier(cone_k)
-            # -G_k*x + mu*H_k*z_k + h_k*tau = zrhs_k + srhs_k
-            rhs_sub_z_k .+= rhs_s_k
-        elseif syssolver.use_inv_hess
-            # -G_k*x + (mu*H_k)\z_k + h_k*tau = zrhs_k + (mu*H_k)\srhs_k
-            Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
-            rhs_sub_z_k .+= rhs_z_k
-        else
-            # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
-            Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
-            rhs_sub_z_k .+= rhs_s_k
-        end
+    for (k, cone_k) in enumerate(solver.model.cones)
+        setup_rhs4_k(syssolver, cone_k, k, rhs, rhs_sub)
     end
     # -c'x - b'y - h'z + kapbar/taubar*tau = taurhs + kaprhs
     rhs_sub.vec[end] += rhs.kap[]
@@ -76,6 +62,32 @@ function solve_subsystem4(
     sol.vec[1:dim4] .= sol_sub.vec
 
     return sol
+end
+
+# per-cone part of solve_subsystem4, a separate method so that the cone has a concrete type
+function setup_rhs4_k(
+    syssolver::NaiveElimSystemSolver{T},
+    cone_k::Cones.Cone{T},
+    k::Int,
+    rhs::Point{T},
+    rhs_sub::Point{T},
+) where {T <: Real}
+    rhs_z_k = rhs.z_views[k]
+    rhs_s_k = rhs.s_views[k]
+    rhs_sub_z_k = rhs_sub.z_views[k]
+    if Cones.use_dual_barrier(cone_k)
+        # -G_k*x + mu*H_k*z_k + h_k*tau = zrhs_k + srhs_k
+        rhs_sub_z_k .+= rhs_s_k
+    elseif syssolver.use_inv_hess
+        # -G_k*x + (mu*H_k)\z_k + h_k*tau = zrhs_k + (mu*H_k)\srhs_k
+        Cones.inv_hess_prod!(rhs_sub_z_k, rhs_s_k, cone_k)
+        rhs_sub_z_k .+= rhs_z_k
+    else
+        # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
+        Cones.hess_prod!(rhs_sub_z_k, rhs_z_k, cone_k)
+        rhs_sub_z_k .+= rhs_s_k
+    end
+    return
 end
 
 function setup_point_sub(
@@ -104,7 +116,6 @@ mutable struct NaiveElimSparseSystemSolver{T <: Real} <: NaiveElimSystemSolver{T
     fact_cache::SparseNonSymCache{T}
     rhs_sub::Point{T}
     sol_sub::Point{T}
-    hess_idxs::Vector
     function NaiveElimSparseSystemSolver{T}(;
         use_inv_hess::Bool = true,
         fact_cache::SparseNonSymCache{T} = SparseNonSymCache{T}(),
@@ -112,11 +123,11 @@ mutable struct NaiveElimSparseSystemSolver{T <: Real} <: NaiveElimSystemSolver{T
         syssolver = new{T}()
         if !use_inv_hess
             @warn(
-                "SymIndefSparseSystemSolver is not implemented with " *
+                "NaiveElimSparseSystemSolver is not implemented with " *
                 "`use_inv_hess` set to `false`, using `true` instead."
             )
         end
-        syssolver.use_inv_hess = use_inv_hess
+        syssolver.use_inv_hess = true
         syssolver.fact_cache = fact_cache
         return syssolver
     end
@@ -198,55 +209,17 @@ function load(
     dim = size(lhs_sub, 1)
     lhs_sub = syssolver.lhs_sub = sparse(Is, Js, Vs, dim, dim)
 
-    # cache indices of nonzeros of (inv) Hessians in sparse LHS nonzeros vector
-    syssolver.hess_idxs = [
-        Vector{Union{UnitRange, Vector{Int}}}(undef, Cones.dimension(cone_k)) for
-        cone_k in cones
-    ]
-    for (k, cone_k) in enumerate(cones)
-        z_start_k = n + p + first(cone_idxs[k]) - 1
-        for j in 1:Cones.dimension(cone_k)
-            col = z_start_k + j
-            # get nonzero rows in the current column of the LHS
-            col_idx_start = lhs_sub.colptr[col]
-            nz_rows = lhs_sub.rowval[col_idx_start:(lhs_sub.colptr[col + 1] - 1)]
-            # get nonzero rows in column j of the Hessian or inverse Hessian
-            nz_hess_indices = (
-                if Cones.use_dual_barrier(cone_k)
-                    Cones.hess_nz_idxs_col(cone_k, j)
-                else
-                    Cones.inv_hess_nz_idxs_col(cone_k, j)
-                end
-            )
-            # get index corresponding to first nonzero element of the current col
-            first_H = findfirst(isequal(z_start_k + first(nz_hess_indices)), nz_rows)
-            # indices of nonzero values for cone k column j
-            syssolver.hess_idxs[k][j] =
-                (col_idx_start + first_H - 2) .+ (1:length(nz_hess_indices))
-        end
-    end
-
     setup_point_sub(syssolver, model)
 
     return syssolver
 end
 
 function update_lhs(syssolver::NaiveElimSparseSystemSolver, solver::Solver)
-    for (k, cone_k) in enumerate(solver.model.cones)
+    model = solver.model
+    for (cone_k, idxs_k) in zip(model.cones, model.cone_idxs)
         H_k = (Cones.use_dual_barrier(cone_k) ? Cones.hess(cone_k) : Cones.inv_hess(cone_k))
-        for j in 1:Cones.dimension(cone_k)
-            nz_rows = (
-                if Cones.use_dual_barrier(cone_k)
-                    Cones.hess_nz_idxs_col(cone_k, j)
-                else
-                    Cones.inv_hess_nz_idxs_col(cone_k, j)
-                end
-            )
-            @views copyto!(
-                syssolver.lhs_sub.nzval[syssolver.hess_idxs[k][j]],
-                H_k[nz_rows, j],
-            )
-        end
+        offset = model.n + model.p + first(idxs_k) - 1
+        set_hess_block!(identity, syssolver.lhs_sub, offset, offset, H_k)
     end
     tau = solver.point.tau[]
     syssolver.lhs_sub.nzval[end] = solver.mu / tau / tau
@@ -331,7 +304,12 @@ function update_lhs(
             Hi_k = @views copyto!(lhs_sub[z_rows_k, z_rows_k], Cones.inv_hess(cone_k))
         else
             # -mu*H_k*G_k*x + z_k + mu*H_k*h_k*tau = mu*H_k*zrhs_k + srhs_k
-            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], model.G[idxs_k, :], cone_k)
+            for j in z_rows_k
+                lhs_sub[j, j] = one(T)
+            end
+            # the x rows hold G' with entries of type T, which the oracles need
+            G_k = @views transpose(lhs_sub[1:n, z_rows_k])
+            @views Cones.hess_prod!(lhs_sub[z_rows_k, 1:n], G_k, cone_k)
             @. lhs_sub[z_rows_k, 1:n] *= -1
             @views Cones.hess_prod!(lhs_sub[z_rows_k, end], model.h[idxs_k], cone_k)
         end

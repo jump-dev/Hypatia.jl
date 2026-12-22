@@ -138,9 +138,12 @@ function update_stepper_points(
         dir_cent = stepper.dir_cent.ztsk
         dir_pred = stepper.dir_pred.ztsk
     else
-        cand = point.vec
-        dir_cent = stepper.dir_cent.vec
-        dir_pred = stepper.dir_pred.vec
+        # views of the whole vectors have the same type as the ztsk views
+        @views begin
+            cand = point.vec[1:end]
+            dir_cent = stepper.dir_cent.vec[1:end]
+            dir_pred = stepper.dir_pred.vec[1:end]
+        end
     end
 
     if stepper.unadj_only
@@ -155,14 +158,16 @@ function update_stepper_points(
         end
     else
         # adjustment
-        dir_centadj = (ztsk_only ? stepper.dir_centadj.ztsk : stepper.dir_centadj.vec)
+        @views dir_centadj =
+            (ztsk_only ? stepper.dir_centadj.ztsk : stepper.dir_centadj.vec[1:end])
         alpha_sqr = abs2(alpha)
         if stepper.cent_only
             # centering
             @. cand += alpha * dir_cent + alpha_sqr * dir_centadj
         else
             # combined
-            dir_predadj = (ztsk_only ? stepper.dir_predadj.ztsk : stepper.dir_predadj.vec)
+            @views dir_predadj =
+                (ztsk_only ? stepper.dir_predadj.ztsk : stepper.dir_predadj.vec[1:end])
             alpha_m1 = 1 - alpha
             alpha_m1sqr = abs2(alpha_m1)
             @. cand +=

@@ -17,6 +17,8 @@ Optimizer
 ## MathOptInterface cones
 
 ```@docs
+HypatiaCones
+cone_from_moi
 NonnegativeCone
 PosSemidefTriCone
 DoublyNonnegativeTriCone
