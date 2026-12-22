@@ -17,6 +17,7 @@ function test_optimal(solve_stats::NamedTuple, T::Type{<:Real})
     tol = sqrt(sqrt(eps(T)))
     @test max(solve_stats.x_viol, solve_stats.y_viol, solve_stats.z_viol) < tol
     @test abs(solve_stats.rel_obj_diff) < tol
+    @test abs(solve_stats.compl) < tol * (1 + abs(solve_stats.primal_obj))
 end
 
 # fallback: no checks specific to the example
