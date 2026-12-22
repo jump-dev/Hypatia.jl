@@ -112,8 +112,9 @@ arguments or set as raw optimizer attributes, and no reload is needed.
     failure.
   - `preprocess::Bool = true`: remove dependent primal and dual equality
     constraints and detect inconsistent ones before solving.
-  - `reduce::Bool = true`: eliminate the primal equality constraints from the
-    model during preprocessing; requires `preprocess`.
+  - `reduce::Bool`: eliminate the primal equality constraints from the model
+    during preprocessing, which makes `G` dense; default `true` if `syssolver` is
+    a `QRChol` system solver; requires `preprocess`.
   - `rescale::Bool = true`: rescale the rows and columns of the model data.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
@@ -188,7 +189,6 @@ mutable struct Solver{T <: Real}
     reduce_Ap_R::Any
     reduce_Ap_Q::Any
     reduce_y_keep_idxs::Any
-    reduce_row_piv_inv::Any
 
     # current iterate
     point::Point{T}
@@ -255,13 +255,13 @@ mutable struct Solver{T <: Real}
         tol_slow::Real = 1e-3,
         near_factor::Real = 1000,
         preprocess::Bool = true,
-        reduce::Bool = true,
         rescale::Bool = true,
         init_use_indirect::Bool = false,
         init_tol_qr::Real = 1000 * eps(T),
         tol_inconsistent::Real = init_tol_qr,
         stepper::Stepper{T} = CombinedStepper{T}(),
         syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}(),
+        reduce::Bool = (syssolver isa QRCholSystemSolver{T}),
         use_dense_model::Bool = (syssolver isa QRCholDenseSystemSolver{T}),
     ) where {T <: Real}
         if isnothing(default_tol_power)
@@ -485,12 +485,11 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     # TODO support the others
     solver.reuse_setup =
         solver.syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
-    setup_point(solver)
+    setup_point(solver, true)
     if solver.status != SolveCalled
         return
     end
 
-    load(solver.stepper, solver)
     solver.time_loadsys = @elapsed load(solver.syssolver, solver)
 
     solver.x_residual = zero(model.c)
@@ -515,30 +514,30 @@ function setup_modified(solver::Solver{T}) where {T <: Real}
         model.h ./= solver.h_scale
     end
 
-    update_initial_point(solver)
+    setup_point(solver, false)
 
     set_point_sub_rhs(solver.syssolver, solver.model)
     return
 end
 
-# preprocess and find initial point
-function setup_point(solver::Solver{T}) where {T <: Real}
+# find the initial point, first preprocessing the equalities if the model was just loaded
+function setup_point(solver::Solver{T}, is_loaded::Bool) where {T <: Real}
     (init_z, init_s) = initialize_cone_point(solver.orig_model)
 
     if solver.reduce
-        solver.time_inity = @elapsed handle_primal_eq(solver)
+        is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
         solver.status == PrimalInconsistent && return
         init_y = update_primal_eq(solver, init_z)
 
-        solver.time_initx = @elapsed handle_dual_eq(solver)
+        is_loaded && (solver.time_initx = @elapsed handle_dual_eq(solver))
         solver.status == DualInconsistent && return
         init_x = update_dual_eq(solver, init_s)
     else
-        solver.time_initx = @elapsed handle_dual_eq(solver)
+        is_loaded && (solver.time_initx = @elapsed handle_dual_eq(solver))
         solver.status == DualInconsistent && return
         init_x = update_dual_eq(solver, init_s)
 
-        solver.time_inity = @elapsed handle_primal_eq(solver)
+        is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
         solver.status == PrimalInconsistent && return
         init_y = update_primal_eq(solver, init_z)
     end
@@ -546,21 +545,6 @@ function setup_point(solver::Solver{T}) where {T <: Real}
     point = solver.point = Point(solver.model)
     point.x .= init_x
     point.y .= init_y
-    point.z .= init_z
-    point.s .= init_s
-    return
-end
-
-function update_initial_point(solver::Solver{T}) where {T <: Real}
-    (init_z, init_s) = initialize_cone_point(solver.orig_model)
-    point = solver.point
-    if solver.reduce
-        point.y .= update_primal_eq(solver, init_z)
-        point.x .= update_dual_eq(solver, init_s)
-    else
-        point.x .= update_dual_eq(solver, init_s)
-        point.y .= update_primal_eq(solver, init_z)
-    end
     point.z .= init_z
     point.s .= init_s
     return
@@ -593,6 +577,7 @@ function setup_stepping(solver::Solver{T}) where {T <: Real}
     solver.prev_is_slow = false
     solver.prev2_is_slow = false
     solver.worst_dir_res = 0
+    load(solver.stepper, solver)
     return
 end
 

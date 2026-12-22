@@ -80,6 +80,45 @@ end
         end
     end
 
+    if Hypatia.USE_GPL_LIBS
+        # the sparse QR factorization also permutes the rows
+        @testset "least squares initial x, sparse data" begin
+            T = Float64
+            Random.seed!(1)
+            (n, p) = (8, 3)
+            A1 = sprandn(T, p, n, 0.5) + sparse(one(T) * I, p, n)
+            G1 = sparse(-one(T) * I, n, n)
+            for dep in (0, 2), # number of dependent dual equalities
+                syssolver in
+                (Solvers.SymIndefSparseSystemSolver, Solvers.QRCholDenseSystemSolver),
+                modified in (false, true)
+
+                (A, G) = (hcat(A1, A1[:, 1:dep]), hcat(G1, G1[:, 1:dep]))
+                b = A * ones(T, n + dep)
+                c = A' * ones(T, p) - G' * ones(T, n)
+                cones = Cone{T}[Cones.Nonnegative{T}(n)]
+                model = Hypatia.Models.Model{T}(c, A, b, G, zeros(T, n), cones)
+                solver = Solvers.Solver{T}(;
+                    verbose = false,
+                    iter_limit = 0,
+                    reduce = false,
+                    rescale = false,
+                    use_dense_model = false,
+                    syssolver = syssolver{T}(),
+                )
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                if modified
+                    Solvers.modify_b(solver, 2 * b)
+                    Solvers.solve(solver)
+                end
+                (point, model) = (solver.point, solver.model)
+                AG = Matrix(vcat(model.A, model.G))
+                @test point.x ≈ AG \ vcat(model.b, model.h - point.s)
+            end
+        end
+    end
+
     @testset "default options tests" begin
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
@@ -100,6 +139,37 @@ end
                 syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
             )
             test_instance_solver(inst_name, T, options)
+        end
+    end
+
+    @testset "singular LHS, dependent equalities" begin
+        T = Float64
+        for syssolver in (
+            Solvers.NaiveDenseSystemSolver,
+            Solvers.NaiveElimDenseSystemSolver,
+            Solvers.SymIndefDenseSystemSolver,
+        )
+            n = 6
+            model = Hypatia.Models.Model{T}(
+                T.(1:n),
+                ones(T, 2, n),
+                fill(T(n), 2),
+                Matrix{T}(-I, n, n),
+                zeros(T, n),
+                Cone{T}[Cones.Nonnegative{T}(n)],
+            )
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                iter_limit = 30,
+                preprocess = false,
+                reduce = false,
+                rescale = false,
+                syssolver = syssolver{T}(),
+            )
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ n atol = 1e-5
         end
     end
 

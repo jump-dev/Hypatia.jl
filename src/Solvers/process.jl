@@ -11,6 +11,40 @@ preprocessing and initial point finding functions for interior point algorithms
 
 const MatrixyAG = Union{AbstractMatrix, UniformScaling}
 
+# Q factor of a sparse QR factorization A[prow, pcol] = Q R, with the row permutation
+# included so that it is used like the Q factor of a dense A[:, p] = Q R
+struct RowPermutedQ{T <: Real, F <: LinearAlgebra.AbstractQ{T}} <:
+       LinearAlgebra.AbstractQ{T}
+    Q::F
+    prow::Vector{Int}
+end
+
+Base.size(Q::RowPermutedQ, dim::Integer...) = size(Q.Q, dim...)
+
+function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVector)
+    x[Q.prow] = lmul!(Q.Q, copy(x))
+    return x
+end
+
+function LinearAlgebra.lmul!(
+    Qt::LinearAlgebra.AdjointQ{<:Real, <:RowPermutedQ},
+    x::AbstractVector,
+)
+    return copyto!(x, lmul!(Qt.Q.Q', x[Qt.Q.prow]))
+end
+
+# very inefficient method used for sparse A * QRSparseQ
+# see https://github.com/JuliaLang/julia/issues/31124#issuecomment-501540818
+Base.:*(A::AbstractMatrix, Q::RowPermutedQ) = A[:, Q.prow] * Q.Q
+
+# Q factor and column permutation of a pivoted QR factorization
+get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
+@static if USE_GPL_LIBS
+    function get_Q_piv(qr_fact::SparseArrays.SPQR.QRSparse)
+        return (RowPermutedQ(qr_fact.Q, qr_fact.prow), qr_fact.pcol)
+    end
+end
+
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
@@ -133,19 +167,16 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     # preprocess
     solver.reuse_setup = false # consistency check below depends on c
     AG_R = solver.AG_R = UpperTriangular(AG_fact.R[1:AG_rank, 1:AG_rank])
-    col_piv = (AG_fact isa QRPivoted{T, Matrix{T}}) ? AG_fact.p : AG_fact.pcol
+    (AG_Q, col_piv) = get_Q_piv(AG_fact)
     x_keep_idxs = col_piv[1:AG_rank]
 
-    # yz_sub = AG_fact.Q * vcat((AG_R' \ c_sub), zeros(p + q - AG_rank))
+    # yz_sub = AG_Q * vcat((AG_R' \ c_sub), zeros(p + q - AG_rank))
     p = model.p
     yz_sub = zeros(T, p + model.q)
     yz_sub1 = view(yz_sub, 1:AG_rank)
     @views copyto!(yz_sub1, model.c[x_keep_idxs])
     ldiv!(AG_R', yz_sub1)
-    lmul!(AG_fact.Q, yz_sub)
-    if !(AG_fact isa QRPivoted{T, Matrix{T}})
-        yz_sub = yz_sub[AG_fact.rpivinv]
-    end
+    lmul!(AG_Q, yz_sub)
 
     # residual = A' * yz_sub[1:p] + G' * yz_sub[(p + 1):end] - model.c
     residual = copy(model.c)
@@ -161,7 +192,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
             )
         end
         solver.status = DualInconsistent
-        return zeros(T, 0)
+        return
     end
     if solver.verbose
         println("$(n - AG_rank) of $n dual equality constraints are dependent")
@@ -202,8 +233,9 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
         return AG_fact \ rhs_x
     end
 
-    # init_x = AG_R \ ((AG_fact.Q' * vcat(b, h - point.s))[1:AG_rank])
-    lmul!(AG_fact.Q', rhs_x)
+    # init_x = AG_R \ ((AG_Q' * vcat(b, h - point.s))[1:AG_rank])
+    (AG_Q, _) = get_Q_piv(AG_fact)
+    lmul!(AG_Q', rhs_x)
     init_x = rhs_x[1:(model.n)]
     ldiv!(solver.AG_R, init_x)
 
@@ -219,7 +251,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         solver.y_keep_idxs = Int[]
         solver.Ap_R = UpperTriangular(zeros(T, 0, 0))
         solver.Ap_Q = I
-        return zeros(T, 0)
+        return
     end
     solver.y_keep_idxs = 1:p
 
@@ -256,9 +288,8 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # preprocess
-    Ap_Q = Ap_fact.Q
+    (Ap_Q, col_piv) = get_Q_piv(Ap_fact)
     Ap_R = UpperTriangular(Ap_fact.R[1:Ap_rank, 1:Ap_rank])
-    col_piv = (Ap_fact isa QRPivoted{T, Matrix{T}}) ? Ap_fact.p : Ap_fact.pcol
     y_keep_idxs = col_piv[1:Ap_rank]
 
     if Ap_rank < p
@@ -270,9 +301,6 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         @views copyto!(x_sub1, model.b[y_keep_idxs])
         ldiv!(Ap_R', x_sub1)
         lmul!(Ap_Q, x_sub)
-        if !(Ap_fact isa QRPivoted{T, Matrix{T}})
-            x_sub = x_sub[Ap_fact.rpivinv]
-        end
         residual = norm(model.A * x_sub - model.b, Inf)
 
         if residual > solver.tol_inconsistent
@@ -283,7 +311,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
                 )
             end
             solver.status = PrimalInconsistent
-            return zeros(T, 0)
+            return
         end
         if solver.verbose
             p = model.p
@@ -294,16 +322,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     if !(solver.reduce && isa(model.G, MatrixyAG))
         # not reducing
         # modify model to remove/reorder some dual variables y
-        if Ap_fact isa QRPivoted{T, Matrix{T}}
-            model.A = model.A[y_keep_idxs, :]
-        else
-            row_piv = Ap_fact.prow
-            model.A = model.A[y_keep_idxs, row_piv]
-            model.G = model.G[:, row_piv]
-            model.c = model.c[row_piv]
-            solver.x_keep_idxs = solver.x_keep_idxs[row_piv]
-        end
-
+        model.A = model.A[y_keep_idxs, :]
         model.p = Ap_rank
         solver.y_keep_idxs = y_keep_idxs
         solver.Ap_R = Ap_R
@@ -312,20 +331,9 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     end
 
     # reduce
-    if Ap_fact isa QRPivoted{T, Matrix{T}}
-        solver.reduce_row_piv_inv = Int[]
-    else
-        row_piv = Ap_fact.prow
-        model.G = model.G[:, row_piv]
-        solver.reduce_row_piv_inv = Ap_fact.rpivinv
-    end
-
     model.n -= Ap_rank
-    Ap_Q = Ap_fact.Q
 
     # [GQ1 GQ2] = G0 * Q
-    # very inefficient method used for sparse G * QRSparseQ
-    # see https://github.com/JuliaLang/julia/issues/31124#issuecomment-501540818
     G_mul = if model.G isa UniformScaling
         side = size(Ap_Q, 1)
         Matrix{T}(model.G, side, side)
@@ -385,12 +393,9 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     end
 
     # reduce
-    # [cQ1 cQ2] = c0[prow]' * Q
+    # [cQ1 cQ2] = c0' * Q
     # c = cQ2
-    if !(Ap_fact isa QRPivoted{T, Matrix{T}})
-        model.c = model.c[Ap_fact.prow]
-    end
-    cQ = model.c' * solver.reduce_Ap_Q
+    cQ = lmul!(solver.reduce_Ap_Q', copy(model.c))
     cQ1 = solver.reduce_cQ1 = cQ[1:Ap_rank]
     model.c = cQ[(Ap_rank + 1):end]
 
@@ -494,13 +499,7 @@ function unreduce_x(solver::Solver{T}, x::Vector{T}) where {T <: Real}
     xa = zeros(T, solver.orig_model.n - length(Rpib0))
     @views copyto!(xa[solver.x_keep_idxs], x)
     xb = vcat(Rpib0, xa)
-    lmul!(solver.reduce_Ap_Q, xb)
-    result_x = solver.result.x
-    if isempty(solver.reduce_row_piv_inv)
-        copyto!(result_x, xb)
-    else
-        @views copyto!(result_x, xb[solver.reduce_row_piv_inv])
-    end
+    copyto!(solver.result.x, lmul!(solver.reduce_Ap_Q, xb))
     return
 end
 
