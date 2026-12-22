@@ -224,8 +224,10 @@ end
                 Solvers.load(solver, model)
                 Solvers.solve(solver)
                 @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
-                Solvers.modify_b(solver, T[1, 4])
-                b == T[1, 4] || Solvers.solve(solver)
+                if b != T[1, 4]
+                    Solvers.modify_b(solver, T[1, 4])
+                    Solvers.solve(solver)
+                end
                 return Solvers.get_x(solver)
             end
             @test starts[1] ≈ starts[2]
