@@ -892,6 +892,12 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
               length(cone.K_idxs) * (R <: Complex ? 2 : 1) ==
               3 * Cones.vec_length(R, 1)
     end
+    # large sparse matrices are not made dense
+    A = spdiagm(0 => ones(R, 1000))
+    cone = C([A, spdiagm(0 => R.(1:1000))])
+    Cones.setup_data!(cone)
+    @test cone.is_independent
+    @test size(cone.K, 1) == Cones.vec_length(R, 1000)
     # with linearly dependent matrices, the Hessian is singular but its range is not affected
     A = R[4 1; 1 0]
     for As in ([R[1 0; 0 1], A, 2 * I + 4 * A], [R[1 0; 0 1], 2 * I + 4 * A, A])

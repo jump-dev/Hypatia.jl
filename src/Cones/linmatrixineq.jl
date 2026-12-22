@@ -102,27 +102,29 @@ end
 get_nu(cone::LinMatrixIneq) = cone.side
 
 function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
-    if !cone.is_sparse
+    # pack the matrices into the columns of K to check their independence
+    if cone.is_sparse
+        pack_sparse!(cone, cone.sparseAs)
+    else
         cone.mat = zeros(R, cone.side, cone.side)
         cone.mat2 = zeros(R, cone.side, cone.side)
         cone.K = zeros(T, svec_length(R, cone.side), cone.dim)
         cone.scaled_dir = zeros(T, size(cone.K, 1))
+        for (K_i, A_i) in zip(eachcol(cone.K), cone.denseAs)
+            smat_to_svec!(K_i, A_i, sqrt(T(2)))
+        end
     end
-    cone.is_independent = are_independent(cone.is_sparse ? cone.sparseAs : cone.denseAs)
+    cone.is_independent = has_independent_cols!(cone.K)
     return
 end
 
-# whether nonzero Hermitian matrices are numerically linearly independent over the reals
-function are_independent(As::Vector{<:AbstractMatrix{R}}) where {R <: RealOrComplex}
-    all(!iszero, As) || return false
-    V = reduce(hcat, [vec(A) / norm(A) for A in As])
-    if issparse(V)
-        V = Matrix(V[unique(rowvals(V)), :])
-    end
-    V = (R <: Complex ? vcat(real(V), imag(V)) : V)
-    size(V, 1) < length(As) && return false
-    fact_R = qr!(V, ColumnNorm()).R
-    return abs(fact_R[end, end]) > maximum(size(V)) * eps(real(R))
+# whether the columns of a matrix are numerically linearly independent; overwrites the matrix
+function has_independent_cols!(K::Matrix{T}) where {T <: Real}
+    num_rows = count(!iszero, eachrow(K)) # do not count structural zeros in the tolerance
+    (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return false
+    foreach(normalize!, eachcol(K))
+    R_diag = diag(qr!(K, ColumnNorm()).R)
+    return abs(last(R_diag)) > num_rows * eps(T)
 end
 
 function set_initial_point!(arr::AbstractVector, cone::LinMatrixIneq)
@@ -226,7 +228,8 @@ end
 # use the generic factorization, which does not need it to be positive definite
 function update_hess_fact(cone::LinMatrixIneq)
     cone.hess_fact_updated && return issuccess(cone.hess_fact)
-    if cone.is_independent
+    # entries of a sparse K can underflow, so it can still have too few rows
+    if cone.is_independent && size(cone.K, 1) >= cone.dim
         @assert cone.grad_updated
         if !isdefined(cone, :K_qr) || size(cone.K_qr) != size(cone.K)
             cone.K_qr = zero(cone.K)
