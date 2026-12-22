@@ -51,7 +51,7 @@ struct IndependentQR{T <: Real} <: Factorization{T}
 end
 
 # from a pivoted QR factorization of M and its rank, also returning the column indices
-function independent_qr(qr_fact::Factorization{T}, rank::Int) where {T <: Real}
+function independent_qr(qr_fact::Factorization{T}, rank::Integer) where {T <: Real}
     (Q, col_piv) = get_Q_piv(qr_fact)
     R = UpperTriangular(qr_fact.R[1:rank, 1:rank])
     return (IndependentQR{T}(Q, R), col_piv[1:rank])
