@@ -390,6 +390,11 @@ function test_moi_cones(T::Type{<:Real})
                     LRO.positive_semidefinite_factorization(P[3, :]),
                 ]),
             )
+            @test MOI.supports_constraint(
+                Hypatia.Optimizer{T}(),
+                MOI.VectorAffineFunction{T},
+                typeof(moi_cone),
+            )
             hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
             @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
             @test MOI.dimension(moi_cone) == Cones.dimension(hyp_cone) == 3
@@ -403,6 +408,11 @@ function test_moi_cones(T::Type{<:Real})
                     LRO.positive_semidefinite_factorization(P[2, :]),
                     LRO.positive_semidefinite_factorization(P[3, :]),
                 ]),
+            )
+            @test MOI.supports_constraint(
+                Hypatia.Optimizer{T}(),
+                MOI.VectorAffineFunction{T},
+                typeof(moi_cone),
             )
             hyp_cone = Hypatia.cone_from_moi(T, moi_cone)
             @test hyp_cone isa Cones.WSOSInterpNonnegative{T, T}
