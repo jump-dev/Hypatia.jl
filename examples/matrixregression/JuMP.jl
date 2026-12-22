@@ -64,9 +64,10 @@ function build(inst::MatrixRegressionJuMP{T}) where {T <: Float64}
     model = JuMP.Model()
     JuMP.@variable(model, A[1:data_p, 1:data_m])
     JuMP.@variable(model, loss)
-    loss_mat = Y - X * A
+    obj = one(T) * loss
 
     if inst.nuc_obj
+        loss_mat = Y - X * A
         JuMP.@constraint(
             model,
             vcat(loss, vec(loss_mat')) in MOI.NormNuclearCone(data_m, data_n)
@@ -75,7 +76,12 @@ function build(inst::MatrixRegressionJuMP{T}) where {T <: Float64}
         if data_n > data_p
             # dimension reduction via QR
             F = qr(X, ColumnNorm())
-            loss_mat = (F.Q' * Y)[1:data_p, :] - F.R[1:data_p, 1:data_p] * F.P' * A
+            QtY = F.Q' * Y
+            loss_mat = QtY[1:data_p, :] - F.R[1:data_p, 1:data_p] * F.P' * A
+            # the rest of the loss does not depend on A
+            obj += sum(abs2, QtY[(data_p + 1):end, :]) / (2 * data_n)
+        else
+            loss_mat = Y - X * A
         end
         JuMP.@constraint(
             model,
@@ -83,7 +89,6 @@ function build(inst::MatrixRegressionJuMP{T}) where {T <: Float64}
         )
     end
 
-    obj = one(T) * loss
     if !iszero(inst.lam_fro)
         JuMP.@variable(model, t_fro)
         JuMP.@constraint(

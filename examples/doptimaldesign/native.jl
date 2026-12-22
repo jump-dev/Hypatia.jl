@@ -91,62 +91,53 @@ function build(inst::DOptimalDesignNative{T}) where {T <: Real}
     end
 
     if inst.geomean_obj
-        # auxiliary matrix variable has pq elements stored row-major, auxiliary
-        # lower tri variable has svec_length(q) elements, also stored row-major
+        # variables are the hypograph variable, np, u, and the pq elements of W, stored
+        # row-major; L = V * W is lower triangular
         pq = p * q
-        qq = q^2
-        num_trivars = Cones.svec_length(q)
-        c = vcat(-one(T), zeros(T, p + pq + num_trivars))
+        c = vcat(-one(T), zeros(T, 2p + pq))
 
-        A_VW = zeros(T, qq, pq)
-        A_lowertri = zeros(T, qq, num_trivars)
-        # rows index (i, j)
+        # rows are the entries of L above and on the diagonal, as functions of W
+        num_zeros = Cones.svec_length(q - 1)
+        A_L = zeros(T, num_zeros, pq)
+        G_geo = zeros(T, q, pq)
         row_idx = 1
         for i in 1:q
-            col_offset = sum(1:(i - 1)) + 1
-            A_lowertri[row_idx:(row_idx + i - 1), col_offset:(col_offset + i - 1)] =
-                -Matrix{T}(-I, i, i)
-            for j in 1:q
-                for k in 1:p
-                    # columns index (k, j)
-                    col_idx = (k - 1) * q + j
-                    A_VW[row_idx, col_idx] = V[i, k]
-                end
+            @views G_geo[i, i:q:end] .= -V[i, :]
+            for j in (i + 1):q
+                @views A_L[row_idx, j:q:end] .= V[i, :]
                 row_idx += 1
             end
         end
         A = [
-            zero(T) A zeros(T, 1, pq + num_trivars)
-            zeros(T, qq, 1 + p) A_VW A_lowertri
+            zero(T) A zeros(T, 1, p + pq)
+            zeros(T, 1, 1 + p) ones(T, 1, p) zeros(T, 1, pq) # sum(u) == q
+            zeros(T, num_zeros, 1 + 2p) A_L
         ]
-        b = vcat(b, zeros(T, qq))
+        b = vcat(b, T(q), zeros(T, num_zeros))
 
-        G_geo = zeros(T, q, num_trivars)
-        for i in 1:q
-            G_geo[i, sum(1:i)] = -1
-        end
         push!(cones, Cones.HypoGeoMean{T}(1 + q))
-        G_soc_epi = zeros(T, pq + p, p)
-        G_soc = zeros(T, pq + p, pq)
-        epi_idx = 1
+        # np[i] * u[i] >= ||W[i, :]||^2
+        G_soc_np = zeros(T, pq + 2p, p)
+        G_soc_u = zeros(T, pq + 2p, p)
+        G_soc_W = zeros(T, pq + 2p, pq)
+        row_idx = 1
         col_idx = 1
         for i in 1:p
-            push!(cones, Cones.EpiNormEucl{T}(q + 1))
-            G_soc_epi[epi_idx, i] = -sqrt(T(q))
-            G_soc[(epi_idx + 1):(epi_idx + q), col_idx:(col_idx + q - 1)] =
+            push!(cones, Cones.EpiPerSquare{T}(q + 2))
+            G_soc_np[row_idx, i] = -inv(T(2))
+            G_soc_u[row_idx + 1, i] = -1
+            G_soc_W[(row_idx + 2):(row_idx + q + 1), col_idx:(col_idx + q - 1)] =
                 Matrix{T}(-I, q, q)
-            epi_idx += q + 1
+            row_idx += q + 2
             col_idx += q
         end
-        zero1 = zeros(T, size(G_norminf, 1), pq + num_trivars)
-        zero2 = zeros(T, pq + p, num_trivars)
         G = [
-            zeros(T, size(G_norminf, 1)) G_norminf zero1
-            -one(T) zeros(T, 1, p + pq + num_trivars) # geomean
-            zeros(T, q, 1 + p + pq) G_geo # geomean
-            zeros(T, pq + p) G_soc_epi G_soc zero2 # epinormeucl
+            zeros(T, size(G_norminf, 1)) G_norminf zeros(T, size(G_norminf, 1), p + pq)
+            -one(T) zeros(T, 1, 2p + pq) # geomean
+            zeros(T, q, 1 + 2p) G_geo # geomean
+            zeros(T, pq + 2p) G_soc_np G_soc_u G_soc_W # epipersquare
         ]
-        h = vcat(h_norminf, zeros(T, p + 1 + q + pq))
+        h = vcat(h_norminf, zeros(T, 1 + q + pq + 2p))
     end
 
     if (inst.rootdet_obj && !inst.use_rootdet) || (inst.logdet_obj && !inst.use_logdet)

@@ -6,7 +6,8 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 #=
-find maximum volume hypercube with edges parallel to the axes inside a polyhedron
+find the maximum volume box with edges parallel to the axes and opposite corners at
+the origin and x >= 0, where x satisfies linear equalities
 =#
 
 struct MaxVolumeNative{T <: Real} <: ExampleInstanceNative{T}
@@ -99,7 +100,7 @@ function build(inst::MaxVolumeNative{T}) where {T <: Real}
             offset = offset_next
         end
 
-        for j in 1:(2^(num_layers - 1))
+        for j in 1:(2 ^ (num_layers - 1))
             # in the last layer, we use the original variables;
             # if beyond the number of variables in the actual
             # geometric mean, adding the buffer variable

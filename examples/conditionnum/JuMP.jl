@@ -42,9 +42,7 @@ function build(inst::ConditionNumJuMP{T}) where {T <: Float64}
     Mi = [rand_pd() for i in 1:len_y]
     M0 = rand_pd()
     # make some F_i matrices pos def
-    Fi = [
-        (rand() > 0.5 || i <= 2) ? rand_pd() : rand_sym() for i in 1:len_y
-    ]
+    Fi = [(rand() > 0.5 || i <= 2) ? rand_pd() : rand_sym() for i in 1:len_y]
     F0 = rand_pd() + I
 
     model = JuMP.Model()
@@ -64,18 +62,16 @@ function build(inst::ConditionNumJuMP{T}) where {T <: Float64}
             vcat(gamma, -nu, -y) in lmiT([id, M0, Mi...])
         end)
     else
-        S1 = Symmetric(nu * F0 + sum(y[i] * Fi[i] for i in eachindex(y)))
-        S2 = Symmetric(nu * M0 + sum(y[i] * Mi[i] for i in eachindex(y)) - I)
-        S3 = Symmetric(
-            gamma * Matrix(I, side, side) - nu * M0 -
-            sum(y[i] * Mi[i] for i in eachindex(y)),
+        F = JuMP.@expression(model, nu * F0 + sum(y[i] * Fi[i] for i in eachindex(y)))
+        M = JuMP.@expression(model, nu * M0 + sum(y[i] * Mi[i] for i in eachindex(y)))
+        JuMP.@constraints(
+            model,
+            begin
+                Symmetric(F) in JuMP.PSDCone()
+                Symmetric(M - I) in JuMP.PSDCone()
+                Symmetric(gamma * Matrix(I, side, side) - M) in JuMP.PSDCone()
+            end
         )
-
-        JuMP.@constraints(model, begin
-            S1 in JuMP.PSDCone()
-            S2 in JuMP.PSDCone()
-            S3 in JuMP.PSDCone()
-        end)
     end
 
     return model

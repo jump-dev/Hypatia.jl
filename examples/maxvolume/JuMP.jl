@@ -6,8 +6,9 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
 #=
-find maximum volume hypercube with edges parallel to the axes inside a polyhedron
-or an ellipsoid defined with l_1, l_infty, or l_2 ball constraints
+find the maximum volume box with edges parallel to the axes and opposite corners at
+the origin and x >= 0, where x is in a polyhedron or an ellipsoid defined with l_1 and
+l_infty, or l_2, ball constraints
 =#
 
 struct MaxVolumeJuMP{T <: Real} <: ExampleInstanceJuMP{T}
@@ -32,12 +33,13 @@ function build(inst::MaxVolumeJuMP{T}) where {T <: Float64}
     JuMP.@objective(model, Max, t)
     JuMP.@constraint(model, vcat(t, x) in MOI.GeometricMeanCone(n + 1))
 
+    Ax = JuMP.@expression(model, A * x)
     if inst.epinormeucl_constr
-        JuMP.@constraint(model, vcat(gamma, A * x) in JuMP.SecondOrderCone())
+        JuMP.@constraint(model, vcat(gamma, Ax) in JuMP.SecondOrderCone())
     end
     if inst.epinorminf_constrs
-        JuMP.@constraint(model, vcat(gamma, A * x) in MOI.NormInfinityCone(n + 1))
-        JuMP.@constraint(model, vcat(sqrt(n) * gamma, A * x) in MOI.NormOneCone(n + 1))
+        JuMP.@constraint(model, vcat(gamma, Ax) in MOI.NormInfinityCone(n + 1))
+        JuMP.@constraint(model, vcat(sqrt(n) * gamma, Ax) in MOI.NormOneCone(n + 1))
     end
 
     return model

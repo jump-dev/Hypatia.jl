@@ -31,7 +31,7 @@ function build(inst::ExperimentDesignJuMP{T}) where {T <: Float64}
     k = 2 * d
 
     V = randn(T, d, k)
-    V .*= sqrt(d / sum(eigvals(Symmetric(V * V'))))
+    V .*= sqrt(d) / norm(V)
 
     model = JuMP.Model()
     JuMP.@variable(model, x[1:k] >= 0)
