@@ -64,6 +64,7 @@ const JuMP_examples = [
     "entanglementassisted",
     "experimentdesign",
     "lotkavolterra",
+    "lovasztheta",
     "lyapunovstability",
     "matrixcompletion",
     "matrixquadratic",

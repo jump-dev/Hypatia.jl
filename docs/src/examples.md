@@ -20,6 +20,7 @@ New examples are welcomed and should be implemented similarly to the existing ex
   - [Experiment design.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/experimentdesign) Solve a general experiment design problem that minimizes a given convex spectral function of the information matrix subject to side constraints.
   - [Linear program.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/linearopt) Solve a simple linear program.
   - [Lotka-Volterra.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lotkavolterra) Find an optimal controller for a Lotka-Volterra model of population dynamics.
+  - [Lovász theta function.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lovasztheta) Compute the Lovász theta function of a sparse graph.
   - [Lyapunov stability.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lyapunovstability) Minimize an upper bound on the root mean square gain of a dynamical system.
   - [Matrix completion.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixcompletion) Complete a rectangular matrix by minimizing the nuclear norm and constraining the missing entries.
   - [Matrix quadratic.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixquadratic) Find a rectangular matrix that minimizes a linear function and satisfies a constraint on the outer product of the matrix.
