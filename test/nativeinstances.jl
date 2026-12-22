@@ -282,6 +282,29 @@ function dualinfeas4(T; options...)
     end
 end
 
+# the cone constraint is strictly slack at the optimum, so its dual point converges to zero
+function slackcone1(T; options...)
+    tol = test_tol(T)
+    for cone in (
+        Cones.EpiNormEucl{T}(3),
+        Cones.EpiPerSquare{T}(3),
+        Cones.GeneralizedPower{T}(T[1, 1] / 2, 1),
+    )
+        c = T[-1]
+        A = zeros(T, 0, 1)
+        b = T[]
+        G = T[1; 0; 0; -1;;]
+        h = T[1, 1000, 100, 0]
+        cones = Cone{T}[Cones.Nonnegative{T}(1), cone]
+
+        r = build_solve_check(c, A, b, G, h, cones, tol; options...)
+        @test r.status == Solvers.Optimal
+        @test r.primal_obj ≈ -1 atol = tol rtol = tol
+        @test r.s ≈ [0, 1000, 100, 1] atol = tol rtol = tol
+        @test norm(r.z[2:4]) ≈ 0 atol = tol
+    end
+end
+
 function nonnegative1(T; options...)
     tol = test_tol(T)
     Random.seed!(1)
