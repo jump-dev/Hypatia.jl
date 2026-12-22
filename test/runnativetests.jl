@@ -119,6 +119,26 @@ end
         end
     end
 
+    @testset "setup defaults and repeated setup" begin
+        T = Float64
+        @test Solvers.Solver{T}().reduce
+        syssolver = Solvers.SymIndefSparseSystemSolver{T}()
+        @test !Solvers.Solver{T}(syssolver = syssolver).reduce
+
+        # a solve that reuses the setup starts from the same state as the first solve
+        cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
+        (A, b) = (T[1 1 1], T[4])
+        model = Hypatia.Models.Model{T}(T[1, 2, 4], A, b, -one(T) * I, zeros(T, 3), cones)
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        (iters, obj) = (Solvers.get_num_iters(solver), Solvers.get_primal_obj(solver))
+        Solvers.modify_b(solver, b)
+        Solvers.solve(solver)
+        @test Solvers.get_num_iters(solver) == iters
+        @test Solvers.get_primal_obj(solver) == obj
+    end
+
     @testset "consistency check with large data" begin
         # x₁ is fixed to 1 and x₂ is free with zero cost
         T = Float64
@@ -134,8 +154,30 @@ end
         end
     end
 
+    @testset "inconsistent equalities with large data" begin
+        # after rescaling, the inconsistent entries are small relative to the largest in b or c
+        T = Float32
+        M = T(2)^22
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        unbounded = (T[16, 0, 1], T[1 0 0; 0 M M], T[256, 0])
+        infeasible = (T[256, 0], T[1 0; 0 M; 0 M], T[16, 0, 1])
+        for ((c, A, b), status) in (
+                (unbounded, Solvers.DualInconsistent),
+                (infeasible, Solvers.PrimalInconsistent),
+            ),
+            reduce in (false, true)
+
+            G = zeros(T, 1, length(c))
+            model = Hypatia.Models.Model{T}(c, A, b, G, T[1], cones)
+            solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+        end
+    end
+
     @testset "QRChol without rescaling, types of A and G" begin
-        # minimize x₂ subject to x₁ = 1 and x₂ ≥ 0
+        # minimize x₂ subject to x₂ ≥ 0, and x₁ = 1 unless A is empty
         T = Float64
         As = [T[1 0], sparse(T[1 0]), sparse(Int32[1], Int32[1], T[1], 1, 2)]
         Gs = [T[0 -1], sparse(T[0 -1]), T[0, -1]', -one(T) * I]

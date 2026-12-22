@@ -46,6 +46,12 @@ get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
     end
 end
 
+# largest residual of an equality system, each relative to the sum of the magnitudes of its
+# terms if that exceeds 1, so that one large entry does not hide an inconsistent equality
+function max_rel_residual(residual::Vector{T}, magnitude::Vector{T}) where {T <: Real}
+    return maximum(abs(r) / max(one(T), m) for (r, m) in zip(residual, magnitude))
+end
+
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
@@ -180,17 +186,16 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     lmul!(AG_Q, yz_sub)
 
     # residual = A' * yz_sub[1:p] + G' * yz_sub[(p + 1):end] - model.c
-    residual = copy(model.c)
-    @views mul!(residual, G', yz_sub[(p + 1):end], true, -1)
-    @views mul!(residual, A', yz_sub[1:p], true, true)
-    res_norm = norm(residual, Inf)
+    @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
+    residual = A' * y_sub + G' * z_sub - model.c
+    magnitude = abs.(A)' * abs.(y_sub) + abs.(G)' * abs.(z_sub) + abs.(model.c)
+    residual_max = max_rel_residual(residual, magnitude)
 
-    tol = solver.tol_inconsistent * (1 + norm(model.c, Inf))
-    if res_norm > tol
+    if residual_max > solver.tol_inconsistent
         if solver.verbose
             println(
                 "some dual equality constraints are inconsistent " *
-                "(residual norm $res_norm, tolerance $tol)",
+                "(relative residual $residual_max, tolerance $(solver.tol_inconsistent))",
             )
         end
         solver.status = DualInconsistent
@@ -303,14 +308,15 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         @views copyto!(x_sub1, model.b[y_keep_idxs])
         ldiv!(Ap_R', x_sub1)
         lmul!(Ap_Q, x_sub)
-        residual = norm(model.A * x_sub - model.b, Inf)
+        residual = A * x_sub - model.b
+        magnitude = abs.(A) * abs.(x_sub) + abs.(model.b)
+        residual_max = max_rel_residual(residual, magnitude)
 
-        tol = solver.tol_inconsistent * (1 + norm(model.b, Inf))
-        if residual > tol
+        if residual_max > solver.tol_inconsistent
             if solver.verbose
                 println(
                     "some primal equality constraints are inconsistent " *
-                    "(residual $residual, tolerance $tol)",
+                    "(relative residual $residual_max, tolerance $(solver.tol_inconsistent))",
                 )
             end
             solver.status = PrimalInconsistent
