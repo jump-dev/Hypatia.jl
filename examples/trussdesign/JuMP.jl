@@ -20,8 +20,8 @@ in units where equal volumes give t = 1
 K_i is nonzero only for the displacements of the two ends of bar i, so the matrix has the
 sparsity of the truss
 
-see e.g. "Semi-definite programming for topology optimization of trusses under multiple
-eigenvalue constraints" (1999) by Ohsaki, Fujisawa, Katoh & Kanno
+for a related problem, see "Semi-definite programming for topology optimization of trusses
+under multiple eigenvalue constraints" (1999) by Ohsaki, Fujisawa, Katoh & Kanno
 =#
 
 using SparseArrays
