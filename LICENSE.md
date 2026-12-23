@@ -34,6 +34,10 @@ The case files in `examples/optimalpowerflow/data` are from the
 **[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**. `case5_pjm_modified.m` is modified, as
 its header describes. The headers name the copyright holders.
 
+The graph `examples/maxcut/data/can_292.mtx` is from the
+**[SuiteSparse Matrix Collection](https://sparse.tamu.edu)**, under
+**[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)**. Its header names the author.
+
 **[Alfonso](https://github.com/dpapp-github/alfonso)**:
 
     Copyright (C) 2018, David Papp and Sercan Yildiz.
