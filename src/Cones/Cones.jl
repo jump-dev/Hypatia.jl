@@ -65,6 +65,15 @@ feasible for the cone.
 is_feas(cone::Cone)::Bool = (cone.feas_updated ? cone.is_feas : update_feas(cone))
 
 """
+    update_feas(cone::Cone)
+
+Test whether the currently-loaded primal point is strictly feasible for the cone,
+store the result in `cone.is_feas`, set `cone.feas_updated` to true, and return the
+result. Each cone type defines this function, which [`is_feas`](@ref) calls.
+"""
+function update_feas end
+
+"""
 $(SIGNATURES)
 
 Returns false only if the currently-loaded dual point is outside the interior of
@@ -80,6 +89,15 @@ The gradient of the cone's barrier function at the currently-loaded primal point
 grad(cone::Cone) = (cone.grad_updated ? cone.grad : update_grad(cone))
 
 """
+    update_grad(cone::Cone)
+
+Compute the gradient of the cone's barrier function at the currently-loaded primal
+point, store it in `cone.grad`, set `cone.grad_updated` to true, and return the
+gradient. Each cone type defines this function, which [`grad`](@ref) calls.
+"""
+function update_grad end
+
+"""
 $(SIGNATURES)
 
 The Hessian (symmetric positive definite) of the cone's barrier function at the
@@ -89,6 +107,15 @@ function hess(cone::Cone)
     cone.hess_updated && return cone.hess
     return update_hess(cone)
 end
+
+"""
+    update_hess(cone::Cone)
+
+Compute the Hessian of the cone's barrier function at the currently-loaded primal
+point, store it in `cone.hess`, set `cone.hess_updated` to true, and return the
+Hessian. Each cone type defines this function, which [`hess`](@ref) calls.
+"""
+function update_hess end
 
 """
 $(SIGNATURES)
@@ -129,16 +156,17 @@ end
 """
 $(SIGNATURES)
 
-Returns true if and only if the oracle for the third-order directional
-derivative oracle [`dder3`](@ref) can be computed.
+Returns true if and only if the third-order directional derivative oracle
+[`dder3`](@ref) can be computed. Defaults to true, so a cone type without that oracle
+must define a method that returns false.
 """
 use_dder3(::Cone)::Bool = true
 
 """
 $(SIGNATURES)
 
-Compute the third-order directional derivative, in the direction `dir`, the
-cone's barrier function at the currently-loaded primal point.
+Compute and return ``-\\frac{1}{2} \\nabla^3 F(s)[d, d]``, where ``d`` is the direction `dir`,
+``F`` is the cone's barrier function, and ``s`` is the currently-loaded primal point.
 """
 function dder3(cone::Cone, dir::AbstractVector) end
 
