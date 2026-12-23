@@ -22,7 +22,7 @@ Conic model corresponding to Hypatia's primal general conic form.
     $(FUNCTIONNAME){T}(c, A, b, G, h, cones; obj_offset = zero(T))
 
 `A` and `G` can be matrices, `UniformScaling`s such as `-I`, or linear operators such
-as those from LinearMaps.jl.
+as those from LinearMaps.jl, which the default system solver converts to dense matrices.
 """
 mutable struct Model{T <: Real}
     n::Int

@@ -12,15 +12,16 @@ CurrentModule = Hypatia.Solvers
 
 Hypatia's [`Solvers`](@ref) module provides a [`Solver`](@ref) type with low-level functions for solving models and querying solve information and conic certificates; see [Solvers module](@ref).
 
-Below is a simple example of a spectral norm optimization problem:
+The example below computes the spectral norm of a 3 by 4 matrix.
+The equality constraints fix `x[2:end]` to `b`, and the cone constraint makes `x[1]` an upper bound on the spectral norm of the matrix with entries `b + h[2:end]`.
 
 ```@example native
 using LinearAlgebra
 import Hypatia
 import Hypatia.Cones
 import Hypatia.Solvers
-import Random # hide
-Random.seed!(1) # hide
+import Random
+Random.seed!(1)
 
 T = BigFloat
 (Xn, Xm) = (3, 4)
@@ -53,7 +54,6 @@ Solvers.get_x(solver)
 CurrentModule = Hypatia
 ```
 
-[JuMP](https://github.com/jump-dev/JuMP.jl) is generally more user-friendly than Hypatia's native interface, though it may make sense to try the more-expressive native interface for large dense or structured models.
 Hypatia provides a MathOptInterface optimizer (see [`Optimizer`](@ref)) and exports sets for its predefined cones (see [MathOptInterface cones](@ref)).
 
 Below is a simple example from D-optimal experiment design:
@@ -62,8 +62,8 @@ Below is a simple example from D-optimal experiment design:
 using LinearAlgebra
 using JuMP
 using Hypatia
-import Random # hide
-Random.seed!(1) # hide
+import Random
+Random.seed!(1)
 
 model = Model(() -> Hypatia.Optimizer(verbose = false))
 @variable(model, x[1:3] >= 0)
@@ -95,7 +95,7 @@ value.(x)
 ### Options
 
 The options of the solver, such as its tolerances and limits, are listed under [`Solvers.Solver`](@ref).
-They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and can also be set on a JuMP model:
+They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and most can also be set on a JuMP model, for the next solve:
 
 ```@example jump
 set_attribute(model, "tol_feas", 1e-9)
@@ -108,7 +108,7 @@ The solver-independent functions `set_silent` and `set_time_limit_sec` also work
 ### Floating point types
 
 JuMP models use `Float64` by default.
-For another real type, such as `BigFloat`, give the type to both the model and the optimizer:
+For another floating point type, such as `BigFloat`, give the type to both the model and the optimizer:
 
 ```@example jump
 model = GenericModel{BigFloat}(Hypatia.Optimizer{BigFloat})

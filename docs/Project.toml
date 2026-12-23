@@ -5,4 +5,4 @@ JuMP = "4076af6c-e467-56ae-b986-b466b2749572"
 
 [compat]
 Documenter = "1"
-JuMP = "1"
+JuMP = "1.24"

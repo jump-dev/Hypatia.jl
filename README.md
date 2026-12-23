@@ -72,7 +72,7 @@ value.(x)
 ```
 See our [D-optimal design](https://github.com/jump-dev/Hypatia.jl/blob/master/examples/doptimaldesign/JuMP.jl) example for more information and references.
 
-Hypatia's [options](https://jump.dev/Hypatia.jl/dev/api/solvers/#Hypatia.Solvers.Solver), such as `verbose` above, are keyword arguments of `Hypatia.Optimizer`, and can also be set with JuMP's `set_attribute`.
+Hypatia's [options](https://jump.dev/Hypatia.jl/dev/api/solvers/#Hypatia.Solvers.Solver), such as `verbose` above, are keyword arguments of `Hypatia.Optimizer`, and most can also be set with JuMP's `set_attribute`.
 
 Many more examples using the native interface or JuMP can be found in the [examples folder](https://github.com/jump-dev/Hypatia.jl/tree/master/examples).
 
