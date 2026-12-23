@@ -32,6 +32,7 @@ import Hypatia.symm_fact_copy!
 import Hypatia.posdef_fact_copy!
 import Hypatia.outer_prod!
 import Hypatia.HYPATIA_VERSION
+import Hypatia.counted
 
 const RealOrNothing = Union{Real, Nothing}
 const BoolOrNothing = Union{Bool, Nothing}
@@ -967,7 +968,17 @@ function free_memory(
     return free_memory(syssolver.fact_cache)
 end
 
-_plural(n::Integer) = n == 1 ? "" : "s"
+function Base.show(io::IO, solver::Solver)
+    print(io, typeof(solver), ": ", solver.status)
+    # the statuses after DualInconsistent are set by the iterations
+    if solver.status > DualInconsistent
+        print(io, " after ", counted(solver.num_iters, "iteration"))
+    end
+    if solver.status != NotLoaded
+        print(io, "; ", Models.describe_size(solver.orig_model))
+    end
+    return
+end
 
 # verbose helpers
 function print_header(stepper::Stepper, solver::Solver{T}) where {T}
@@ -981,13 +992,18 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
         typeof(solver.syssolver),
     ) config.reduce config.use_dense_model
     println()
-    @printf "Problem with %i variable%s, %i equality constraint%s and %i cone%s:" model.n _plural(
-        model.n,
-    ) model.p _plural(model.p) length(model.cones) _plural(length(model.cones))
-    println()
-    for (cone, idxs) in zip(model.cones, model.cone_idxs)
-        @printf "%i-dimensional %s cone." length(idxs) Cones.pretty_name(cone)
-        println()
+    orig_model = solver.orig_model
+    println("Problem with ", Models.describe_size(orig_model), ":")
+    names = Cones.pretty_name.(orig_model.cones)
+    for name in unique(names)
+        cones = orig_model.cones[names .== name]
+        println(length(cones), " ", Cones.describe(cones), ".")
+    end
+    if (model.n, model.p) != (orig_model.n, orig_model.p)
+        println(
+            "Solving with $(counted(model.n, "variable")) and " *
+            "$(counted(model.p, "equality constraint")) after preprocessing.",
+        )
     end
     println()
     @printf("%5s %12s %12s |%9s ", "iter", "p_obj", "d_obj", "abs_gap")

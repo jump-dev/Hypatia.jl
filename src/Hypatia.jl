@@ -18,6 +18,9 @@ const HYPATIA_VERSION = string(pkgversion(@__MODULE__))
 # UMFPACK, CHOLMOD, and SPQR are GPL and absent from Julia builds with USE_GPL_LIBS=0
 const USE_GPL_LIBS = Base.USE_GPL_LIBS
 
+# a number and a noun, for printing
+counted(n::Integer, noun::String) = "$n $noun$(n == 1 ? "" : "s")"
+
 # linear algebra helpers
 using LinearAlgebra
 using GenericLinearAlgebra

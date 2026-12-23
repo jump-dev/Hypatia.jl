@@ -13,6 +13,7 @@ module Models
 using DocStringExtensions
 using LinearAlgebra
 import Hypatia.Cones
+import Hypatia.counted
 
 """
 $(TYPEDEF)
@@ -85,6 +86,16 @@ function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
 end
 
 get_cone_idxs(model::Model) = model.cone_idxs
+
+function describe_size(model::Model)
+    num_cones = length(model.cones)
+    return "$(counted(model.n, "variable")), " *
+           "$(counted(model.p, "equality constraint")) and $(counted(num_cones, "cone"))"
+end
+
+function Base.show(io::IO, model::Model)
+    return print(io, typeof(model), " with ", describe_size(model))
+end
 
 # convert UniformScaling A and G to diagonal matrices, which have a size, and other linear
 # operators to dense matrices if use_dense

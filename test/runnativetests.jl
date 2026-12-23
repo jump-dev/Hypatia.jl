@@ -70,6 +70,41 @@ struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
 Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
 
 @testset "native tests" begin
+    @testset "printing" begin
+        cones = Hypatia.Cones.Cone{Float64}[
+            Hypatia.Cones.EpiNormEucl{Float64}(3),
+            Hypatia.Cones.Nonnegative{Float64}(2),
+            Hypatia.Cones.EpiNormEucl{Float64}(4),
+        ]
+        c = Float64[1, 0, 0, 1, 1, 1, 0, 0, 0]
+        A = Float64[0 1 0 0 0 0 0 0 0]
+        model = Hypatia.Models.Model{Float64}(c, A, [1.0], -1.0I, zeros(9), cones)
+        @test repr(cones[2]) == "nonnegative cone of dimension 2"
+        sizes = "9 variables, 1 equality constraint and 3 cones"
+        @test repr(model) == "$(typeof(model)) with $sizes"
+
+        solver = Solvers.Solver{Float64}()
+        @test repr(solver) == "$(typeof(solver)): NotLoaded"
+        Solvers.load(solver, model)
+        @test repr(solver) == "$(typeof(solver)): Loaded; $sizes"
+        log = mktemp() do path, io
+            redirect_stdout(() -> Solvers.solve(solver), io)
+            flush(io)
+            return read(path, String)
+        end
+        @test occursin(
+            """
+            Problem with $sizes:
+            2 Euclidean norm cones of dimensions 3 to 4.
+            1 nonnegative cone of dimension 2.
+            Solving with 8 variables and 0 equality constraints after preprocessing.
+            """,
+            log,
+        )
+        iters = Solvers.get_num_iters(solver)
+        @test repr(solver) == "$(typeof(solver)): Optimal after $iters iterations; $sizes"
+    end
+
     @testset "sparse rescaling $T" for T in all_reals
         c = T[0, -16, 0, 0]
         b = T[0, -4, 0]
