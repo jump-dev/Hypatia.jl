@@ -602,11 +602,24 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
                 syssolver,
             )
             Solvers.load(solver, model())
-            @test_logs (:warn,) Solvers.solve(solver)
+            @test_logs (:warn, r"not finite") Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.NumericalFailure
             @test Solvers.get_num_iters(solver) == 0
             @test all(isfinite, Solvers.get_x(solver))
         end
+    end
+
+    @testset "overflow in the initial point, $T" for T in all_reals
+        # maximize x subject to x / 8 ≤ h₁, x / 8 ≤ 0
+        G = fill(T(0.125), 2, 1)
+        h = T[floatmax(T) / 2, 0]
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        model = Hypatia.Models.Model{T}(T[-1], zeros(T, 0, 1), T[], G, h, cones)
+        solver = Solvers.Solver{T}(; verbose = false, rescale = false)
+        Solvers.load(solver, model)
+        @test_logs (:warn, r"not finite") Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.NumericalFailure
+        @test all(isnan, Solvers.get_x(solver))
     end
 
     @testset "dependent dual equalities, G a multiple of I" begin

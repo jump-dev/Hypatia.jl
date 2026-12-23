@@ -843,14 +843,16 @@ end
 
 # check convergence criteria, with relaxed tolerances if check_near
 function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <: Real}
-    # the point is not valid if the last step failed
-    min(solver.point.tau[], solver.point.kap[], solver.mu) > 0 || return false
-
     near_factor = (check_near ? solver.near_factor : one(T))
     near = (check_near ? "near " : "")
     tau = solver.point.tau[]
     primal_obj_t = solver.primal_obj_t
     dual_obj_t = solver.dual_obj_t
+
+    # the point is not valid if the last step failed, and an infinite objective passes the
+    # relative checks
+    min(tau, solver.point.kap[], solver.mu) > 0 || return false
+    isfinite(primal_obj_t) && isfinite(dual_obj_t) || return false
 
     # check optimality
     worst_feas = max(solver.x_feas, solver.y_feas, solver.z_feas)

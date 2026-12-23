@@ -38,8 +38,8 @@ function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real
     iszero(solver.max_ref_steps) && return true
     copyto!(best, dir.vec)
     res_norm = update_residual(stepper, solver)
-    if isnan(res_norm)
-        @warn("search direction is not finite; terminating")
+    if !isfinite(res_norm)
+        @warn("residual of the search direction is not finite; terminating")
         solver.status = NumericalFailure
         return false
     end
