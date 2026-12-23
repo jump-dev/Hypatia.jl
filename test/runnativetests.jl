@@ -304,6 +304,33 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
+    @testset "consistency check with nearly parallel equalities" begin
+        # the solution of the first two equalities is about 10⁸, so it has large rounding errors,
+        # and the last two equalities are x₃ = 1 and x₃ = 1 or 2
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        A = T[1 1 0; 1 1+1e-8 0; 0 0 1; 0 0 1]
+        for (b_last, primal_status, dual_status) in (
+                (1, Solvers.Optimal, Solvers.Optimal),
+                (2, Solvers.PrimalInconsistent, Solvers.DualInconsistent),
+            ),
+            reduce in (false, true)
+
+            b = T[1, 2, 1, b_last]
+            for (c, A, b, status) in (
+                (zeros(T, 3), A, b, primal_status),
+                (b, Matrix(A'), zeros(T, 3), dual_status),
+            )
+                G = zeros(T, 1, length(c))
+                model = Hypatia.Models.Model{T}(c, A, b, G, T[1], cones)
+                solver = Solvers.Solver{T}(; verbose = false, reduce = reduce)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test Solvers.get_status(solver) == status
+            end
+        end
+    end
+
     @testset "invalid options" begin
         T = Float64
         syssolver = Solvers.SymIndefDenseSystemSolver{T}()
