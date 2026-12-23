@@ -15,6 +15,7 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Cones" => "cones.md",
+        "Defining a new cone" => "newcone.md",
         "Modeling" => "modeling.md",
         "Solving" => "solving.md",
         "Examples" => "examples.md",
