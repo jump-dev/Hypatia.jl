@@ -9,8 +9,7 @@ A new cone is a Julia type with a few methods, and needs no change to Hypatia.
 This page defines one, checks it, and uses it from JuMP.
 
 The example is an intersection of two cones that Hypatia already has.
-In a model, an intersection needs no new cone: use one constraint for each cone, on the same variables.
-For the model at the end of this page, both ways take about the same number of iterations.
+In a model, such an intersection needs no new cone, and one constraint for each cone on the same variables is usually the better choice, here `vcat(1, x) in SecondOrderCone()` and `x .>= 0`.
 A new cone is worth its code if the predefined cones cannot represent a set, or need many more variables and constraints to do so.
 
 ## The cone and its barrier
@@ -21,17 +20,18 @@ The example cone is the intersection of a second-order cone with nonnegativity o
 \mathcal{K} = \{ (t, x) \in \mathbb{R} \times \mathbb{R}^n : \lVert x \rVert \leq t, \ x \geq 0 \}.
 ```
 
-It has the barrier function
+On the interior of the cone, the barrier function is
 
 ```math
 F(t, x) = -\log(t^2 - \lVert x \rVert^2) - \sum_{i=1}^n \log(x_i).
 ```
 
 This is an LHSCB because of a general rule: if ``F_1`` and ``F_2`` are LHSCBs for two cones, with parameters ``\nu_1`` and ``\nu_2``, then ``F_1 + F_2`` is an LHSCB for the intersection of the cones, with parameter ``\nu_1 + \nu_2``.
-Here the parameters are ``2`` for the second-order cone and ``n`` for the ``n`` logarithms, so ``\nu = n + 2``.
+The rule also holds if each barrier is applied to a linear function of the variables, such as ``x`` as a function of ``(t, x)``, as long as the intersection contains no line.
+Here the parameters are ``2`` for the second-order cone and ``n`` for the nonnegative orthant, so ``\nu = n + 2``.
 
 The rule needs a point in the interior of both cones.
-Without one, the intersection is not a proper cone and has no barrier; use equality constraints for the subspace that contains it.
+Without one, the intersection lies in a smaller subspace; use equality constraints for the subspace, and a cone in the coordinates of the subspace.
 
 With ``s = (t, x)``, ``J = \mathrm{Diag}(1, -1, \ldots, -1)`` and ``d = s' J s = t^2 - \lVert x \rVert^2``, the derivatives of ``F`` are
 
@@ -50,8 +50,9 @@ where ``v = (r, w)`` is a direction, ``a = s' J v``, ``b = v' J v``, and the ope
 ## The cone type
 
 A cone is a mutable subtype of [`Cone`](@ref).
-The default methods of the interface read and write the fields below by name, so a new cone needs all of them, except the last, which is for its own use.
-They also allocate the vectors before a solve, so the constructor only sets the first two fields.
+The default methods of the interface read and write the fields below by name, so a cone that uses these methods needs the fields.
+Only `dder3`, for the optional oracle of that name, and `dist`, which is specific to this cone, can be left out.
+The default methods also allocate the vectors before a solve, so the constructor only sets the first two fields.
 
 ```@example newcone
 using LinearAlgebra
@@ -59,7 +60,7 @@ import Hypatia
 import Hypatia.Cones
 
 mutable struct NonnegBall{T <: Real} <: Cones.Cone{T}
-    use_dual_barrier::Bool # whether the model uses the dual cone
+    use_dual_barrier::Bool # whether the model uses the dual of this cone
     dim::Int
 
     # the current primal and dual points, and oracle values at the primal point
@@ -100,12 +101,12 @@ end
 
 A cone must define:
 
-  - [`get_nu`](@ref), the barrier parameter,
+  - [`get_nu`](@ref), the barrier parameter, unless it is in a field `nu`,
   - [`set_initial_point!`](@ref), which sets a point in the interior of the cone,
   - [`update_feas`](@ref), which tests whether the current point is in the interior,
   - [`update_grad`](@ref) and [`update_hess`](@ref), which compute the gradient and Hessian of the barrier at the current point.
 
-The solver calls [`is_feas`](@ref), [`grad`](@ref) and [`hess`](@ref), which call these `update` functions once for each new point.
+The solver calls [`is_feas`](@ref), [`grad`](@ref) and [`hess`](@ref), which call these `update` functions at most once for each new point.
 The feasibility test comes first and the others are only used if it succeeds, so it can store values for them, such as `dist` here.
 
 ```@example newcone
@@ -145,12 +146,11 @@ end
 nothing # hide
 ```
 
-Any interior point works as the initial point.
-This one satisfies ``s = -\nabla F(s)``, so that the initial primal and dual points are equal.
+Any interior point ``s`` works as the initial point, and the solver uses ``-\nabla F(s)`` as the initial dual point.
+Here the two are equal.
 
 A cone must also either define the third-order oracle [`dder3`](@ref), or state that it has none with `Cones.use_dder3(::NonnegBall) = false`, and then it needs no `dder3` field.
-The solver uses this oracle to correct its search directions for the curvature of the barrier.
-For the model below, the solve takes about half as many iterations with it.
+The solver uses this oracle mainly to correct its search directions for the curvature of the barrier, which usually reduces the number of iterations.
 
 ```@example newcone
 function Cones.dder3(cone::NonnegBall, v::AbstractVector)
@@ -191,6 +191,7 @@ third = ForwardDiff.derivative(e -> ForwardDiff.hessian(F, s + e * v) * v, 0.0)
 @assert dot(s, Cones.grad(cone)) ≈ -Cones.get_nu(cone)
 ```
 
+To check another point, call `Cones.load_point` and then `Cones.reset_data(cone)`, which marks the stored values as out of date.
 The last line holds for every logarithmically homogeneous barrier with parameter ``\nu``.
 These checks do not show that a function is self-concordant, which needs a proof, such as the rule for sums above.
 
@@ -242,8 +243,8 @@ value.(x)
 ## The dual cone
 
 No oracle for the dual cone is needed.
-The solver uses the barrier of ``\mathcal{K}`` for a constraint in ``\mathcal{K}``, and also for a constraint in ``\mathcal{K}^*``, which `use_dual = true` selects.
-If a barrier is only known for the dual cone, define the type for that cone and use it with `use_dual = true`.
+The solver uses the barrier of ``\mathcal{K}`` for a constraint in ``\mathcal{K}``, and also for a constraint in ``\mathcal{K}^*``, which `use_dual = true` selects here through the field `use_dual_barrier`.
+If a barrier is only known for the dual of the cone in a model, define the type for that dual cone and use it with `use_dual = true`.
 
 The dual value of a constraint in ``\mathcal{K}`` is in the dual cone, which for this example is
 
@@ -261,8 +262,8 @@ dual(con)
 
 ## Optional oracles
 
-The other [Cone oracles](@ref) have default methods that use the explicit Hessian and a factorization of it.
-Methods that use the structure of the cone can be faster and more accurate, most of all for [`hess_prod!`](@ref Hypatia.Cones.hess_prod!) and [`inv_hess_prod!`](@ref Hypatia.Cones.inv_hess_prod!).
-[`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) can reject a point before the Hessian is computed.
+By default, [`hess_prod!`](@ref Hypatia.Cones.hess_prod!) multiplies by the explicit Hessian, and [`inv_hess`](@ref Hypatia.Cones.inv_hess) and [`inv_hess_prod!`](@ref Hypatia.Cones.inv_hess_prod!) use a factorization of it.
+Methods that use the structure of the cone can be faster and more accurate.
+[`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) returns true by default; a test of the dual point can reject it before the Hessian is computed.
 A cone can allocate workspace for its oracles in a method of `Cones.setup_extra_data!`.
-See the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for examples.
+See the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for examples, such as [`DoublyNonnegativeTri`](@ref Hypatia.Cones.DoublyNonnegativeTri), which is also an intersection of two cones.

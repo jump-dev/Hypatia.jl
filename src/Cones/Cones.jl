@@ -165,7 +165,7 @@ use_dder3(::Cone)::Bool = true
 """
 $(SIGNATURES)
 
-Compute ``-\\frac{1}{2} \\nabla^3 F(s)[d, d]``, where ``d`` is the direction `dir`,
+Compute and return ``-\\frac{1}{2} \\nabla^3 F(s)[d, d]``, where ``d`` is the direction `dir`,
 ``F`` is the cone's barrier function, and ``s`` is the currently-loaded primal point.
 """
 function dder3(cone::Cone, dir::AbstractVector) end
