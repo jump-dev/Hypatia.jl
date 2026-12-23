@@ -29,20 +29,20 @@ struct Refinement{T <: Real}
 end
 
 # calculate direction given rhs, and apply iterative refinement until the residual is
-# below the cutoff or decreases slowly; return whether the direction can be used
+# below the cutoff or decreases slowly; return whether the direction is finite
 function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real}
     dir = stepper.dir
     best = stepper.refinement.best
 
     solve_system(solver.syssolver, solver, dir, stepper.rhs)
-    iszero(solver.max_ref_steps) && return true
-    copyto!(best, dir.vec)
-    res_norm = update_residual(stepper, solver)
-    if !isfinite(res_norm)
-        @warn("residual of the search direction is not finite; terminating")
+    if !all(isfinite, dir.vec)
+        @warn("search direction is not finite; terminating")
         solver.status = NumericalFailure
         return false
     end
+    iszero(solver.max_ref_steps) && return true
+    copyto!(best, dir.vec)
+    res_norm = update_residual(stepper, solver)
 
     is_slow = false
     while res_norm > solver.res_norm_cutoff && !is_slow

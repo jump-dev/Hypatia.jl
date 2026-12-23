@@ -578,7 +578,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
             @test Solvers.get_num_iters(solver) <= 20
 
-            # no status is reported for a point that is not valid
+            # the point is not accepted if mu is not positive
             solver.mu = 0
             @test !Solvers.check_converged(solver, true)
         end
@@ -587,13 +587,13 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         steppers = (Solvers.CombinedStepper{T}, Solvers.PredOrCentStepper{T})
         for (stepper, num_dirs) in zip(steppers, (4, 2)), failed_dir in 1:num_dirs
             num_solves = 0
-            function make_nan!(sol, is_refinement)
+            function spoil!(sol, is_refinement)
                 is_refinement || (num_solves += 1)
-                num_solves == failed_dir && (sol.x .= NaN)
+                num_solves == failed_dir && (sol.x .= (isodd(failed_dir) ? NaN : Inf))
                 return sol
             end
             syssolver =
-                InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), make_nan!)
+                InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), spoil!)
             solver = Solvers.Solver{T}(;
                 verbose = false,
                 reduce = false,

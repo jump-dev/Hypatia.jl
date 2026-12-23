@@ -849,8 +849,9 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
     primal_obj_t = solver.primal_obj_t
     dual_obj_t = solver.dual_obj_t
 
-    # the point is not valid if the last step failed
-    min(tau, solver.point.kap[], solver.mu) > 0 || return false
+    # the point can be invalid if the solve stopped because of a numerical failure
+    is_valid = min(tau, solver.point.kap[], solver.mu) > 0
+    is_valid && all(isfinite, solver.point.vec) || return false
 
     # check optimality
     worst_feas = max(solver.x_feas, solver.y_feas, solver.z_feas)
@@ -867,12 +868,11 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         end
     end
 
-    # check primal or dual infeasibility; any residual is small relative to an infinite
-    # objective
+    # check primal or dual infeasibility
     if tau <= near_factor * solver.tol_tau_infeas
         tol = near_factor * solver.tol_infeas
 
-        if (eps(T) < dual_obj_t < Inf) && (solver.x_norm_res_t <= tol * dual_obj_t)
+        if (dual_obj_t > eps(T)) && (solver.x_norm_res_t <= tol * dual_obj_t)
             solver.verbose && println(near, "primal infeasibility detected; terminating")
             solver.status = (check_near ? NearPrimalInfeasible : PrimalInfeasible)
             solver.primal_obj = primal_obj_t
@@ -881,7 +881,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         end
 
         yz_res = max(solver.y_norm_res_t, solver.z_norm_res_t)
-        if (-Inf < primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
+        if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
             solver.verbose && println(near, "dual infeasibility detected; terminating")
             solver.status = (check_near ? NearDualInfeasible : DualInfeasible)
             solver.primal_obj = primal_obj_t
