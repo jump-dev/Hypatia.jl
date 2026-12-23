@@ -507,16 +507,17 @@ function certificate_error(solver::Solver{T}, is_primal::Bool, A, G) where {T <:
     col_diag = Diagonal(one_if_zero.(cols))
 
     # changing only the row or column with the largest multiplier removes the residual
+    R = promote_type(T, eltype(A), eltype(G)) # keep any wider entry type
     if is_primal
         obj = -dot(model.b, y) - dot(model.h, z)
-        res_x = mul!(zero(x), A', y)
+        res_x = mul!(zeros(R, length(x)), A', y)
         mul!(res_x, G', z, true, true)
         res = norm(col_diag \ res_x, Inf)
         multiplier = max(norm(A_diag * y, Inf), norm(G_diag * z, Inf))
     else
         obj = -dot(model.c, x)
-        res_y = mul!(zero(y), A, x)
-        res_z = mul!(copy(s), G, x, true, true)
+        res_y = mul!(zeros(R, length(y)), A, x)
+        res_z = mul!(Vector{R}(s), G, x, true, true)
         res = max(norm(A_diag \ res_y, Inf), norm(G_diag \ res_z, Inf))
         multiplier = norm(col_diag * x, Inf)
     end

@@ -655,6 +655,13 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             end
         end
 
+        @testset "entries smaller than the solver's number type allows" begin
+            # 1e-46 x ≤ -1
+            T = Float32
+            solver = solve_lp(T[0], no_eqs(T, 1)..., [1e-46;;], T[-1])
+            @test !(Solvers.get_status(solver) in infeasible)
+        end
+
         @testset "types of A and G" begin
             # maximize x₂ subject to x₂ ≥ 0, also with x₁ = 1 or x₁ ≥ 0
             (A0, b0) = no_eqs(Float64, 2)

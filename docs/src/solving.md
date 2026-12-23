@@ -91,15 +91,15 @@ The sizes of the residuals of the three equalities are at most `tol_feas`, relat
 The gap is small: `s'z` is at most `tol_abs_opt`, or `s'z` or the difference of the objective values is at most `tol_rel_opt`, relative to the smaller of the two absolute objective values, or to one if that is larger.
 
 `PrimalInfeasible`: `y, z` is nearly a proof that no feasible point exists, that is, `A'y + G'z` is nearly zero and `-b'y - h'z` is positive.
-It is only considered once `tau`, the homogenizing variable of the embedding, is at most `tol_tau_infeas`.
+It is only considered if `-b'y - h'z` is more than `eps(T)`, where `T` is the number type, and `tau`, the homogenizing variable of the embedding, is at most `tol_tau_infeas`.
 Then two tests decide whether it is good enough:
 
  1. *Does it exclude feasible points?* The size of `A'y + G'z` is at most `tol_infeas` times `-b'y - h'z`. Then the absolute entries of any feasible `x` sum to at least `1 / tol_infeas`.
- 2. *Is it a proof for the given data?* It is an exact proof for a model that is close to the given one, before preprocessing and rescaling. If the rows and then the columns of `A` and `G` are divided by their largest absolute entry, no entry differs by more than `tol_feas`. The rows of a cone share one divisor, except for the nonnegative cone. So `1e-12 x ≥ 0` counts as much as `x ≥ 0`, which is the same constraint. This test is skipped if `A` or `G` is a linear operator, whose entries are not available.
+ 2. *Is it a proof for the given data?* It is an exact proof for a model that is close to the given one, before preprocessing and rescaling. If the rows and then the columns of `A` and `G` are divided by their largest absolute entry, no entry differs by more than `tol_feas`. Zero rows and columns are not divided, and the rows of a cone share one divisor, except for the nonnegative cone. So `1e-12 x ≥ 0` counts as much as `x ≥ 0`, which is the same constraint. This test is skipped if `A` or `G` is a linear operator, whose entries are not available.
 
 `DualInfeasible`: `x` is nearly a direction in which the primal objective improves forever, that is, `Ax` and `Gx + s` are nearly zero and `c'x` is negative.
 If such a direction is exact and the primal has a feasible point, the primal is unbounded.
-The same two tests are applied to `Ax`, `Gx + s` and `-c'x`, and the first excludes dual feasible points that are not large.
+The same conditions and tests are applied to `Ax`, `Gx + s` and `-c'x`, and the first excludes dual feasible points that are not large.
 
 A model with only very large solutions, or one that is within the tolerance of an infeasible model, can still be reported as infeasible.
 
