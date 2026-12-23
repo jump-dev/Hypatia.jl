@@ -36,7 +36,7 @@ model = Hypatia.Models.Model{T}(c, A, b, G, h, cones);
 nothing # hide
 ```
 
-Now we call optimize and query the solution.
+Now we load the model, solve it and query the solution.
 The log describes the model after the equality constraints are eliminated:
 
 ```@repl native
@@ -121,4 +121,4 @@ optimize!(model)
 value(t)
 ```
 
-A set with a type parameter must have the same type, for example `MOI.PowerCone(BigFloat(0.5))`.
+A set that has the floating point type as a parameter must use the same type, for example `MOI.PowerCone(BigFloat(0.5))`.

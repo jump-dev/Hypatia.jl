@@ -23,7 +23,7 @@ New examples are welcomed and should be implemented similarly to the existing ex
   - [Lotka-Volterra.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lotkavolterra) Find an optimal controller for a Lotka-Volterra model of population dynamics.
   - [Lovász theta function.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lovasztheta) Compute the Lovász theta function of a sparse graph.
   - [Lyapunov stability.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/lyapunovstability) Minimize an upper bound on the root mean square gain of a dynamical system.
-  - [Matrix completion.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixcompletion) Complete a matrix by minimizing its nuclear or spectral norm and constraining the missing entries.
+  - [Matrix completion.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixcompletion) Complete a matrix by minimizing its nuclear or spectral norm, optionally with a constraint on the geometric mean of the missing entries.
   - [Matrix quadratic.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixquadratic) Find a rectangular matrix that maximizes a linear function and satisfies a constraint on the outer product of the matrix.
   - [Matrix regression.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/matrixregression) Solve a multiple-output (or matrix) regression problem with regularization terms (such as ``\ell_1``, ``\ell_2``, or nuclear norm).
   - [Max-cut.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/maxcut) Solve the semidefinite relaxation of the maximum cut problem on a sparse graph.
