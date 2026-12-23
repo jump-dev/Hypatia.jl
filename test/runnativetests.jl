@@ -577,6 +577,35 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
             @test Solvers.get_num_iters(solver) <= 20
+
+            # no status is reported for a point that is not valid
+            solver.mu = 0
+            @test !Solvers.check_converged(solver, true)
+        end
+
+        # the solve stops at the current point if one of the directions is not finite
+        steppers = (Solvers.CombinedStepper{T}, Solvers.PredOrCentStepper{T})
+        for (stepper, num_dirs) in zip(steppers, (4, 2)), failed_dir in 1:num_dirs
+            num_solves = 0
+            function make_nan!(sol, is_refinement)
+                is_refinement || (num_solves += 1)
+                num_solves == failed_dir && (sol.x .= NaN)
+                return sol
+            end
+            syssolver =
+                InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), make_nan!)
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = false,
+                near_factor = 1,
+                stepper = stepper(),
+                syssolver,
+            )
+            Solvers.load(solver, model())
+            @test_logs (:warn,) Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.NumericalFailure
+            @test Solvers.get_num_iters(solver) == 0
+            @test all(isfinite, Solvers.get_x(solver))
         end
     end
 

@@ -843,6 +843,9 @@ end
 
 # check convergence criteria, with relaxed tolerances if check_near
 function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <: Real}
+    # the point is not valid if the last step failed
+    min(solver.point.tau[], solver.point.kap[], solver.mu) > 0 || return false
+
     near_factor = (check_near ? solver.near_factor : one(T))
     near = (check_near ? "near " : "")
     tau = solver.point.tau[]
