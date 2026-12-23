@@ -15,29 +15,46 @@ semidefinite relaxation of the maximum cut problem on a graph with Laplacian L
     Diagonal(y) - L / 4 in intersect(S_+^n, S^n(E))
 where E is a chordal extension of the sparsity pattern of L
 
-the graph is a square grid on a torus, with unit weights and odd side; it is
-vertex-transitive, so a multiple of the all-ones vector is optimal for y, and the optimal
-value is n / 4 times the largest eigenvalue of L, which is 4 (1 + cos(pi / side))
+the graph has unit weights, and is one of:
+- a square grid on a torus, with odd side; it is vertex-transitive, so a multiple of the
+all-ones vector is optimal for y, and the optimal value is n / 4 times the largest eigenvalue
+of L, which is 4 (1 + cos(pi / side))
+- a graph from the SuiteSparse Matrix Collection (https://sparse.tamu.edu), under the Creative
+Commons Attribution 4.0 license, in the Matrix Market format; can_292 is a structural mesh
 =#
 
+import DelimitedFiles
 using SparseArrays
 
 struct MaxCutJuMP{T <: Real} <: ExampleInstanceJuMP{T}
-    side::Int # number of vertices along each side of the grid, odd
+    graph::Union{Int, String} # side of the torus grid, or name of the graph file
     use_completable::Bool # solve problem (1) above, else solve problem (2)
     use_sparsepsd::Bool # use sparse PSD cone formulation, else dense PSD cone
 end
 
-function build(inst::MaxCutJuMP{T}) where {T <: Float64}
-    side = inst.side
+# lower triangle of the adjacency matrix of a square grid on a torus
+function lower_adjacency(side::Int)
     @assert side >= 3 && isodd(side)
-    n = side^2
-
-    # lower triangle of the adjacency matrix of a cycle, then Laplacian of the torus grid
     cycle = spdiagm(side, side, -1 => ones(side - 1), 1 - side => ones(1))
     Id = sparse(1.0I, side, side)
-    A = kron(Id, cycle) + kron(cycle, Id)
-    L = 4I - A - A'
+    return kron(Id, cycle) + kron(cycle, Id)
+end
+
+# lower triangle of the adjacency matrix of a graph file without weights, which lists only
+# the lower triangle and may include diagonal entries
+function lower_adjacency(name::String)
+    file = joinpath(@__DIR__, "data", name * ".mtx")
+    @assert startswith(readline(file), "%%MatrixMarket matrix coordinate pattern symmetric")
+    entries = DelimitedFiles.readdlm(file, comments = true, comment_char = '%')
+    n = entries[1, 1] # the first row has the dimensions
+    (row_idxs, col_idxs) = (Int.(entries[2:end, k]) for k in 1:2)
+    return tril(sparse(row_idxs, col_idxs, 1.0, n, n), -1)
+end
+
+function build(inst::MaxCutJuMP{T}) where {T <: Float64}
+    A = lower_adjacency(inst.graph)
+    n = size(A, 1)
+    L = Diagonal(vec(sum(A, dims = 1)) + vec(sum(A, dims = 2))) - A - A'
 
     model = JuMP.Model()
 
@@ -89,8 +106,12 @@ function test_extra(inst::MaxCutJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    tol = eps(T)^0.2
-    obj = inst.side^2 * (1 + cospi(inv(T(inst.side))))
-    @test JuMP.objective_value(model) ≈ obj atol = tol rtol = tol
+    obj = if inst.graph isa Int
+        inst.graph^2 * (1 + cospi(inv(T(inst.graph))))
+    else
+        # optimal values of the relaxation, from bounds given by feasible points
+        Dict("can_292" => 853.85292)[inst.graph]
+    end
+    @test JuMP.objective_value(model) ≈ obj rtol = 1e-5
     return
 end

@@ -52,7 +52,7 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     @assert all(bus[:, 13] .< bus[:, 12]) # voltage limits
     # a linear cost for each generator, as a polynomial with three coefficients
     @assert size(gencost, 1) == ng && all(gencost[:, 1] .== 2) && all(gencost[:, 4] .== 3)
-    @assert all(iszero, gencost[:, [5, 7]])
+    @assert all(iszero, gencost[:, [5, 7]]) && any(!iszero, gencost[:, 6])
     # a rate of zero would mean no limit, and the constraints on the angles below need
     # limits between -90 and 90 degrees
     @assert all(branch[:, 6] .> 0)
@@ -86,8 +86,9 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     for v in filter(v -> JuMP.lower_bound(v) == JuMP.upper_bound(v), vcat(pg, qg))
         JuMP.fix(v, JuMP.lower_bound(v), force = true)
     end
-    # the cost divided by the power base, which keeps the objective well scaled
-    JuMP.@objective(model, Min, dot(gencost[:, 6], pg))
+    # costs relative to the largest one, which keeps the objective well scaled
+    max_cost = maximum(abs, gencost[:, 6])
+    JuMP.@objective(model, Min, dot(gencost[:, 6] / max_cost, pg))
     JuMP.@constraint(model, [i in 1:n], bus[i, 13]^2 <= real(W[i, i]) <= bus[i, 12]^2)
 
     # power injected at each bus, less generation and plus load and shunt consumption
@@ -129,7 +130,7 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     end
     JuMP.@constraint(model, mismatch .== 0)
 
-    model.ext[:base] = base # save for use in tests
+    model.ext[:cost_unit] = base * max_cost # save for use in tests
 
     return model
 end
@@ -139,15 +140,23 @@ function test_extra(inst::OptimalPowerFlowJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    # optimal values of the relaxation in dollars per hour, from separate models
+    # in dollars per hour
+    obj = model.ext[:cost_unit] * JuMP.objective_value(model)
+    # optimal values of the relaxation, from separate models
     opt_vals = Dict(
         "pglib_opf_case5_pjm" => 16635.78,
         "pglib_opf_case14_ieee" => 2178.08,
         "case5_pjm_modified" => 21332.33,
     )
     if haskey(opt_vals, inst.case)
-        obj = model.ext[:base] * JuMP.objective_value(model)
         @test obj ≈ opt_vals[inst.case] rtol = 1e-5
+    end
+    # costs of solutions of the AC problem from the library's BASELINE.md, to five digits; the
+    # relaxation bounds them from below, and is close for these cases
+    ac_costs =
+        Dict("pglib_opf_case39_epri" => 1.3842e5, "pglib_opf_case57_ieee" => 3.7589e4)
+    if haskey(ac_costs, inst.case)
+        @test 0.999 < obj / ac_costs[inst.case] < 1.0001
     end
     return
 end
