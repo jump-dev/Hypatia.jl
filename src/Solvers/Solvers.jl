@@ -709,7 +709,7 @@ function setup_solver(solver::Solver{T}) where {T <: Real}
     solver.y_feas = NaN
     solver.z_feas = NaN
     solver.tau_feas = NaN
-    solver.prev_mu = Inf
+    solver.prev_mu = NaN
     return
 end
 
@@ -818,13 +818,14 @@ function calc_convergence_params(solver::Solver{T}) where {T <: Real}
     tau_feas = abs(solver.tau_residual)
 
     # check improvement, including in mu since the residuals can be zero or proportional
-    # to tau from the start, for example if an unbounded model has a feasible initial point
-    improv = 1 - solver.mu / solver.prev_mu
+    # to tau at every iterate of an infeasible or unbounded model
+    improv = zero(T)
     for (curr, prev) in (
         (x_feas, solver.x_feas),
         (y_feas, solver.y_feas),
         (z_feas, solver.z_feas),
         (tau_feas, solver.tau_feas),
+        (solver.mu, solver.prev_mu),
     )
         if isnan(prev) || isnan(curr)
             continue
