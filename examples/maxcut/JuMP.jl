@@ -40,9 +40,11 @@ function lower_adjacency(side::Int)
     return kron(Id, cycle) + kron(cycle, Id)
 end
 
-# lower triangle of the adjacency matrix of a graph file, which may list diagonal entries
+# lower triangle of the adjacency matrix of a graph file without weights, which lists only
+# the lower triangle and may include diagonal entries
 function lower_adjacency(name::String)
     file = joinpath(@__DIR__, "data", name * ".mtx")
+    @assert startswith(readline(file), "%%MatrixMarket matrix coordinate pattern symmetric")
     entries = DelimitedFiles.readdlm(file, comments = true, comment_char = '%')
     n = entries[1, 1] # the first row has the dimensions
     (row_idxs, col_idxs) = (Int.(entries[2:end, k]) for k in 1:2)
@@ -108,7 +110,7 @@ function test_extra(inst::MaxCutJuMP{T}, model::JuMP.Model) where {T}
     obj = if inst.graph isa Int
         inst.graph^2 * (1 + cospi(inv(T(inst.graph))))
     else
-        # optimal values, from bounds given by feasible points of both problems
+        # optimal values of the relaxation, from bounds given by feasible points
         Dict("can_292" => 853.8529)[inst.graph]
     end
     @test JuMP.objective_value(model) ≈ obj atol = tol rtol = tol
