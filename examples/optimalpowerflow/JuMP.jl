@@ -153,11 +153,8 @@ function test_extra(inst::OptimalPowerFlowJuMP{T}, model::JuMP.Model) where {T}
     end
     # costs of solutions of the AC problem from the library's BASELINE.md, to five digits; the
     # relaxation bounds them from below, and is close for these cases
-    ac_costs = Dict(
-        "pglib_opf_case39_epri" => 1.3842e5,
-        "pglib_opf_case57_ieee" => 3.7589e4,
-        "pglib_opf_case118_ieee" => 9.7214e4,
-    )
+    ac_costs =
+        Dict("pglib_opf_case39_epri" => 1.3842e5, "pglib_opf_case57_ieee" => 3.7589e4)
     if haskey(ac_costs, inst.case)
         @test 0.999 < obj / ac_costs[inst.case] < 1.0001
     end

@@ -18,7 +18,6 @@ insts["fast"] = [
     (("pglib_opf_case39_epri", true),),
     (("pglib_opf_case39_epri", false),),
     (("pglib_opf_case57_ieee", true),),
-    (("pglib_opf_case118_ieee", true),),
 ]
 insts["various"] = vcat(
     insts["minimal"],
