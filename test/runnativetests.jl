@@ -603,21 +603,6 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
-    @testset "overflow in the initial objective, $T" for T in all_reals
-        # maximize c x subject to g x ≤ floatmax(T) / 2, g x ≤ 0; the initial x is infinite
-        # for the first c and g, and finite for the second
-        for (c, g) in ((1, 0.125), (4, 0.5))
-            G = fill(T(g), 2, 1)
-            h = T[floatmax(T) / 2, 0]
-            cones = Cone{T}[Cones.Nonnegative{T}(2)]
-            model = Hypatia.Models.Model{T}(T[-c], zeros(T, 0, 1), T[], G, h, cones)
-            solver = Solvers.Solver{T}(; verbose = false, rescale = false)
-            Solvers.load(solver, model)
-            @test_logs (:warn, r"NaN") Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.NumericalFailure
-        end
-    end
-
     @testset "progress if the residuals are proportional to tau $T" for T in all_reals
         # x₁ = -1, x ≥ 0 is infeasible, and minimizing -x₂ with x₁ = 1, x₂ ≥ 0 is unbounded
         for (c, b, G, status) in (

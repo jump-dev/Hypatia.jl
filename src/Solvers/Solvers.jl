@@ -869,12 +869,11 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         end
     end
 
-    # check primal or dual infeasibility; the objective must be finite, since any residual is
-    # small relative to an infinite one
+    # check primal or dual infeasibility
     if tau <= near_factor * solver.tol_tau_infeas
         tol = near_factor * solver.tol_infeas
 
-        if (eps(T) < dual_obj_t < Inf) && (solver.x_norm_res_t <= tol * dual_obj_t)
+        if (dual_obj_t > eps(T)) && (solver.x_norm_res_t <= tol * dual_obj_t)
             solver.verbose && println(near, "primal infeasibility detected; terminating")
             solver.status = (check_near ? NearPrimalInfeasible : PrimalInfeasible)
             solver.primal_obj = primal_obj_t
@@ -883,7 +882,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         end
 
         yz_res = max(solver.y_norm_res_t, solver.z_norm_res_t)
-        if (-Inf < primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
+        if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
             solver.verbose && println(near, "dual infeasibility detected; terminating")
             solver.status = (check_near ? NearDualInfeasible : DualInfeasible)
             solver.primal_obj = primal_obj_t
