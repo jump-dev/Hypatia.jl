@@ -33,9 +33,12 @@ dimension
 get_nu
 set_initial_point!
 is_feas
+update_feas
 is_dual_feas
 grad
+update_grad
 hess
+update_hess
 inv_hess
 hess_prod!
 inv_hess_prod!
