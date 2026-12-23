@@ -175,16 +175,6 @@ function dder3(cone::Cone, dir::AbstractVector) end
 #fallback for printing cone name
 pretty_name(cone::Cones.Cone) = string(typeof(cone))
 
-# short description of cones that have the same name
-function describe(cones::AbstractVector{<:Cone})
-    (low, high) = extrema(dimension, cones)
-    noun = (length(cones) == 1 ? "cone" : "cones")
-    dims = (low == high ? "dimension $low" : "dimensions $low to $high")
-    return "$(pretty_name(first(cones))) $noun of $dims"
-end
-
-Base.show(io::IO, cone::Cone) = print(io, describe([cone]))
-
 use_dual_barrier(cone::Cone)::Bool = cone.use_dual_barrier
 
 function setup_data!(cone::Cone{T}) where {T <: Real}

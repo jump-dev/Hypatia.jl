@@ -32,7 +32,6 @@ import Hypatia.symm_fact_copy!
 import Hypatia.posdef_fact_copy!
 import Hypatia.outer_prod!
 import Hypatia.HYPATIA_VERSION
-import Hypatia.counted
 
 const RealOrNothing = Union{Real, Nothing}
 const BoolOrNothing = Union{Bool, Nothing}
@@ -536,8 +535,8 @@ function solve(solver::Solver{T}) where {T <: Real}
     solver.solve_time = time() - solver.solve_time
     if solver.verbose
         println(
-            "\nstatus is $(solver.status) after $(solver.num_iters) " *
-            "iterations and $(trunc(solver.solve_time, digits=3)) seconds\n",
+            "\nstatus is $(solver.status) after $(Models.counted(solver.num_iters, "iteration")) " *
+            "and $(trunc(solver.solve_time, digits=3)) seconds\n",
         )
     end
 
@@ -970,10 +969,6 @@ end
 
 function Base.show(io::IO, solver::Solver)
     print(io, typeof(solver), ": ", solver.status)
-    # the statuses after DualInconsistent are set by the iterations
-    if solver.status > DualInconsistent
-        print(io, " after ", counted(solver.num_iters, "iteration"))
-    end
     if solver.status != NotLoaded
         print(io, "; ", Models.describe_size(solver.orig_model))
     end
@@ -994,15 +989,21 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
     println()
     orig_model = solver.orig_model
     println("Problem with ", Models.describe_size(orig_model), ":")
-    names = Cones.pretty_name.(orig_model.cones)
-    for name in unique(names)
-        cones = orig_model.cones[names .== name]
-        println(length(cones), " ", Cones.describe(cones), ".")
+    lines = [
+        "$(length(idxs))-dimensional $(Cones.pretty_name(cone)) cone." for
+        (cone, idxs) in zip(orig_model.cones, orig_model.cone_idxs)
+    ]
+    counts = Dict{String, Int}()
+    for line in lines
+        counts[line] = get(counts, line, 0) + 1
+    end
+    for line in unique(lines)
+        println(counts[line] == 1 ? "" : "$(counts[line]) x ", line)
     end
     if (model.n, model.p) != (orig_model.n, orig_model.p)
         println(
-            "Solving with $(counted(model.n, "variable")) and " *
-            "$(counted(model.p, "equality constraint")) after preprocessing.",
+            "Solving with $(Models.counted(model.n, "variable")) and " *
+            "$(Models.counted(model.p, "equality constraint")) after preprocessing.",
         )
     end
     println()

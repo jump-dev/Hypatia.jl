@@ -13,7 +13,6 @@ module Models
 using DocStringExtensions
 using LinearAlgebra
 import Hypatia.Cones
-import Hypatia.counted
 
 """
 $(TYPEDEF)
@@ -86,6 +85,9 @@ function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
 end
 
 get_cone_idxs(model::Model) = model.cone_idxs
+
+# a number and a noun, for printing
+counted(n::Integer, noun::String) = "$n $noun$(n == 1 ? "" : "s")"
 
 function describe_size(model::Model)
     num_cones = length(model.cones)
