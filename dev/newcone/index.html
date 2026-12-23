@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Defining a new cone · Hypatia</title><meta name="title" content="Defining a new cone · Hypatia"/><meta property="og:title" content="Defining a new cone · Hypatia"/><meta property="twitter:title" content="Defining a new cone · Hypatia"/><meta name="description" content="Documentation for Hypatia."/><meta property="og:description" content="Documentation for Hypatia."/><meta property="twitter:description" content="Documentation for Hypatia."/><script data-outdated-warner src="../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL=".."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../assets/documenter.js"></script><script src="../search_index.js"></script><script src="../siteinfo.js"></script><script src="../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../">Hypatia</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../">Home</a></li><li><a class="tocitem" href="../cones/">Cones</a></li><li class="is-active"><a class="tocitem" href>Defining a new cone</a><ul class="internal"><li><a class="tocitem" href="#The-cone-and-its-barrier"><span>The cone and its barrier</span></a></li><li><a class="tocitem" href="#The-cone-type"><span>The cone type</span></a></li><li><a class="tocitem" href="#The-oracles"><span>The oracles</span></a></li><li><a class="tocitem" href="#Checking-the-oracles"><span>Checking the oracles</span></a></li><li><a class="tocitem" href="#Custom-cones-in-JuMP"><span>Custom cones in JuMP</span></a></li><li><a class="tocitem" href="#The-dual-cone"><span>The dual cone</span></a></li><li><a class="tocitem" href="#Optional-oracles"><span>Optional oracles</span></a></li></ul></li><li><a class="tocitem" href="../modeling/">Modeling</a></li><li><a class="tocitem" href="../solving/">Solving</a></li><li><a class="tocitem" href="../examples/">Examples</a></li><li><a class="tocitem" href="../benchmarks/">Benchmarks</a></li><li><span class="tocitem">API reference</span><ul><li><a class="tocitem" href="../api/hypatia/">Hypatia module</a></li><li><a class="tocitem" href="../api/cones/">Cones module</a></li><li><a class="tocitem" href="../api/models/">Models module</a></li><li><a class="tocitem" href="../api/solvers/">Solvers module</a></li><li><a class="tocitem" href="../api/polyutils/">PolyUtils module</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li class="is-active"><a href>Defining a new cone</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Defining a new cone</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/jump-dev/Hypatia.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/jump-dev/Hypatia.jl/blob/master/docs/src/newcone.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Defining-a-new-cone"><a class="docs-heading-anchor" href="#Defining-a-new-cone">Defining a new cone</a><a id="Defining-a-new-cone-1"></a><a class="docs-heading-anchor-permalink" href="#Defining-a-new-cone" title="Permalink"></a></h1><p>Hypatia can optimize over any proper cone for which you can evaluate the gradient and Hessian of a logarithmically homogeneous self-concordant barrier (LHSCB). A new cone is a Julia type with a few methods, and needs no change to Hypatia. This page defines one, checks it, and uses it from JuMP.</p><p>The example is an intersection of two cones that Hypatia already has. In a model, such an intersection needs no new cone, and one constraint for each cone on the same variables is usually the better choice, here <code>vcat(t, x) in SecondOrderCone()</code> and <code>x in Nonnegatives()</code>. A new cone is worth its code if the predefined cones cannot represent a set, or need many more variables and constraints to do so.</p><h2 id="The-cone-and-its-barrier"><a class="docs-heading-anchor" href="#The-cone-and-its-barrier">The cone and its barrier</a><a id="The-cone-and-its-barrier-1"></a><a class="docs-heading-anchor-permalink" href="#The-cone-and-its-barrier" title="Permalink"></a></h2><p>The example cone is the intersection of a second-order cone with nonnegativity of <span>$x$</span>:</p><p class="math-container">\[\mathcal{K} = \{ (t, x) \in \mathbb{R} \times \mathbb{R}^n : \lVert x \rVert \leq t, \ x \geq 0 \}.\]</p><p>On the interior of the cone, the barrier function is</p><p class="math-container">\[F(t, x) = -\log(t^2 - \lVert x \rVert^2) - \sum_{i=1}^n \log(x_i).\]</p><p>This is an LHSCB because of a general rule: if <span>$F_1$</span> and <span>$F_2$</span> are LHSCBs for two cones, with parameters <span>$\nu_1$</span> and <span>$\nu_2$</span>, then <span>$F_1 + F_2$</span> is an LHSCB for the intersection of the cones, with parameter <span>$\nu_1 + \nu_2$</span>, if some point is in the interior of both cones. The rule also holds if each barrier is applied to a linear function of the variables, such as <span>$x$</span> as a function of <span>$(t, x)$</span>, if some point is mapped to the interior of both cones and the intersection contains no line. Here the parameters are <span>$2$</span> for the second-order cone and <span>$n$</span> for the nonnegative orthant, so <span>$\nu = n + 2$</span>.</p><p>If two cones in the same space have no common interior point, their intersection lies in a smaller subspace; use equality constraints for the subspace, and a cone in the coordinates of the subspace.</p><p>With <span>$s = (t, x)$</span>, <span>$J = \mathrm{Diag}(1, -1, \ldots, -1)$</span> and <span>$d = s&#39; J s = t^2 - \lVert x \rVert^2$</span>, the derivatives of <span>$F$</span> are</p><p class="math-container">\[\begin{aligned}
+\nabla F(s) &amp;= -\tfrac{2}{d} J s - (0, 1 / x),
+\\
+\nabla^2 F(s) &amp;= \tfrac{4}{d^2} J s s&#39; J - \tfrac{2}{d} J + \mathrm{Diag}(0, 1 / x^2),
+\\
+-\tfrac{1}{2} \nabla^3 F(s)[v, v] &amp;= \tfrac{1}{d^2} \left( \tfrac{8 a^2}{d} - 2 b \right) J s - \tfrac{4 a}{d^2} J v + (0, w^2 / x^3),
+\end{aligned}\]</p><p>where <span>$v = (r, w)$</span> is a direction, <span>$a = s&#39; J v$</span>, <span>$b = v&#39; J v$</span>, and the operations on <span>$x$</span> and <span>$w$</span> are elementwise.</p><h2 id="The-cone-type"><a class="docs-heading-anchor" href="#The-cone-type">The cone type</a><a id="The-cone-type-1"></a><a class="docs-heading-anchor-permalink" href="#The-cone-type" title="Permalink"></a></h2><p>A cone is a mutable subtype of <a href="../api/cones/#Hypatia.Cones.Cone"><code>Cone</code></a>. The default methods of the interface read and write the fields below by name, so a cone that uses these methods needs the fields. Only <code>dder3</code>, for the optional oracle of that name, and <code>dist</code>, which is specific to this cone, can be left out. The default methods also allocate the vectors and reset the flags before a solve, so the constructor only sets the first two fields.</p><pre><code class="language-julia hljs">using LinearAlgebra
+import Hypatia
+import Hypatia.Cones
+
+mutable struct NonnegBall{T &lt;: Real} &lt;: Cones.Cone{T}
+    use_dual_barrier::Bool # whether the model uses the dual of this cone
+    dim::Int
+
+    # the current primal and dual points, and oracle values at the primal point
+    point::Vector{T}
+    dual_point::Vector{T}
+    is_feas::Bool
+    grad::Vector{T}
+    hess::Symmetric{T, Matrix{T}} # stored in the upper triangle
+    inv_hess::Symmetric{T, Matrix{T}}
+    hess_fact_mat::Symmetric{T, Matrix{T}}
+    hess_fact::Factorization{T}
+    dder3::Vector{T}
+
+    # whether the values above are for the current point
+    feas_updated::Bool
+    grad_updated::Bool
+    hess_updated::Bool
+    inv_hess_updated::Bool
+    hess_fact_updated::Bool
+
+    # workspace of the solver, which the oracles must not use
+    vec1::Vector{T}
+    vec2::Vector{T}
+
+    # data of this cone only
+    dist::T # t² - ‖x‖²
+
+    function NonnegBall{T}(dim::Int; use_dual::Bool = false) where {T &lt;: Real}
+        cone = new{T}()
+        cone.use_dual_barrier = use_dual
+        cone.dim = dim
+        return cone
+    end
+end</code></pre><h2 id="The-oracles"><a class="docs-heading-anchor" href="#The-oracles">The oracles</a><a id="The-oracles-1"></a><a class="docs-heading-anchor-permalink" href="#The-oracles" title="Permalink"></a></h2><p>A cone must define:</p><ul><li><a href="../api/cones/#Hypatia.Cones.get_nu"><code>get_nu</code></a>, the barrier parameter, unless the constructor sets it in a field <code>nu</code>,</li><li><a href="../api/cones/#Hypatia.Cones.set_initial_point!"><code>set_initial_point!</code></a>, which sets a point in the interior of the cone,</li><li><a href="../api/cones/#Hypatia.Cones.update_feas"><code>update_feas</code></a>, which tests whether the current point is in the interior,</li><li><a href="../api/cones/#Hypatia.Cones.update_grad"><code>update_grad</code></a> and <a href="../api/cones/#Hypatia.Cones.update_hess"><code>update_hess</code></a>, which compute the gradient and Hessian of the barrier at the current point.</li></ul><p>The solver uses <a href="../api/cones/#Hypatia.Cones.is_feas"><code>is_feas</code></a>, <a href="../api/cones/#Hypatia.Cones.grad"><code>grad</code></a>, and products and factorizations of <a href="../api/cones/#Hypatia.Cones.hess"><code>hess</code></a>, which call an <code>update</code> function only if its flag is not set for the current point. Each <code>update</code> function stores its result in a field, sets the flag for it, and returns the result. The feasibility test comes first and the others are only used if it succeeds, so it can store values for them, such as <code>dist</code> here.</p><pre><code class="language-julia hljs">flip(s) = vcat(s[1], -s[2:end]) # J s
+
+Cones.get_nu(cone::NonnegBall) = cone.dim + 1
+
+function Cones.set_initial_point!(arr::AbstractVector, cone::NonnegBall{T}) where {T}
+    arr[1] = sqrt(T(cone.dim + 3) / 2)
+    arr[2:end] .= sqrt(T(1) / 2)
+    return arr
+end
+
+function Cones.update_feas(cone::NonnegBall)
+    s = cone.point
+    cone.dist = dot(s, flip(s))
+    cone.is_feas = (all(&gt;(0), s) &amp;&amp; cone.dist &gt; 0)
+    cone.feas_updated = true
+    return cone.is_feas
+end
+
+function Cones.update_grad(cone::NonnegBall)
+    (s, d) = (cone.point, cone.dist)
+    cone.grad .= -2 / d * flip(s) - vcat(0, inv.(s[2:end]))
+    cone.grad_updated = true
+    return cone.grad
+end
+
+function Cones.update_hess(cone::NonnegBall)
+    (s, d) = (cone.point, cone.dist)
+    Js = flip(s)
+    D = Diagonal(vcat(-2 / d, 2 / d .+ inv.(s[2:end]) .^ 2))
+    cone.hess = Symmetric(4 / d^2 * Js * Js&#39; + D)
+    cone.hess_updated = true
+    return cone.hess
+end</code></pre><p>Any interior point <span>$s$</span> works as the initial point, and the solver uses <span>$-\nabla F(s)$</span> as the initial dual point.</p><p>A cone must also either define the third-order oracle <a href="../api/cones/#Hypatia.Cones.dder3"><code>dder3</code></a>, which returns <span>$-\tfrac{1}{2} \nabla^3 F(s)[v, v]$</span>, or state that it has none with <code>Cones.use_dder3(::NonnegBall) = false</code>, and then it needs no <code>dder3</code> field. The solver uses this oracle mainly to correct its search directions for the curvature of the barrier, which usually reduces the number of iterations. It may call the oracle before the Hessian at the current point is computed, so the oracle must not use values stored by <code>update_hess</code>.</p><pre><code class="language-julia hljs">function Cones.dder3(cone::NonnegBall, v::AbstractVector)
+    (s, d) = (cone.point, cone.dist)
+    a = dot(flip(s), v)
+    b = dot(flip(v), v)
+    cone.dder3 .=
+        (8 * a^2 / d - 2 * b) / d^2 * flip(s) - 4 * a / d^2 * flip(v) +
+        vcat(0, v[2:end] .^ 2 ./ s[2:end] .^ 3)
+    return cone.dder3
+end</code></pre><h2 id="Checking-the-oracles"><a class="docs-heading-anchor" href="#Checking-the-oracles">Checking the oracles</a><a id="Checking-the-oracles-1"></a><a class="docs-heading-anchor-permalink" href="#Checking-the-oracles" title="Permalink"></a></h2><p>A mistake in an oracle may show up only as a slow or failed solve. So compare the oracles with automatic differentiation of the barrier, at an interior point other than the initial point:</p><pre><code class="language-julia hljs">import ForwardDiff
+
+F(s) = -log(s[1]^2 - sum(abs2, s[2:end])) - sum(log, s[2:end])
+
+s = [3.0, 0.5, 1.0, 2.0]
+v = [1.0, -2.0, 0.5, 3.0]
+
+cone = NonnegBall{Float64}(length(s))
+Cones.setup_data!(cone)
+Cones.load_point(cone, s)
+@assert Cones.is_feas(cone)
+
+third = ForwardDiff.derivative(e -&gt; ForwardDiff.hessian(F, s + e * v) * v, 0.0)
+
+@assert Cones.grad(cone) ≈ ForwardDiff.gradient(F, s)
+@assert Cones.hess(cone) ≈ ForwardDiff.hessian(F, s)
+@assert Cones.dder3(cone, v) ≈ -third / 2
+@assert dot(s, Cones.grad(cone)) ≈ -Cones.get_nu(cone)</code></pre><p>The last line holds for every logarithmically homogeneous barrier with parameter <span>$\nu$</span>. These checks do not show that a function is self-concordant, which needs a proof, such as the rule for sums above. To check another point <code>s</code>, call <code>Cones.load_point(cone, s)</code>, then <code>Cones.reset_data(cone)</code>, which marks the stored values as out of date, and then <code>Cones.is_feas(cone)</code>, which updates <code>dist</code>.</p><p>In the native interface, a model takes the cone directly, for example <code>NonnegBall{Float64}(5)</code> in its vector of cones; see <a href="../modeling/#Model-interface">Model interface</a>.</p><h2 id="Custom-cones-in-JuMP"><a class="docs-heading-anchor" href="#Custom-cones-in-JuMP">Custom cones in JuMP</a><a id="Custom-cones-in-JuMP-1"></a><a class="docs-heading-anchor-permalink" href="#Custom-cones-in-JuMP" title="Permalink"></a></h2><p>To use a new cone through MathOptInterface or JuMP, define a set for it as a subtype of <a href="../api/hypatia/#Hypatia.HypatiaCones"><code>Hypatia.HypatiaCones</code></a>, with methods for <code>MOI.dimension</code> and <a href="../api/hypatia/#Hypatia.cone_from_moi"><code>Hypatia.cone_from_moi</code></a>. <code>cone_from_moi</code> returns a new instance of the cone for each constraint, in the same coordinates as the set, which must use the standard inner product. <code>Hypatia.Optimizer{T}</code> then accepts affine constraints in the set and returns their primal and dual values.</p><pre><code class="language-julia hljs">using JuMP
+
+struct NonnegBallSet{T &lt;: Real} &lt;: Hypatia.HypatiaCones{T}
+    dim::Int
+    use_dual::Bool
+end
+
+MOI.dimension(set::NonnegBallSet) = set.dim
+
+function Hypatia.cone_from_moi(::Type{T}, set::NonnegBallSet{T}) where {T &lt;: Real}
+    return NonnegBall{T}(set.dim, use_dual = set.use_dual)
+end</code></pre><p>As MathOptInterface requires, a set that is not a bits type, for example because it has array fields, must also define <code>Base.copy</code> and <code>==</code>.</p><p>This model maximizes <span>$c&#39; x$</span> over the nonnegative vectors in the unit ball. The optimal value is the norm of the positive part of <span>$c$</span>, here <span>$\sqrt{13}$</span>:</p><pre><code class="language-julia hljs">c = [3.0, -1.0, 2.0, -0.5]
+
+model = Model(Hypatia.Optimizer)
+set_silent(model)
+@variable(model, x[1:4])
+@objective(model, Max, c&#39; * x)
+con = @constraint(model, vcat(1, x) in NonnegBallSet{Float64}(5, false))
+optimize!(model)
+assert_is_solved_and_feasible(model)
+value.(x)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">4-element Vector{Float64}:
+ 0.8320502988035946
+ 2.124336397852886e-8
+ 0.5547002006192543
+ 4.137621435848885e-8</code></pre><h2 id="The-dual-cone"><a class="docs-heading-anchor" href="#The-dual-cone">The dual cone</a><a id="The-dual-cone-1"></a><a class="docs-heading-anchor-permalink" href="#The-dual-cone" title="Permalink"></a></h2><p>No oracle for the dual cone is needed. With <code>use_dual = true</code>, which sets the field <code>use_dual_barrier</code>, the constraint is in <span>$\mathcal{K}^*$</span>, and the solver evaluates the barrier of <span>$\mathcal{K}$</span> at the dual point. In JuMP, this is a constraint in <code>NonnegBallSet{Float64}(5, true)</code>. If a barrier is only known for the dual of the cone in a model, define the type for that dual cone and use it with <code>use_dual = true</code>.</p><p>The dual value of a constraint in <span>$\mathcal{K}$</span> is in the dual cone, which for this example is</p><p class="math-container">\[\mathcal{K}^* = \{ (u, z) \in \mathbb{R} \times \mathbb{R}^n : \lVert \max(-z, 0) \rVert \leq u \},\]</p><p>because the minimum of <span>$z&#39; x$</span> over <span>$x \geq 0$</span> with <span>$\lVert x \rVert \leq 1$</span> is <span>$-\lVert \max(-z, 0) \rVert$</span>. Here the dual value is <span>$(\sqrt{13}, -c)$</span>:</p><pre><code class="language-julia hljs">dual(con)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">5-element Vector{Float64}:
+  3.6055512498872266
+ -2.999999947076266
+  0.9999999958183218
+ -1.9999999613598067
+  0.5000000029568931</code></pre><h2 id="Optional-oracles"><a class="docs-heading-anchor" href="#Optional-oracles">Optional oracles</a><a id="Optional-oracles-1"></a><a class="docs-heading-anchor-permalink" href="#Optional-oracles" title="Permalink"></a></h2><p>By default, <a href="../api/cones/#Hypatia.Cones.hess_prod!"><code>hess_prod!</code></a> multiplies by the explicit Hessian, and <a href="../api/cones/#Hypatia.Cones.inv_hess"><code>inv_hess</code></a> (through <code>Cones.update_inv_hess</code>) and <a href="../api/cones/#Hypatia.Cones.inv_hess_prod!"><code>inv_hess_prod!</code></a> use a factorization of it. Methods that use the structure of the cone can be faster and more accurate. If a cone has its own methods for both products, <code>Cones.use_sqrt_hess_oracles(::Int, ::NonnegBall) = false</code> makes the default system solver use them instead of a factorization of the explicit Hessian. <a href="../api/cones/#Hypatia.Cones.is_dual_feas"><code>is_dual_feas</code></a> returns true by default; a test of the dual point can reject it before the Hessian is computed. A cone can allocate workspace for its oracles in a method of <code>Cones.setup_extra_data!</code>. See the <a href="https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones">cones folder</a> for examples, such as <a href="../api/cones/#Hypatia.Cones.DoublyNonnegativeTri"><code>DoublyNonnegativeTri</code></a>, which is also an intersection of two cones.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../cones/">« Cones</a><a class="docs-footer-nextpage" href="../modeling/">Modeling »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 05:36">Wednesday 23 December 2026</span>. Using Julia version 1.10.14.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
