@@ -81,7 +81,7 @@ julia> Solvers.get_x(solver)
 ### Termination statuses
 
 After a solve, `Solvers.get_status(solver)` says how it ended.
-JuMP reports the corresponding MathOptInterface status.
+With JuMP, `raw_status(model)` returns this name, and `termination_status(model)` returns the corresponding MathOptInterface status, which is `OTHER_LIMIT` for `IllPosed`.
 The tests below are for the primal ``\min c'x : Ax = b, Gx + s = h, s \in \mathcal{K}`` and dual ``\max -b'y - h'z : A'y + G'z + c = 0, z \in \mathcal{K}^*``, and the tolerances are options of [`Solver`](@ref).
 `s` and `z` are always in the cones, so only equalities and objective values need tests.
 Unless stated otherwise, the tests are for the model after preprocessing and rescaling, without the constant of the objective, and the size of a vector is its largest absolute entry.
@@ -95,26 +95,26 @@ It is only considered if `-b'y - h'z` is more than `eps(T)`, where `T` is the nu
 Then two tests decide whether it is good enough:
 
  1. *Does it exclude feasible points?* The size of `A'y + G'z` is at most `tol_infeas` times `-b'y - h'z`. Then the absolute entries of any feasible `x` sum to at least `1 / tol_infeas`.
- 2. *Is it a proof for the given data?* It is an exact proof for a model that is close to the given one, before preprocessing and rescaling. If the rows and then the columns of `A` and `G` are divided by their largest absolute entry, no entry differs by more than `tol_feas`. Zero rows and columns are not divided, and the rows of a cone share one divisor, except for the nonnegative cone. So `1e-12 x ≥ 0` counts as much as `x ≥ 0`, which is the same constraint. This test is skipped if `A` or `G` is a linear operator, whose entries are not available.
+ 2. *Is it a proof for the given data?* Changing one row of `A` or `G` slightly makes it an exact proof. This test uses the model before preprocessing and rescaling, and divides each row of `A` and `G`, and then each column of the two together, by its largest absolute entry. The rows of a cone share one divisor, except for the nonnegative cone. With the same divisors for both models, no entry may change by more than `tol_feas`. So `1e-12 x ≥ 0` counts as much as `x ≥ 0`, which is the same constraint. This test is skipped if `A` or `G` is a linear operator, whose entries are not available.
 
 `DualInfeasible`: `x` is nearly a direction in which the primal objective improves forever, that is, `Ax` and `Gx + s` are nearly zero and `c'x` is negative.
 If such a direction is exact and the primal has a feasible point, the primal is unbounded.
-The same conditions and tests are applied to `Ax`, `Gx + s` and `-c'x`, and the first excludes dual feasible points that are not large.
+The same conditions and tests are applied to `Ax`, `Gx + s` and `-c'x`: the first excludes dual feasible points that are not large, and the second changes one column.
 
 A model with only very large solutions, or one that is within the tolerance of an infeasible model, can still be reported as infeasible.
+An unbounded model with bounds of very different sizes can end with a near status or `SlowProgress`.
 
 `PrimalInconsistent` and `DualInconsistent`: preprocessing found that the equalities `Ax = b` or `A'y + G'z + c = 0` have no solution, even without the cones, up to `tol_inconsistent`.
 There is no point to return.
 
-`IllPosed`: the solver came close to neither a solution nor a proof of infeasibility, and is not expected to.
-The variables `tau` and `kappa` of the homogeneous embedding are both at most `tol_illposed`.
-This can happen if the primal or the dual has no strictly feasible point, for example if the optimal values of the primal and the dual differ.
+`IllPosed`: the point passes none of the tests above, and the variables `tau` and `kappa` of the homogeneous embedding are both at most `tol_illposed`.
+This can happen if the primal or the dual has no strictly feasible point, for example if the optimal values of the primal and the dual differ, or if the data have entries of very different sizes.
 The returned point should not be used.
 
 `NearOptimal`, `NearPrimalInfeasible`, `NearDualInfeasible` and `NearIllPosed`: the solver stopped for one of the reasons below, and the last point passes the same tests if the tolerances are multiplied by `near_factor`, which is 1000 by default.
 
 `SlowProgress`, `IterationLimit`, `TimeLimit` and `NumericalFailure`: the reason why the solver stopped.
-The last point passes none of the tests.
+The last point does not meet the conditions of any status above, even with the larger tolerances.
 
 ## MathOptInterface and JuMP
 

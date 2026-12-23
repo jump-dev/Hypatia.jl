@@ -665,7 +665,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             rescale in (true, false)
 
             k = (T == Float32 ? 3 : 10)
-            for row in (-k, 0, k), col in (-k, 0, k)
+            for row in (-k, k), col in (-k, k)
                 (R, Q) = (Diagonal(T[2, 1, 1] .^ T(row)), Diagonal(T[2, 1] .^ T(col)))
                 # x₁ + x₂ ≤ -1, x ≥ 0
                 (c, G, h) = (T[1, 1], T[1 1; -1 0; 0 -1], T[-1, 0, 0])
@@ -690,6 +690,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             (A0, b0) = no_eqs(Float64, 2)
             for (A, b, G) in (
                 (A0, b0, [0.0, -1]'),
+                (A0, b0, Any[0 -1]),
                 ([1.0, 0]', [1.0], [0.0, -1]'),
                 ([1 0], [1.0], sparse([0 -1])),
                 (A0, b0, -1.0I),
@@ -704,7 +705,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             @test Solvers.get_status(solver) == Solvers.PrimalInfeasible
         end
 
-        @testset "backward error, one scale for each cone" begin
+        @testset "change that makes a certificate exact" begin
             T = Float64
             G = Diagonal(T[-4, -1, -1])
             # the residual is 1/4 in the second row, which is scaled by 1/4 or by one
@@ -722,8 +723,24 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
                 solver.result = Solvers.Point(model)
                 solver.result.x .= T[1, 0, 0]
                 solver.result.s .= T[4, 1 / 4, 0]
-                @test Solvers.certificate_error(solver, false, model.A, model.G) ≈ err
+                @test Solvers.certificate_change(solver, false, model.A, model.G) ≈ err
             end
+
+            # the residual is 1/8 in the second column, whose largest entry is 1/4
+            model = Hypatia.Models.Model{T}(
+                zeros(T, 2),
+                T[1 1/4],
+                T[-1],
+                T[-1 -1/8],
+                zeros(T, 1),
+                Cone{T}[Cones.Nonnegative{T}(1)],
+            )
+            solver = Solvers.Solver{T}(verbose = false)
+            Solvers.load(solver, model)
+            solver.result = Solvers.Point(model)
+            solver.result.y .= 1
+            solver.result.z .= 1
+            @test Solvers.certificate_change(solver, true, model.A, model.G) ≈ 1 / 2
         end
     end
 

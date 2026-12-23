@@ -475,21 +475,25 @@ function unreduce!(result::Point, solver::Solver, scale::Real, is_solution::Bool
     return
 end
 
-# backward error of the infeasibility certificate given by the interior point: it is an exact
-# certificate for a model whose A and G differ from those of the loaded model by at most this
-# in any entry, if the rows and then the columns are scaled to have largest entry one
-function certificate_error(solver::Solver{T}, is_primal::Bool) where {T <: Real}
+# change of the loaded A and G that makes the infeasibility certificate given by the interior
+# point exact: the largest change of an entry, relative to the largest entries of its row and
+# column, if only one row (for a primal certificate) or column (dual) is changed
+function certificate_change(solver::Solver{T}, is_primal::Bool) where {T <: Real}
     model = solver.orig_model
-    sized(M, m) = (M isa UniformScaling ? M(m) : M)
-    (A, G) = (sized(model.A, model.p), sized(model.G, model.q))
+    get_matrix(M, ::Int) = M
+    get_matrix(M::UniformScaling, m::Int) = M(m)
+    # keep any wider entry type, but an abstract one may have no zero
+    get_matrix(M::AbstractMatrix, ::Int) =
+        (isconcretetype(eltype(M)) ? M : convert(AbstractMatrix{T}, M))
+    (A, G) = (get_matrix(model.A, model.p), get_matrix(model.G, model.q))
     # the entries of a linear operator are not available
     (A isa AbstractMatrix && G isa AbstractMatrix) || return zero(T)
     recover_result!(solver, false)
-    return certificate_error(solver, is_primal, A, G)
+    return certificate_change(solver, is_primal, A, G)
 end
 
 # separate method so that A and G have concrete types
-function certificate_error(solver::Solver{T}, is_primal::Bool, A, G) where {T <: Real}
+function certificate_change(solver::Solver{T}, is_primal::Bool, A, G) where {T <: Real}
     model = solver.orig_model
     (; x, y, z, s) = solver.result
 
@@ -506,8 +510,9 @@ function certificate_error(solver::Solver{T}, is_primal::Bool, A, G) where {T <:
     cols = max.(absmaxima(A_diag \ A, 1, zero(T)), absmaxima(G_diag \ G, 1, zero(T)))
     col_diag = Diagonal(one_if_zero.(cols))
 
-    # changing only the row or column with the largest multiplier removes the residual
-    R = promote_type(T, eltype(A), eltype(G)) # keep any wider entry type
+    # changing only the row or column with the largest multiplier removes the residual;
+    # mul! since a row vector times a vector is a scalar
+    R = promote_type(T, eltype(A), eltype(G))
     if is_primal
         obj = -dot(model.b, y) - dot(model.h, z)
         res_x = mul!(zeros(R, length(x)), A', y)
@@ -521,5 +526,5 @@ function certificate_error(solver::Solver{T}, is_primal::Bool, A, G) where {T <:
         res = max(norm(A_diag \ res_y, Inf), norm(G_diag \ res_z, Inf))
         multiplier = norm(col_diag * x, Inf)
     end
-    return (obj > 0 ? T(res / multiplier) : T(Inf))
+    return (obj > 0 ? res / multiplier : T(Inf))
 end
