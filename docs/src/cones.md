@@ -8,7 +8,7 @@ CurrentModule = Hypatia.Cones
 
 Hypatia's [`Cones`](@ref) module specifies a generic cone interface that allows defining new proper cones as subtypes of [`Cone`](@ref).
 This requires implementing cone oracles as methods for the new cone type; see [Cone oracles](@ref), and [Defining a new cone](@ref) for a complete example.
-The barrier of a cone also serves for its dual cone, through the `use_dual` option.
+A barrier for either a cone or its dual cone is enough to optimize over the cone, through the `use_dual` option.
 See Hypatia's predefined cones in the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for more efficient oracles.
 The implementations of the [`HypoPowerMean`](@ref) cone (which uses a barrier for the primal cone) and the [`WSOSInterpNonnegative`](@ref) cone (which uses a barrier for its dual cone) are fairly typical.
 
