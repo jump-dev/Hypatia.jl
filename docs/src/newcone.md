@@ -101,12 +101,12 @@ end
 
 A cone must define:
 
-  - [`get_nu`](@ref), the barrier parameter, unless it is in a field `nu`,
+  - [`get_nu`](@ref), the barrier parameter, unless the constructor sets it in a field `nu`,
   - [`set_initial_point!`](@ref), which sets a point in the interior of the cone,
   - [`update_feas`](@ref), which tests whether the current point is in the interior,
   - [`update_grad`](@ref) and [`update_hess`](@ref), which compute the gradient and Hessian of the barrier at the current point.
 
-The solver calls [`is_feas`](@ref), [`grad`](@ref) and [`hess`](@ref), which call these `update` functions at most once for each new point.
+The solver uses [`is_feas`](@ref), [`grad`](@ref), and products and factorizations of [`hess`](@ref), which call an `update` function only if its flag is not set for the current point.
 Each `update` function stores its result in a field, sets the flag for it, and returns the result.
 The feasibility test comes first and the others are only used if it succeeds, so it can store values for them, such as `dist` here.
 
@@ -148,7 +148,6 @@ nothing # hide
 ```
 
 Any interior point ``s`` works as the initial point, and the solver uses ``-\nabla F(s)`` as the initial dual point.
-Here the two are equal.
 
 A cone must also either define the third-order oracle [`dder3`](@ref), which returns ``-\tfrac{1}{2} \nabla^3 F(s)[v, v]``, or state that it has none with `Cones.use_dder3(::NonnegBall) = false`, and then it needs no `dder3` field.
 The solver uses this oracle mainly to correct its search directions for the curvature of the barrier, which usually reduces the number of iterations.
@@ -268,6 +267,7 @@ dual(con)
 
 By default, [`hess_prod!`](@ref Hypatia.Cones.hess_prod!) multiplies by the explicit Hessian, and [`inv_hess`](@ref Hypatia.Cones.inv_hess) (through `Cones.update_inv_hess`) and [`inv_hess_prod!`](@ref Hypatia.Cones.inv_hess_prod!) use a factorization of it.
 Methods that use the structure of the cone can be faster and more accurate.
+The solver may still compute and factorize the explicit Hessian, unless `Cones.use_sqrt_hess_oracles(::Int, ::NonnegBall) = false`.
 [`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) returns true by default; a test of the dual point can reject it before the Hessian is computed.
 A cone can allocate workspace for its oracles in a method of `Cones.setup_extra_data!`.
 See the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for examples, such as [`DoublyNonnegativeTri`](@ref Hypatia.Cones.DoublyNonnegativeTri), which is also an intersection of two cones.
