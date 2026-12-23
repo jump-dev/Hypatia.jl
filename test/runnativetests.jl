@@ -87,15 +87,18 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         @test repr(solver) == "$(typeof(solver)): NotLoaded"
         Solvers.load(solver, model)
         @test repr(solver) == "$(typeof(solver)): Loaded; $sizes"
-        log = mktemp() do path, io
-            redirect_stdout(() -> Solvers.solve(solver), io)
-            flush(io)
-            return read(path, String)
+        function get_log(solver)
+            return mktemp() do path, io
+                redirect_stdout(() -> Solvers.solve(solver), io)
+                flush(io)
+                return read(path, String)
+            end
         end
+        log = get_log(solver)
         @test occursin(
             """
             Problem with $sizes:
-            2 x 3-dimensional Euclidean norm cone.
+            3-dimensional Euclidean norm cone (2 times).
             2-dimensional nonnegative cone.
             4-dimensional Euclidean norm cone.
             Solving with 11 variables and 0 equality constraints after preprocessing.
@@ -103,6 +106,22 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             log,
         )
         @test repr(solver) == "$(typeof(solver)): Optimal; $sizes"
+
+        # nothing to preprocess, and one iteration
+        model = Hypatia.Models.Model{Float64}(
+            Float64[1, 0, 0],
+            zeros(0, 3),
+            Float64[],
+            -1.0I,
+            zeros(3),
+            cones[1:1],
+        )
+        solver = Solvers.Solver{Float64}(iter_limit = 1)
+        Solvers.load(solver, model)
+        log = get_log(solver)
+        @test occursin("3 variables, 0 equality constraints and 1 cone:\n3-dim", log)
+        @test !occursin("after preprocessing", log)
+        @test occursin("after 1 iteration and", log)
     end
 
     @testset "sparse rescaling $T" for T in all_reals

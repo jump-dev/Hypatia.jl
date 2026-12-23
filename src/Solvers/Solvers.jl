@@ -990,7 +990,7 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
     orig_model = solver.orig_model
     println("Problem with ", Models.describe_size(orig_model), ":")
     lines = [
-        "$(length(idxs))-dimensional $(Cones.pretty_name(cone)) cone." for
+        "$(length(idxs))-dimensional $(Cones.pretty_name(cone)) cone" for
         (cone, idxs) in zip(orig_model.cones, orig_model.cone_idxs)
     ]
     counts = Dict{String, Int}()
@@ -998,7 +998,7 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
         counts[line] = get(counts, line, 0) + 1
     end
     for line in unique(lines)
-        println(counts[line] == 1 ? "" : "$(counts[line]) x ", line)
+        println(line, counts[line] == 1 ? "." : " ($(counts[line]) times).")
     end
     if (model.n, model.p) != (orig_model.n, orig_model.p)
         println(

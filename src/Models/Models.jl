@@ -86,7 +86,6 @@ end
 
 get_cone_idxs(model::Model) = model.cone_idxs
 
-# a number and a noun, for printing
 counted(n::Integer, noun::String) = "$n $noun$(n == 1 ? "" : "s")"
 
 function describe_size(model::Model)
