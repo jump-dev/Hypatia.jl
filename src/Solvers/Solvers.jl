@@ -105,9 +105,9 @@ does not change. The values used are printed above the iteration log.
   - `time_limit::Real = Inf`: time limit in seconds.
   - `tol_rel_opt`: relative optimality gap tolerance; default `eps(T)^p`.
   - `tol_abs_opt`: absolute optimality gap tolerance; default `eps(T)^(1.5 p)`.
-  - `tol_feas`: primal and dual feasibility tolerance, and the largest change of a scaled
-    entry of `A` or `G` that may be needed to make an infeasibility certificate exact;
-    default `eps(T)^p`.
+  - `tol_feas`: primal and dual feasibility tolerance, and the largest change of the scaled
+    entries in one row or column of `A` and `G` that may be needed to make an
+    infeasibility certificate exact; default `eps(T)^p`.
   - `tol_infeas`: tolerance on the residual of an infeasibility certificate relative
     to its objective value; default `eps(T)^(1.5 p)`.
   - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
