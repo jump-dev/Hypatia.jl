@@ -52,7 +52,8 @@ function build(inst::PolyMinJuMP{T}) where {T <: Float64}
     end
 
     if inst.use_wsos
-        cone = Hypatia.WSOSInterpNonnegativeCone(Ps, !use_primal)
+        R = (inst.is_complex ? Complex{Float64} : Float64)
+        cone = Hypatia.WSOSInterpNonnegativeCone{Float64, R}(U, Ps, !use_primal)
         aff_expr = (use_primal ? interp_vals .- a : μ)
         JuMP.@constraint(model, aff_expr in cone)
     else

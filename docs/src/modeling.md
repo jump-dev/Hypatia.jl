@@ -64,12 +64,13 @@ import Hypatia.PolyUtils
 
 f(x) = x[1]^4 + x[1] * x[2] - x[2]^2
 dom = PolyUtils.BoxDomain{Float64}([-1.0, 0.0], [1.0, 2.0])
-(; pts, Ps) = PolyUtils.interpolate(dom, 2) # for polynomials of degree up to 4
+(; U, pts, Ps) = PolyUtils.interpolate(dom, 2) # for polynomials of degree up to 4
 
 model = Model(Hypatia.Optimizer)
 @variable(model, a)
 @objective(model, Max, a)
-@constraint(model, f.(eachrow(pts)) .- a in Hypatia.WSOSInterpNonnegativeCone(Ps))
+cone = Hypatia.WSOSInterpNonnegativeCone{Float64, Float64}(U, Ps)
+@constraint(model, f.(eachrow(pts)) .- a in cone)
 optimize!(model)
 assert_is_solved_and_feasible(model)
 objective_value(model)

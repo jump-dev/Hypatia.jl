@@ -59,7 +59,11 @@ function build(inst::PolyMinNative{T}) where {T <: Real}
     U = length(inst.interp_vals)
     cones = Cones.Cone{T}[]
     if inst.use_wsos
-        push!(cones, Cones.WSOSInterpNonnegative(inst.Ps, use_dual = !inst.use_primal))
+        R = (inst.is_complex ? Complex{T} : T)
+        push!(
+            cones,
+            Cones.WSOSInterpNonnegative{T, R}(U, inst.Ps, use_dual = !inst.use_primal),
+        )
     end
 
     if inst.use_primal
