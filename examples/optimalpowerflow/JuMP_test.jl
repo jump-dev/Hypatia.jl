@@ -20,5 +20,8 @@ insts["fast"] = [
     (("pglib_opf_case57_ieee", true),),
     (("pglib_opf_case118_ieee", true),),
 ]
-insts["various"] = vcat(insts["minimal"], insts["fast"][1:2])
+insts["various"] = vcat(
+    insts["minimal"],
+    [(("pglib_opf_case14_ieee", true),), (("pglib_opf_case14_ieee", false),)],
+)
 return (OptimalPowerFlowJuMP, insts)

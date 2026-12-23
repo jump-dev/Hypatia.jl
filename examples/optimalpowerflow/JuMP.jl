@@ -52,7 +52,7 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
     @assert all(bus[:, 13] .< bus[:, 12]) # voltage limits
     # a linear cost for each generator, as a polynomial with three coefficients
     @assert size(gencost, 1) == ng && all(gencost[:, 1] .== 2) && all(gencost[:, 4] .== 3)
-    @assert all(iszero, gencost[:, [5, 7]])
+    @assert all(iszero, gencost[:, [5, 7]]) && any(!iszero, gencost[:, 6])
     # a rate of zero would mean no limit, and the constraints on the angles below need
     # limits between -90 and 90 degrees
     @assert all(branch[:, 6] .> 0)
@@ -87,7 +87,7 @@ function build(inst::OptimalPowerFlowJuMP{T}) where {T <: Float64}
         JuMP.fix(v, JuMP.lower_bound(v), force = true)
     end
     # costs relative to the largest one, which keeps the objective well scaled
-    max_cost = maximum(gencost[:, 6])
+    max_cost = maximum(abs, gencost[:, 6])
     JuMP.@objective(model, Min, dot(gencost[:, 6] / max_cost, pg))
     JuMP.@constraint(model, [i in 1:n], bus[i, 13]^2 <= real(W[i, i]) <= bus[i, 12]^2)
 
@@ -151,8 +151,8 @@ function test_extra(inst::OptimalPowerFlowJuMP{T}, model::JuMP.Model) where {T}
     if haskey(opt_vals, inst.case)
         @test obj ≈ opt_vals[inst.case] rtol = 1e-5
     end
-    # costs of the AC problem from the library's BASELINE.md, to five digits, which the
-    # relaxation bounds from below, closely for these cases
+    # costs of solutions of the AC problem from the library's BASELINE.md, to five digits; the
+    # relaxation bounds them from below, and is close for these cases
     ac_costs = Dict(
         "pglib_opf_case39_epri" => 1.3842e5,
         "pglib_opf_case57_ieee" => 3.7589e4,
