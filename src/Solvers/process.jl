@@ -416,7 +416,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     point = solver.point
     result = solver.result
     tau = point.tau[]
-    if tau <= 0 || !all(isfinite, point.vec)
+    if tau <= 0 || any(isnan, point.vec)
         result.vec .= NaN
         return
     end

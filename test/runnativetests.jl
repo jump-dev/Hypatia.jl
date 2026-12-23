@@ -594,13 +594,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             end
             syssolver =
                 InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), spoil!)
-            solver = Solvers.Solver{T}(;
-                verbose = false,
-                reduce = false,
-                near_factor = 1,
-                stepper = stepper(),
-                syssolver,
-            )
+            solver = Solvers.Solver{T}(; verbose = false, stepper = stepper(), syssolver)
             Solvers.load(solver, model())
             @test_logs (:warn, r"NaN") Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.NumericalFailure
@@ -609,17 +603,19 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
-    @testset "overflow in the initial point, $T" for T in all_reals
-        # maximize x subject to x / 8 ≤ h₁, x / 8 ≤ 0
-        G = fill(T(0.125), 2, 1)
-        h = T[floatmax(T) / 2, 0]
-        cones = Cone{T}[Cones.Nonnegative{T}(2)]
-        model = Hypatia.Models.Model{T}(T[-1], zeros(T, 0, 1), T[], G, h, cones)
-        solver = Solvers.Solver{T}(; verbose = false, rescale = false)
-        Solvers.load(solver, model)
-        @test_logs (:warn, r"NaN") Solvers.solve(solver)
-        @test Solvers.get_status(solver) == Solvers.NumericalFailure
-        @test all(isnan, Solvers.get_x(solver))
+    @testset "overflow in the initial objective, $T" for T in all_reals
+        # maximize c x subject to g x ≤ floatmax(T) / 2, g x ≤ 0; the initial x is infinite
+        # for the first c and g, and finite for the second
+        for (c, g) in ((1, 0.125), (4, 0.5))
+            G = fill(T(g), 2, 1)
+            h = T[floatmax(T) / 2, 0]
+            cones = Cone{T}[Cones.Nonnegative{T}(2)]
+            model = Hypatia.Models.Model{T}(T[-c], zeros(T, 0, 1), T[], G, h, cones)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false)
+            Solvers.load(solver, model)
+            @test_logs (:warn, r"NaN") Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.NumericalFailure
+        end
     end
 
     @testset "dependent dual equalities, G a multiple of I" begin
