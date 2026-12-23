@@ -106,13 +106,12 @@ function test_extra(inst::MaxCutJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    tol = eps(T)^0.2
     obj = if inst.graph isa Int
         inst.graph^2 * (1 + cospi(inv(T(inst.graph))))
     else
         # optimal values of the relaxation, from bounds given by feasible points
-        Dict("can_292" => 853.8529)[inst.graph]
+        Dict("can_292" => 853.85292)[inst.graph]
     end
-    @test JuMP.objective_value(model) ≈ obj atol = tol rtol = tol
+    @test JuMP.objective_value(model) ≈ obj rtol = 1e-5
     return
 end
