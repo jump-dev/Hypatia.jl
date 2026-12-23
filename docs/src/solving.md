@@ -78,6 +78,43 @@ julia> Solvers.get_x(solver)
  0.9687723486428305944734134765672297717348220108061091370940718850178688186467544
 ```
 
+### Termination statuses
+
+After a solve, `Solvers.get_status(solver)` says what the returned point is.
+JuMP reports the corresponding MathOptInterface status.
+The tests below are for the primal ``\min c'x : Ax = b, Gx + s = h, s \in \mathcal{K}`` and dual ``\max -b'y - h'z : A'y + G'z + c = 0, z \in \mathcal{K}^*``, and the tolerances are options of [`Solver`](@ref).
+`s` and `z` are always in the cones, so only equalities and objective values need tests.
+
+`Optimal`: `x, y, z, s` is nearly a solution of the primal and the dual.
+The residuals of the three equalities are at most `tol_feas`, relative to one plus the largest entry of `b`, `h` or `c`.
+The gap is small: `s'z` is at most `tol_abs_opt`, or `s'z` or the difference of the objective values is at most `tol_rel_opt` relative to the smaller of the two objective values in absolute value (or to one, if that is larger).
+If `rescale` is true, these tests are for the rescaled model.
+
+`PrimalInfeasible`: `y, z` is nearly a proof that no feasible point exists, that is, `A'y + G'z` is nearly zero and `-b'y - h'z` is positive.
+It is only considered once `tau`, the homogenizing variable of the embedding, is at most `tol_tau_infeas`.
+Then two tests decide whether it is good enough:
+
+ 1. *Does it exclude feasible points?* The entries of `A'y + G'z` are at most `tol_infeas` times `-b'y - h'z`. Then the absolute values of the entries of any feasible `x` sum to at least `1 / tol_infeas`. If `rescale` is true, this is for the rescaled model.
+ 2. *Is it a proof for the given data?* It is an exact proof for a model that is close to the given one. If the rows and then the columns of `A` and `G` are scaled so that their largest entry is one, no entry differs by more than `tol_feas`. The rows of a cone share one scale, except for the nonnegative cone. So `1e-12 x ≥ 0` counts as much as `x ≥ 0`, which is the same constraint. This test is skipped if `A` or `G` is a linear operator, whose entries are not available.
+
+`DualInfeasible`: `x` is nearly a direction in which the objective improves forever, that is, `Ax` and `Gx + s` are nearly zero and `c'x` is negative.
+If the model has a feasible point, it is unbounded.
+The two tests are the same, for points that are feasible for the dual.
+
+A model with only very large solutions, or one that is within the tolerance of an infeasible model, can still be reported as infeasible.
+
+`PrimalInconsistent` and `DualInconsistent`: preprocessing found that the equalities `Ax = b` or `A'y + G'z + c = 0` have no solution, even without the cones, up to `tol_inconsistent`.
+
+`IllPosed`: the solver came close to neither a solution nor a proof of infeasibility, and is not expected to.
+The variables `tau` and `kappa` of the homogeneous embedding are both at most `tol_illposed`.
+This can happen if the primal or the dual has no strictly feasible point, for example if the optimal values of the primal and the dual differ.
+The returned point should not be used.
+
+`NearOptimal`, `NearPrimalInfeasible`, `NearDualInfeasible` and `NearIllPosed`: the solver stopped for one of the reasons below, and the last point passes the same tests if the tolerances are multiplied by `near_factor`, which is 1000 by default.
+
+`SlowProgress`, `IterationLimit`, `TimeLimit` and `NumericalFailure`: the reason why the solver stopped.
+They say nothing about the last point.
+
 ## MathOptInterface and JuMP
 
 ```@meta

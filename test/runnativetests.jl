@@ -596,6 +596,82 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
+    @testset "infeasibility certificates for the loaded data" begin
+        function solve_lp(c, A, b, G, h; options...)
+            T = eltype(c)
+            cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
+            solver = Solvers.Solver{T}(; verbose = false, options...)
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            Solvers.solve(solver)
+            return solver
+        end
+        no_eqs(T, n) = (zeros(T, 0, n), T[])
+        infeasible = (Solvers.PrimalInfeasible, Solvers.NearPrimalInfeasible)
+        unbounded = (Solvers.DualInfeasible, Solvers.NearDualInfeasible)
+
+        # the ray x = (-1, 0, 0, 1/4) nearly satisfies d x₁ ≥ 0 if d is tiny
+        @testset "tiny row, d = $d, rescale = $rescale" for d in (1e-18, 1e-24),
+            rescale in (true, false)
+
+            G = -Diagonal([d, 1, 1, 1])
+            solver = solve_lp(ones(4), [1.0 2 3 4], [4.0], G, zeros(4); rescale)
+            @test !(Solvers.get_status(solver) in unbounded)
+        end
+
+        @testset "large solution" begin
+            # minimize M x subject to x ≥ M
+            M = 1e10
+            solver = solve_lp([M], no_eqs(Float64, 1)..., [-1.0;;], [-M])
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ M^2
+        end
+
+        @testset "both coefficients of a row are small, rescale = $rescale" for rescale in (
+            true,
+            false,
+        )
+            # x ≤ 1 and x ≥ 1/a, with a x as the objective
+            a = 2.0^-27
+            solver = solve_lp([-1.0], no_eqs(Float64, 1)..., [a;;], [a]; rescale)
+            @test !(Solvers.get_status(solver) in unbounded)
+            solver = solve_lp([a / 2], no_eqs(Float64, 1)..., [-a;;], [-1.0]; rescale)
+            @test !(Solvers.get_status(solver) in infeasible)
+        end
+
+        @testset "scaled rows and variables, rescale = $rescale, $T" for T in all_reals,
+            rescale in (true, false)
+
+            k = (T == Float32 ? 3 : 10)
+            for row in (-k, 0, k), col in (-k, 0, k)
+                (R, Q) = (Diagonal(T[2, 1, 1] .^ T(row)), Diagonal(T[2, 1] .^ T(col)))
+                # x₁ + x₂ ≤ -1, x ≥ 0
+                (c, G, h) = (T[1, 1], T[1 1; -1 0; 0 -1], T[-1, 0, 0])
+                solver = solve_lp(Q * c, no_eqs(T, 2)..., R * G * Q, R * h; rescale)
+                @test Solvers.get_status(solver) == Solvers.PrimalInfeasible
+                # maximize x₁ + x₂ subject to x₁ - x₂ ≤ 1, x ≥ 0
+                (c, G, h) = (T[-1, -1], T[1 -1; -1 0; 0 -1], T[1, 0, 0])
+                solver = solve_lp(Q * c, no_eqs(T, 2)..., R * G * Q, R * h; rescale)
+                @test Solvers.get_status(solver) == Solvers.DualInfeasible
+            end
+        end
+
+        # one scale for all rows of a second order cone, and G as a multiple of I
+        @testset "second order cone, G of type $(typeof(G))" for G in (
+            -1.0I,
+            -Matrix(1.0I, 3, 3),
+        )
+            # maximize x₁ subject to x₁ ≥ ‖(x₂, x₃)‖
+            T = Float64
+            cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
+            solver = Solvers.Solver{T}(verbose = false)
+            model =
+                Hypatia.Models.Model{T}(T[-1, 0, 0], no_eqs(T, 3)..., G, zeros(3), cones)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.DualInfeasible
+        end
+    end
+
     @testset "dependent dual equalities, G a multiple of I" begin
         # minimize x₁ subject to x₁ = 1, where x₂ is free with zero cost
         T = Float64
