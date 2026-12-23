@@ -873,7 +873,7 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
     # check primal or dual infeasibility
     if tau <= near_factor * solver.tol_tau_infeas
         # the residual bounds the size of any feasible point from below, and the backward
-        # error is the distance to a model for which the certificate is exact
+        # error bounds the distance to a model for which the certificate is exact
         tol = near_factor * solver.tol_infeas
         max_error = near_factor * solver.tol_feas
 

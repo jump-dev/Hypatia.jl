@@ -626,14 +626,14 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             @test Solvers.get_primal_obj(solver) ≈ M^2
         end
 
-        @testset "both coefficients of a row are small, rescale = $rescale" for rescale in (
-            true,
-            false,
-        )
-            # x ≤ 1 and x ≥ 1/a, with a x as the objective
-            a = 2.0^-27
+        @testset "small coefficient a = $a, rescale = $rescale" for a in
+                                                                    (2.0^-27, 1e-12, 1e-16),
+            rescale in (true, false)
+
+            # minimize -x subject to a x ≤ a
             solver = solve_lp([-1.0], no_eqs(Float64, 1)..., [a;;], [a]; rescale)
             @test !(Solvers.get_status(solver) in unbounded)
+            # minimize (a / 2) x subject to a x ≥ 1
             solver = solve_lp([a / 2], no_eqs(Float64, 1)..., [-a;;], [-1.0]; rescale)
             @test !(Solvers.get_status(solver) in infeasible)
         end
@@ -655,20 +655,45 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             end
         end
 
-        # one scale for all rows of a second order cone, and G as a multiple of I
-        @testset "second order cone, G of type $(typeof(G))" for G in (
-            -1.0I,
-            -Matrix(1.0I, 3, 3),
-        )
-            # maximize x₁ subject to x₁ ≥ ‖(x₂, x₃)‖
+        @testset "types of A and G" begin
+            # maximize x₂ subject to x₂ ≥ 0, also with x₁ = 1 or x₁ ≥ 0
+            (A0, b0) = no_eqs(Float64, 2)
+            for (A, b, G) in (
+                (A0, b0, [0.0, -1]'),
+                ([1.0, 0]', [1.0], [0.0, -1]'),
+                ([1 0], [1.0], sparse([0 -1])),
+                (A0, b0, -1.0I),
+                (A0, b0, Diagonal([-1, -1])),
+            )
+                q = (G isa UniformScaling ? 2 : size(G, 1))
+                solver = solve_lp([0.0, -1], A, b, G, zeros(q))
+                @test Solvers.get_status(solver) == Solvers.DualInfeasible
+            end
+            # x₁ = -1, x ≥ 0
+            solver = solve_lp(zeros(2), [1.0, 0]', [-1.0], -1.0I, zeros(2))
+            @test Solvers.get_status(solver) == Solvers.PrimalInfeasible
+        end
+
+        @testset "backward error, one scale for each cone" begin
             T = Float64
-            cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
-            solver = Solvers.Solver{T}(verbose = false)
-            model =
-                Hypatia.Models.Model{T}(T[-1, 0, 0], no_eqs(T, 3)..., G, zeros(3), cones)
-            Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.DualInfeasible
+            G = Diagonal(T[-4, -1, -1])
+            # the residual is 1/4 in the second row, which is scaled by 1/4 or by one
+            for (cone, err) in
+                ((Cones.EpiNormEucl{T}(3), 1 / 16), (Cones.Nonnegative{T}(3), 1 / 4))
+                model = Hypatia.Models.Model{T}(
+                    T[-1, 0, 0],
+                    no_eqs(T, 3)...,
+                    G,
+                    zeros(T, 3),
+                    Cone{T}[cone],
+                )
+                solver = Solvers.Solver{T}(verbose = false)
+                Solvers.load(solver, model)
+                solver.result = Solvers.Point(model)
+                solver.result.x .= T[1, 0, 0]
+                solver.result.s .= T[4, 1 / 4, 0]
+                @test Solvers.certificate_error(solver, false, model.A, model.G) ≈ err
+            end
         end
     end
 

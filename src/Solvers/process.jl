@@ -509,11 +509,15 @@ function certificate_error(solver::Solver{T}, is_primal::Bool, A, G) where {T <:
     # changing only the row or column with the largest multiplier removes the residual
     if is_primal
         obj = -dot(model.b, y) - dot(model.h, z)
-        res = norm(col_diag \ (A' * y + G' * z), Inf)
+        res_x = mul!(zero(x), A', y)
+        mul!(res_x, G', z, true, true)
+        res = norm(col_diag \ res_x, Inf)
         multiplier = max(norm(A_diag * y, Inf), norm(G_diag * z, Inf))
     else
         obj = -dot(model.c, x)
-        res = max(norm(A_diag \ (A * x), Inf), norm(G_diag \ (G * x + s), Inf))
+        res_y = mul!(zero(y), A, x)
+        res_z = mul!(copy(s), G, x, true, true)
+        res = max(norm(A_diag \ res_y, Inf), norm(G_diag \ res_z, Inf))
         multiplier = norm(col_diag * x, Inf)
     end
     return (obj > 0 ? T(res / multiplier) : T(Inf))
