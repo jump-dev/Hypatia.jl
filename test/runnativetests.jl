@@ -577,19 +577,19 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
             @test Solvers.get_num_iters(solver) <= 20
-
-            # the point is not accepted if mu is not positive
-            solver.mu = 0
-            @test !Solvers.check_converged(solver, true)
         end
 
-        # the solve stops at the current point if one of the directions is not finite
+        # the solve stops at the current point if the residual of a direction is NaN, which
+        # can happen for a finite direction: -c'x - κ and -b'y overflow with opposite signs
         steppers = (Solvers.CombinedStepper{T}, Solvers.PredOrCentStepper{T})
         for (stepper, num_dirs) in zip(steppers, (4, 2)), failed_dir in 1:num_dirs
             num_solves = 0
             function spoil!(sol, is_refinement)
                 is_refinement || (num_solves += 1)
-                num_solves == failed_dir && (sol.x .= (isodd(failed_dir) ? NaN : Inf))
+                num_solves == failed_dir || return sol
+                sol.x .= floatmax(T)
+                sol.y .= -floatmax(T)
+                sol.kap[] = floatmax(T)
                 return sol
             end
             syssolver =
@@ -602,7 +602,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
                 syssolver,
             )
             Solvers.load(solver, model())
-            @test_logs (:warn, r"not finite") Solvers.solve(solver)
+            @test_logs (:warn, r"NaN") Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.NumericalFailure
             @test Solvers.get_num_iters(solver) == 0
             @test all(isfinite, Solvers.get_x(solver))
@@ -617,7 +617,7 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         model = Hypatia.Models.Model{T}(T[-1], zeros(T, 0, 1), T[], G, h, cones)
         solver = Solvers.Solver{T}(; verbose = false, rescale = false)
         Solvers.load(solver, model)
-        @test_logs (:warn, r"not finite") Solvers.solve(solver)
+        @test_logs (:warn, r"NaN") Solvers.solve(solver)
         @test Solvers.get_status(solver) == Solvers.NumericalFailure
         @test all(isnan, Solvers.get_x(solver))
     end

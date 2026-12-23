@@ -849,9 +849,8 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
     primal_obj_t = solver.primal_obj_t
     dual_obj_t = solver.dual_obj_t
 
-    # the point can be invalid if the solve stopped because of a numerical failure
-    is_valid = min(tau, solver.point.kap[], solver.mu) > 0
-    is_valid && all(isfinite, solver.point.vec) || return false
+    # if the point has overflowed, infinite residuals can pass the relative checks
+    all(isfinite, solver.point.vec) || return false
 
     # check optimality
     worst_feas = max(solver.x_feas, solver.y_feas, solver.z_feas)
