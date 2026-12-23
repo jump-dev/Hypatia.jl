@@ -12,6 +12,13 @@ insts["minimal"] = [
     (("case5_pjm_modified", true),),
     (("case5_pjm_modified", false),),
 ]
-insts["fast"] = [(("pglib_opf_case14_ieee", true),), (("pglib_opf_case14_ieee", false),)]
-insts["various"] = vcat(insts["minimal"], insts["fast"])
+insts["fast"] = [
+    (("pglib_opf_case14_ieee", true),),
+    (("pglib_opf_case14_ieee", false),),
+    (("pglib_opf_case39_epri", true),),
+    (("pglib_opf_case39_epri", false),),
+    (("pglib_opf_case57_ieee", true),),
+    (("pglib_opf_case118_ieee", true),),
+]
+insts["various"] = vcat(insts["minimal"], insts["fast"][1:2])
 return (OptimalPowerFlowJuMP, insts)
