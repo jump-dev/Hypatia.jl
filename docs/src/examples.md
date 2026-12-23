@@ -47,3 +47,4 @@ New examples are welcomed and should be implemented similarly to the existing ex
   - [Sparse LMI.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/sparselmi) Optimize over a simple linear matrix inequality with sparse data.
   - [Sparse principal components.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/sparsepca) Solve a convex relaxation of the problem of approximating a symmetric matrix by a rank-one matrix with a cardinality-constrained eigenvector.
   - [Stability number.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/stabilitynumber) Given a graph, solve for a particular strengthening of the theta function towards the stability number.
+  - [Truss design.](https://github.com/jump-dev/Hypatia.jl/tree/master/examples/trussdesign) Choose the volumes of the bars of a truss bridge to maximize its fundamental frequency.

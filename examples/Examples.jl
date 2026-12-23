@@ -90,6 +90,7 @@ const JuMP_examples = [
     "signomialmin",
     "sparselmi",
     "stabilitynumber",
+    "trussdesign",
 ]
 
 load_example(mod::String, ex::String) = include(joinpath(@__DIR__, ex, mod * ".jl"))
