@@ -254,3 +254,16 @@ function posdef_fact_copy!(
 
     return fact
 end
+
+# pivoted QR factorization of a matrix after normalizing its columns, or nothing if the
+# columns are numerically linearly dependent; overwrites the matrix
+function independent_cols_qr!(K::Matrix{<:RealOrComplex{T}}) where {T <: Real}
+    num_rows = count(!iszero, eachrow(K))
+    (num_rows < size(K, 2) || any(iszero, eachcol(K))) && return nothing
+    foreach(normalize!, eachcol(K))
+    F = qr!(K, ColumnNorm())
+    # the rounding errors in the last entry for dependent columns were found to grow like
+    # the square root of the number of rows
+    tol = 2 * sqrt(T(num_rows)) * eps(T)
+    return all(r -> abs(r) > tol, diag(F.R)) ? F : nothing
+end

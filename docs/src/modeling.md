@@ -55,3 +55,27 @@ CurrentModule = Hypatia.PolyUtils
 ```
 
 The [`PolyUtils`](@ref) module provides tools for setting up polynomial interpolations for sum-of-squares models; see [PolyUtils module](@ref).
+For example, to find a lower bound on a polynomial over a box:
+
+```julia
+using JuMP
+import Hypatia
+import Hypatia.PolyUtils
+
+f(x) = x[1]^4 + x[1] * x[2] - x[2]^2
+dom = PolyUtils.BoxDomain{Float64}([-1.0, 0.0], [1.0, 2.0])
+(; pts, Ps) = PolyUtils.interpolate(dom, 2) # for polynomials of degree up to 4
+
+model = Model(Hypatia.Optimizer)
+@variable(model, a)
+@objective(model, Max, a)
+@constraint(model, f.(eachrow(pts)) .- a in Hypatia.WSOSInterpNonnegativeCone(Ps))
+optimize!(model)
+assert_is_solved_and_feasible(model)
+objective_value(model)
+```
+
+The optimal value is a lower bound on `f` over the whole box and not only at the points, because `f - a` has degree at most 4, so its values at the points determine it, and the cone contains only the values of polynomials that are nonnegative on the box.
+
+[SumOfSquares](https://github.com/jump-dev/SumOfSquares.jl) is the better choice for writing polynomial constraints symbolically, for general semialgebraic domains, or for reading back Gram matrices and moments.
+[`PolyUtils`](@ref) is useful for the specialized weighted sum-of-squares cones on boxes, balls, and ellipsoids, for quadrature, and for native models.

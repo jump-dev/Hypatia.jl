@@ -45,20 +45,19 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
         dom1 = PolyUtils.BoxDomain{T}([-1.0], [1.0]) # just state
         dom2 = PolyUtils.BoxDomain{T}([-1.0, 0.0], [1.0, 1.0]) # state and time
         dom3 = PolyUtils.BoxDomain{T}([-0.01], [0.01]) # state at the end
-        (U1, pts1, Ps1, _, quad_weights) =
-            PolyUtils.interpolate(dom1, halfdeg, get_quadr = true)
-        (U2, pts2, Ps2) = PolyUtils.interpolate(dom2, halfdeg_dvdt)
-        (U3, pts3, Ps3) = PolyUtils.interpolate(dom3, halfdeg)
-        wsos_cone1 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U1, Ps1)
-        wsos_cone2 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U2, Ps2)
-        wsos_cone3 = Hypatia.WSOSInterpNonnegativeCone{T, T}(U3, Ps3)
+        interp1 = PolyUtils.interpolate(dom1, halfdeg, get_quadr = true)
+        interp2 = PolyUtils.interpolate(dom2, halfdeg_dvdt)
+        interp3 = PolyUtils.interpolate(dom3, halfdeg)
+        cone1 = Hypatia.WSOSInterpNonnegativeCone(interp1.Ps)
+        cone2 = Hypatia.WSOSInterpNonnegativeCone(interp2.Ps)
+        cone3 = Hypatia.WSOSInterpNonnegativeCone(interp3.Ps)
 
-        JuMP.@objective(model, Min, sum(quad_weights[u] * w(pts1[u, :]) for u in 1:U1))
+        JuMP.@objective(model, Min, dot(interp1.w, w.(eachrow(interp1.pts))))
         JuMP.@constraints(model, begin
-            [-dvdt(pts2[u, :]) for u in 1:U2] in wsos_cone2
-            [diffwv(pts1[u, :]) for u in 1:U1] in wsos_cone1
-            [vT(pts3[u, :]) for u in 1:U3] in wsos_cone3
-            [w(pts1[u, :]) for u in 1:U1] in wsos_cone1
+            -dvdt.(eachrow(interp2.pts)) in cone2
+            diffwv.(eachrow(interp1.pts)) in cone1
+            vT.(eachrow(interp3.pts)) in cone3
+            w.(eachrow(interp1.pts)) in cone1
         end)
     else
         function int_box_mon(mon)

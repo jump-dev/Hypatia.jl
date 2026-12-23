@@ -12,12 +12,26 @@ utilities for real polynomial interpolation
 """
 $(SIGNATURES)
 
-Compute interpolation data for a real weighted sum-of-squares conic constraint
-on a domain. The points `pts` are in the domain, while `Ps` and `V` use the
-polynomial basis at these points mapped by [`ref_pts`](@ref). The quadrature
-weights `w` (if `get_quadr`) integrate over ``[-1, 1]^n`` in these reference
-coordinates, that is, up to a constant factor, over the box for a box domain
-and over a region containing the domain for a ball or ellipsoid domain.
+Compute interpolation data for a real weighted sum-of-squares conic constraint on
+a domain, for polynomials of degree up to `2d`. Returns a named tuple with fields:
+
+  - `U`: the number of points, which is the dimension of the space of polynomials
+  - `pts`: the points in the domain, one per row
+  - `Ps`: the matrices for the WSOS cones, one for each weight of the domain,
+    starting with the unit weight; each has orthonormal columns, which span the
+    values at the points of the polynomials of one sum-of-squares term times the
+    square root of its weight
+  - `V`: equal to `vandermonde(dom, pts, 2d)` up to rounding, only guaranteed if
+    `calc_V`; use [`vandermonde`](@ref) for other points or degrees
+  - `w`: quadrature weights at the points, empty unless `get_quadr`
+
+The fields can be unpacked by name, as in `(; pts, Ps) = interpolate(dom, d)`.
+
+The weights `w` integrate polynomials of degree up to `2d` over ``[-1, 1]^n`` in
+the coordinates given by [`ref_pts`](@ref). For a box domain with bounds `l` and
+`u`, multiply by `prod((u - l) / 2)` for the integral over the box. For a ball or
+ellipsoid domain in more than one dimension, this region is larger than the domain,
+so `w` does not integrate over the domain.
 """
 function interpolate(
     dom::Domain{T},
@@ -56,6 +70,48 @@ function interpolate(
     end
 end
 
+"""
+$(SIGNATURES)
+
+Values at the points `pts` (rows) of the polynomials up to degree `deg` (columns)
+in the basis used by [`interpolate`](@ref): products of Chebyshev polynomials in
+the coordinates given by [`ref_pts`](@ref), ordered by degree. The points are in
+the coordinates of the domain, and need not be interpolation points.
+
+For `(; pts, V) = interpolate(dom, d, calc_V = true)`, a polynomial of degree up to
+`2d` with values `f` at `pts` has values `vandermonde(dom, X, 2d) * (V \\ f)` at the
+points `X`.
+"""
+function vandermonde(
+    dom::Domain{T},
+    pts::AbstractMatrix{<:Real},
+    deg::Int,
+) where {T <: Real}
+    @assert size(pts, 2) == dimension(dom)
+    ref = ref_pts(dom, convert(AbstractMatrix{T}, pts))
+    return make_chebyshev_vandermonde(ref, deg)
+end
+
+"""
+$(SIGNATURES)
+
+A matrix with orthonormal columns and the same range as `P`, for constructing WSOS
+cones from matrices other than those from [`interpolate`](@ref), which already have
+orthonormal columns. Throws an error if the columns of `P` are numerically linearly
+dependent.
+
+A WSOS cone and (up to a constant) its barrier depend on each matrix only through
+its range, and with orthonormal columns, `P' * Diagonal(s) * P` is no worse
+conditioned than `Diagonal(s)` for positive `s`.
+"""
+function orthonormal_basis(P::AbstractMatrix)
+    F = independent_cols_qr!(Matrix{float(eltype(P))}(P))
+    if isnothing(F)
+        throw(ArgumentError("columns of WSOS cone matrices must be linearly independent"))
+    end
+    return Matrix(F.Q)
+end
+
 get_L(n::Int, d::Int) = binomial(n + d, n)
 get_U(n::Int, d::Int) = binomial(n + 2d, n)
 
@@ -73,7 +129,7 @@ function interp_sample(
 
     g = weights(dom, pts)
     PWts = Matrix{T}[sqrt.(gi) .* P0sub for gi in g]
-    Ps = Matrix{T}[P0, PWts...]
+    Ps = orthonormal_basis.(Matrix{T}[P0, PWts...])
 
     return (U = U, pts = pts, Ps = Ps, V = V, w = w)
 end
@@ -87,7 +143,7 @@ function interp_box(
     get_quadr::Bool,
 ) where {T <: Real}
     (U, pts, P0, P0sub, V, w) = interp_box(T, n, d, calc_V, get_quadr)
-    return (U = U, pts = pts, Ps = Matrix{T}[P0,], V = V, w = w)
+    return (U = U, pts = pts, Ps = [orthonormal_basis(P0)], V = V, w = w)
 end
 
 function interp_box(
@@ -106,7 +162,9 @@ function interp_box(
     PWts = Matrix{T}[Wtsfun(j) .* P0sub for j in 1:n]
     trpts = pts .* pscale' .+ pshift'
 
-    return (U = U, pts = trpts, Ps = Matrix{T}[P0, PWts...], V = V, w = w)
+    Ps = orthonormal_basis.(Matrix{T}[P0, PWts...])
+
+    return (U = U, pts = trpts, Ps = Ps, V = V, w = w)
 end
 
 function interp_box(T::Type{<:Real}, n::Int, d::Int, calc_V::Bool, get_quadr::Bool)
@@ -128,10 +186,10 @@ function calc_univariate_chebyshev(
     calc_gradient::Bool = false,
     calc_hessian::Bool = false,
 ) where {T <: Real}
-    @assert d > 0
+    @assert d >= 0
     u = zeros(T, length(pts_i), d + 1)
     @. @views u[:, 1] = 1
-    @. @views u[:, 2] = pts_i
+    d == 0 || (@. @views u[:, 2] = pts_i)
     for t in 3:(d + 1)
         @. @views u[:, t] = 2 * pts_i * u[:, t - 1] - u[:, t - 2]
     end
@@ -140,6 +198,7 @@ function calc_univariate_chebyshev(
         return u
     end
     @assert calc_gradient
+    @assert d > 0
 
     # calculate gradient
     ug = zero(u)
@@ -353,7 +412,7 @@ function choose_interp_pts(cand_pts::Matrix{T}, d::Int, get_quadr::Bool) where {
 end
 
 # make Vandermonde with rows corresponding to points and columns to Chebyshev polys
-function make_chebyshev_vandermonde(pts::Matrix{T}, deg::Int) where {T <: Real}
+function make_chebyshev_vandermonde(pts::AbstractMatrix{T}, deg::Int) where {T <: Real}
     n = size(pts, 2)
     expos = n_deg_exponents(n, deg)
     univ_chebs = [calc_univariate_chebyshev(view(pts, :, i), deg) for i in 1:n]

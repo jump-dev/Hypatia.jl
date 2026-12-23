@@ -9,9 +9,15 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 $(TYPEDEF)
 
 Interpolant-basis weighted sum-of-squares polynomial (of dimension `U`) epigraph
-of `ℓ₁` norm (of dimension `R`) cone, parametrized by vector of matrices `Ps`
-derived from interpolant basis and polynomial domain constraints.
+of `ℓ₁` norm (of dimension `R`, including the epigraph variable) cone,
+parametrized by vector of matrices `Ps` derived from interpolant basis and
+polynomial domain constraints.
 
+The columns of each matrix in `Ps` must be linearly independent, and a solve can
+fail if they are ill-conditioned, so for matrices that are not from
+`PolyUtils.interpolate`, use `PolyUtils.orthonormal_basis`.
+
+    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
     $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
 """
 mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
@@ -77,10 +83,18 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
         cone.dim = U * R
         cone.R = R
         cone.U = U
-        cone.Ps = orthonormal_basis.(Ps)
+        cone.Ps = Ps
         cone.nu = R * sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
+end
+
+function WSOSInterpEpiNormOne(
+    R::Int,
+    Ps::Vector{Matrix{T}};
+    use_dual::Bool = false,
+) where {T <: Real}
+    return WSOSInterpEpiNormOne{T}(R, size(first(Ps), 1), Ps, use_dual = use_dual)
 end
 
 function setup_extra_data!(cone::WSOSInterpEpiNormOne{T}) where {T <: Real}

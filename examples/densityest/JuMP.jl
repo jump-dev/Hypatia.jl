@@ -62,11 +62,9 @@ function build(inst::DensityEstJuMP{T}) where {T <: Float64}
 
     # setup interpolation
     halfdeg = div(inst.deg + 1, 2)
-    (U, _, Ps, V, w) =
+    (; U, Ps, V, w) =
         PolyUtils.interpolate(domain, halfdeg, calc_V = true, get_quadr = true)
-    F = qr!(Array(V'), ColumnNorm())
-    V_X = PolyUtils.make_chebyshev_vandermonde(PolyUtils.ref_pts(domain, X), 2 * halfdeg)
-    X_pts_polys = F \ V_X'
+    X_pts_polys = PolyUtils.vandermonde(domain, X, 2 * halfdeg) / V
 
     model = JuMP.Model()
     JuMP.@variable(model, z)
@@ -74,7 +72,7 @@ function build(inst::DensityEstJuMP{T}) where {T <: Float64}
     JuMP.@variable(model, f_pts[1:U])
 
     # objective epigraph
-    obj_vec = X_pts_polys' * f_pts
+    obj_vec = X_pts_polys * f_pts
     if inst.geomean_obj
         JuMP.@constraint(model, vcat(z, obj_vec) in MOI.GeometricMeanCone(1 + num_obs))
     elseif inst.use_nlog
@@ -99,7 +97,7 @@ function build(inst::DensityEstJuMP{T}) where {T <: Float64}
     # density nonnegative
     if inst.use_wsos
         # WSOS formulation
-        JuMP.@constraint(model, f_pts in Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps))
+        JuMP.@constraint(model, f_pts in Hypatia.WSOSInterpNonnegativeCone(Ps))
     else
         # PSD formulation
         psd_vars = []

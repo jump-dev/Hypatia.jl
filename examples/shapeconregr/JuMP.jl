@@ -69,7 +69,7 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
     # the variables are the coefficients of p in the Chebyshev basis
     expos = PolyUtils.n_deg_exponents(n, deg)
     U = length(expos)
-    V_X = PolyUtils.make_chebyshev_vandermonde(X, deg)
+    V_X = PolyUtils.vandermonde(mono_dom, X, deg)
 
     model = JuMP.Model()
     JuMP.@variable(model, regressor[1:U])
@@ -117,8 +117,7 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
             if inst.use_wsos
                 JuMP.@constraint(
                     model,
-                    gradient_interp in
-                    Hypatia.WSOSInterpNonnegativeCone{T, T}(mono_U, mono_Ps)
+                    gradient_interp in Hypatia.WSOSInterpNonnegativeCone(mono_Ps)
                 )
             else
                 psd_vars = []
@@ -175,10 +174,10 @@ function build(inst::ShapeConRegrJuMP{T}) where {T <: Float64}
 
         if inst.use_wsos
             if n == 1
-                conv_K = Hypatia.WSOSInterpNonnegativeCone{T, T}(conv_U, conv_Ps)
+                conv_K = Hypatia.WSOSInterpNonnegativeCone(conv_Ps)
             else
                 Cones.scale_svec_incr!(H_interp, sqrt(T(2)), conv_U)
-                conv_K = Hypatia.WSOSInterpPosSemidefTriCone{T}(n, conv_U, conv_Ps)
+                conv_K = Hypatia.WSOSInterpPosSemidefTriCone(n, conv_Ps)
             end
             JuMP.@constraint(model, H_interp in conv_K)
         else

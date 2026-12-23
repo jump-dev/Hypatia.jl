@@ -32,14 +32,9 @@ function Hypatia.cone_from_moi(
     ::Type{T},
     cone::Union{_PrimalRankOnePSD, _DualRankOnePSD},
 ) where {T <: Real}
-    return Hypatia.cone_from_moi(
-        T,
-        Hypatia.WSOSInterpNonnegativeCone{T, T}(
-            length(cone.vectors),
-            [reduce(vcat, [v.matrix.factor' for v in cone.vectors])],
-            cone isa _DualRankOnePSD,
-        ),
-    )
+    P = Matrix{T}(reduce(vcat, [v.matrix.factor' for v in cone.vectors]))
+    Ps = [Hypatia.PolyUtils.orthonormal_basis(P)]
+    return Hypatia.Cones.WSOSInterpNonnegative(Ps, use_dual = cone isa _DualRankOnePSD)
 end
 
 const _RankOnePSD{T} = Union{_PrimalRankOnePSD{T}, _DualRankOnePSD{T}}

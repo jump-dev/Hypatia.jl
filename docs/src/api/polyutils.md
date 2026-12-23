@@ -27,4 +27,6 @@ FreeDomain
 
 ```@docs
 interpolate
+vandermonde
+orthonormal_basis
 ```
