@@ -138,8 +138,8 @@ does not change. The values used are printed above the iteration log.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
     the QR factorizations used in preprocessing and finding the initial point.
   - `tol_inconsistent::Real = init_tol_qr`: tolerance for detecting inconsistent
-    equality constraints, on each residual relative to the magnitude of its entry
-    of `b` or `c` if that exceeds 1.
+    equality constraints, on the residual of each dependent one relative to the
+    magnitude of its entry of `b` or `c` if that exceeds 1.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::SystemSolver{T} = QRCholDenseSystemSolver{T}()`: linear system

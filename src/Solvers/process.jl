@@ -63,15 +63,20 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
     return ldiv!(F.R, Qb[axes(F.R, 1)])
 end
 
-# largest residual of the dependent equalities among Σₖ Mₖ xₖ = rhs, those not in the
-# independent idxs, each relative to the magnitude of its own right-hand side if that exceeds
-# 1, for checking the consistency of the equalities
-function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}, idxs) where {T <: Real}
+# largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
+# own right-hand side if that exceeds 1, for checking the consistency of the equalities. Those
+# in indep_idxs are independent, so they are always consistent and not included
+function max_rel_residual(
+    Ms::Tuple,
+    xs::Tuple,
+    rhs::Vector{T},
+    indep_idxs::AbstractVector{<:Integer},
+) where {T <: Real}
     lhs = zero(rhs)
     for (M, x) in zip(Ms, xs)
         mul!(lhs, M, x, true, true)
     end
-    dep_idxs = setdiff(eachindex(rhs), idxs)
+    dep_idxs = setdiff(eachindex(rhs), indep_idxs)
     return maximum(abs(lhs[j] - rhs[j]) / max(one(T), abs(rhs[j])) for j in dep_idxs)
 end
 
