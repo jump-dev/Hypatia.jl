@@ -45,7 +45,7 @@ Default options/parameters are not well-tuned, so we encourage you to experiment
 ## Usage
 
 Hypatia can be accessed through a low-level native Julia interface or through open-source modeling tools such as [JuMP](https://github.com/jump-dev/JuMP.jl) and [Convex.jl](https://github.com/jump-dev/Convex.jl).
-The native interface is more expressive, allowing Hypatia to solve conic models expressed with generic real floating point types and structured matrices or linear operators, for example.
+The native interface is more expressive, allowing the model data to be structured matrices or linear operators, for example.
 However, it is typically sufficient and more convenient to use JuMP.
 
 Using JuMP, we can model a simple D-optimal experiment design problem and call Hypatia:
@@ -71,6 +71,8 @@ objective_value(model)
 value.(x)
 ```
 See our [D-optimal design](https://github.com/jump-dev/Hypatia.jl/blob/master/examples/doptimaldesign/JuMP.jl) example for more information and references.
+
+Hypatia's [options](https://jump.dev/Hypatia.jl/dev/api/solvers/#Hypatia.Solvers.Solver), such as `verbose` above, are keyword arguments of `Hypatia.Optimizer`, and can also be set with JuMP's `set_attribute`.
 
 Many more examples using the native interface or JuMP can be found in the [examples folder](https://github.com/jump-dev/Hypatia.jl/tree/master/examples).
 

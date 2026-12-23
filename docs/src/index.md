@@ -22,5 +22,10 @@ Default options/parameters are not well-tuned, so we encourage you to experiment
 ## Usage
 
 Hypatia can be accessed through a low-level native Julia interface or through open-source modeling tools such as [JuMP](https://github.com/jump-dev/JuMP.jl) and [Convex.jl](https://github.com/jump-dev/Convex.jl).
-The native interface is more expressive, allowing Hypatia to solve conic models expressed with generic real floating point types and structured matrices or linear operators, for example.
-However, it is typically sufficient and more convenient to use JuMP.
+See [Solving conic models](@ref) for a first model in each interface, and [Predefined cones](@ref) for the cones that a model can use.
+
+## Getting help
+
+If you need help, please ask a question on the [JuMP community forum](https://jump.dev/forum).
+
+If you have a reproducible example of a bug, please [open a GitHub issue](https://github.com/jump-dev/Hypatia.jl/issues/new).
