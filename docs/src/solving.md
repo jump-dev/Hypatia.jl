@@ -36,7 +36,8 @@ model = Hypatia.Models.Model{T}(c, A, b, G, h, cones);
 nothing # hide
 ```
 
-Now we call optimize and query the solution:
+Now we call optimize and query the solution.
+The log describes the model after the equality constraints are eliminated:
 
 ```@repl native
 solver = Solvers.Solver{T}(verbose = true);

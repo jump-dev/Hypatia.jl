@@ -89,6 +89,7 @@ For the dual of a cone that is not self-dual, use the keyword argument `use_dual
 Symmetric and Hermitian matrices are in svec format: the columns of the upper triangle are stacked, with the off-diagonal elements multiplied by ``\sqrt{2}``, so that inner products are preserved.
 For [`PosSemidefTriSparse`](@ref), they are the elements of the lower triangle in the order of the given pattern instead, with the same scaling.
 Other matrices are stacked by column.
+In [`EpiNormSpectral`](@ref) and [`MatrixEpiPerSquare`](@ref), ``W`` cannot have more rows than columns.
 A complex number takes two consecutive entries, for its real and imaginary parts, but a diagonal element of a Hermitian matrix takes one.
 Hypatia's MathOptInterface sets use the same format, but the sets in the last column keep their own, without this scaling.
 See [Array utilities](@ref) for functions that convert to and from svec format.
