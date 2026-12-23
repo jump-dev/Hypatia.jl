@@ -59,15 +59,16 @@ These cones are also wrapped as `MathOptInterface.AbstractVectorSet` types and e
 The table gives the vectors in each cone, in order of their entries.
 Each cone is the closure of the set given, with ``v > 0`` in every row, and with ``w > 0``, ``V \succ 0`` and ``W \succ 0`` in the rows from [`HypoPowerMean`](@ref) on.
 The powers ``\alpha_i`` are positive and are scaled to sum to 1.
-Many of the cones also have a complex version, in which symmetric matrices are Hermitian.
+Many of the cones also have a complex version, in which symmetric matrices are Hermitian and ``W'`` is the conjugate transpose.
 The last column lists the JuMP and MathOptInterface sets that Hypatia handles with the cone, or with its dual cone.
+For the dual of a cone that is not self-dual, use the keyword argument `use_dual = true` of the cone, or give `true` as the last argument of Hypatia's MathOptInterface set.
 
 | cone | vectors | sets |
 |:---|:---|:---|
 | [`Nonnegative`](@ref) | ``w \geq 0`` | `MOI.Nonnegatives` |
 | [`PosSemidefTri`](@ref) | ``W \succeq 0`` | `PSDCone()`, `HermitianPSDCone()` |
 | [`DoublyNonnegativeTri`](@ref) | ``W \succeq 0`` with ``W_{ij} \geq 0`` | |
-| [`PosSemidefTriSparse`](@ref) | ``W \succeq 0`` with a given sparsity pattern | |
+| [`PosSemidefTriSparse`](@ref) | ``W \succeq 0`` with zeros outside a given sparsity pattern | |
 | [`LinMatrixIneq`](@ref) | ``w`` with ``\sum_i w_i A_i \succeq 0`` for given ``A_i``, with ``A_1 \succ 0`` | |
 | [`EpiNormInf`](@ref) | ``(u, w)`` with ``u \geq \lVert w \rVert_\infty`` | `MOI.NormInfinityCone`; dual: `MOI.NormOneCone` |
 | [`EpiNormEucl`](@ref) | ``(u, w)`` with ``u \geq \lVert w \rVert`` | `SecondOrderCone()` |
@@ -86,10 +87,11 @@ The last column lists the JuMP and MathOptInterface sets that Hypatia handles wi
 | [`EpiTrRelEntropyTri`](@ref) | ``(u, V, W)`` with ``u \geq \mathrm{tr}(W \log(W) - W \log(V))`` | |
 
 Symmetric and Hermitian matrices are in svec format: the columns of the upper triangle are stacked, with the off-diagonal elements multiplied by ``\sqrt{2}``, so that inner products are preserved.
-For [`PosSemidefTriSparse`](@ref), they are the elements of the lower triangle in the order of the given pattern instead.
+For [`PosSemidefTriSparse`](@ref), they are the elements of the lower triangle in the order of the given pattern instead, with the same scaling.
 Other matrices are stacked by column.
 A complex number takes two consecutive entries, for its real and imaginary parts, but a diagonal element of a Hermitian matrix takes one.
 Hypatia's MathOptInterface sets use the same format, but the sets in the last column keep their own, without this scaling.
+See [Array utilities](@ref) for functions that convert to and from svec format.
 
 The remaining predefined cones contain the values of polynomials at interpolation points; see [Polynomial utilities](@ref).
 The polynomials satisfy a weighted sum-of-squares condition for nonnegativity ([`WSOSInterpNonnegative`](@ref)), or for pointwise membership in the cone of positive semidefinite matrices ([`WSOSInterpPosSemidefTri`](@ref)) or in the epigraph of the ``\ell_2`` norm ([`WSOSInterpEpiNormEucl`](@ref)) or ``\ell_1`` norm ([`WSOSInterpEpiNormOne`](@ref)).

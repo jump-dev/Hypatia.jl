@@ -95,7 +95,7 @@ value.(x)
 ### Options
 
 The options of the solver, such as its tolerances and limits, are listed under [`Solvers.Solver`](@ref).
-They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and most can also be set on a JuMP model, for the next solve:
+They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and all except `default_tol_power` and `default_tol_relax` can also be set on a JuMP model, for the next solve:
 
 ```@example jump
 set_attribute(model, "tol_feas", 1e-9)
@@ -119,3 +119,5 @@ set_silent(model)
 optimize!(model)
 value(t)
 ```
+
+A set with a type parameter must have the same type, for example `MOI.PowerCone(BigFloat(0.5))`.
