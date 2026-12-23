@@ -29,16 +29,20 @@ struct Refinement{T <: Real}
 end
 
 # calculate direction given rhs, and apply iterative refinement until the residual is
-# below the cutoff or decreases slowly
+# below the cutoff or decreases slowly; return whether the direction can be used
 function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real}
     dir = stepper.dir
     best = stepper.refinement.best
 
     solve_system(solver.syssolver, solver, dir, stepper.rhs)
-    iszero(solver.max_ref_steps) && return dir
+    iszero(solver.max_ref_steps) && return true
     copyto!(best, dir.vec)
     res_norm = update_residual(stepper, solver)
-    @assert !isnan(res_norm) # TODO error instead
+    if isnan(res_norm)
+        @warn("residual of the search direction is NaN; terminating")
+        solver.status = NumericalFailure
+        return false
+    end
 
     is_slow = false
     while res_norm > solver.res_norm_cutoff && !is_slow
@@ -55,7 +59,7 @@ function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real
 
     solver.worst_dir_res = max(solver.worst_dir_res, res_norm)
 
-    return dir
+    return true
 end
 
 # calculate the residual for the direction, and return its norm
