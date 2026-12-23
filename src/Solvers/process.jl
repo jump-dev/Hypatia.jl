@@ -63,14 +63,16 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
     return ldiv!(F.R, Qb[axes(F.R, 1)])
 end
 
-# largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
-# own right-hand side if that exceeds 1, for checking the consistency of the equalities
-function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}) where {T <: Real}
+# largest residual of the dependent equalities among Σₖ Mₖ xₖ = rhs, those not in the
+# independent idxs, each relative to the magnitude of its own right-hand side if that exceeds
+# 1, for checking the consistency of the equalities
+function max_rel_residual(Ms::Tuple, xs::Tuple, rhs::Vector{T}, idxs) where {T <: Real}
     lhs = zero(rhs)
     for (M, x) in zip(Ms, xs)
         mul!(lhs, M, x, true, true)
     end
-    return maximum(abs(l - r) / max(one(T), abs(r)) for (l, r) in zip(lhs, rhs))
+    dep_idxs = setdiff(eachindex(rhs), idxs)
+    return maximum(abs(lhs[j] - rhs[j]) / max(one(T), abs(rhs[j])) for j in dep_idxs)
 end
 
 # rescale the rows and columns of the conic data to get an equivalent conic problem
@@ -208,7 +210,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     lmul!(AG_fact.Q, yz_sub)
 
     @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
-    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c)
+    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c, x_keep_idxs)
     if residual_max > solver.tol_inconsistent
         if solver.verbose
             println(
@@ -304,7 +306,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         @views copyto!(x_sub1, model.b[y_keep_idxs])
         ldiv!(Ap_fact.R', x_sub1)
         lmul!(Ap_fact.Q, x_sub)
-        residual_max = max_rel_residual((A,), (x_sub,), model.b)
+        residual_max = max_rel_residual((A,), (x_sub,), model.b, y_keep_idxs)
         if residual_max > solver.tol_inconsistent
             if solver.verbose
                 println(
