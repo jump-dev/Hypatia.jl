@@ -93,7 +93,8 @@ Except for `default_tol_power` and `default_tol_relax`, each option is also a
 field of the solver that can be changed after construction; load the model again
 after changing an option that affects the setup, such as `syssolver`. With JuMP
 or MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
-arguments or set as raw optimizer attributes, and no reload is needed.
+arguments or, except for these two, set as raw optimizer attributes, and no reload is
+needed.
 
 For `reduce` and `use_dense_model`, `nothing` means that the value is chosen
 automatically when the model is set up, and kept when a modified model reuses the

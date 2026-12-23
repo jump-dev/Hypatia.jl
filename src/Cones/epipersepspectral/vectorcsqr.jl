@@ -15,7 +15,7 @@ struct VectorCSqr{T <: Real} <: ConeOfSquares{T} end
 """
 $(TYPEDSIGNATURES)
 
-The rank of the vector cone of squares, equal to the vector length.
+The dimension of the vector cone of squares of rank `d`, equal to `d`.
 """
 vector_dim(::Type{<:VectorCSqr}, d::Int) = d
 
