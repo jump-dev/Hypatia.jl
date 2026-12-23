@@ -13,8 +13,9 @@ design of a truss bridge with the largest fundamental frequency:
 where x_i is the share of the total volume in bar i, and K_i is the stiffness matrix of the
 truss if all of the volume were in bar i
 
-t is the smallest eigenvalue of the stiffness matrix, which is the square of the frequency
-for unit masses at the nodes, in units where equal volumes give t = 1
+at the optimum, t is the smallest eigenvalue of the stiffness matrix, which is the square of
+the fundamental angular frequency for unit masses at the free nodes and bars without mass,
+in units where equal volumes give t = 1
 
 K_i is nonzero only for the displacements of the two ends of bar i, so the matrix has the
 sparsity of the truss
@@ -35,6 +36,7 @@ end
 
 # stiffness matrices of bars between neighboring nodes of the unit grid, including diagonals
 function truss_stiffness(num_x::Int, num_y::Int)
+    @assert num_x >= 1 && num_y >= 2 # one row of nodes has no vertical stiffness
     side = 2 * num_x * num_y # horizontal and vertical displacements of the free nodes
     dofs(i, j) = 2 * ((i - 1) * num_y + j) .+ (-1:0)
     Ks = SparseMatrixCSC{Float64, Int}[]
@@ -50,6 +52,7 @@ function truss_stiffness(num_x::Int, num_y::Int)
 end
 
 function build(inst::TrussDesignJuMP{T}) where {T <: Float64}
+    @assert inst.formulation in (:psd, :linmatrixineq, :cholmod, :chordal)
     Ks = truss_stiffness(inst.num_x, inst.num_y)
     (num_bars, side) = (length(Ks), size(Ks[1], 1))
     Id = sparse(one(T) * I, side, side)
@@ -60,27 +63,28 @@ function build(inst::TrussDesignJuMP{T}) where {T <: Float64}
     JuMP.@objective(model, Max, t)
     JuMP.@constraint(model, sum(x) == 1)
 
-    S = JuMP.@expression(model, sum(x[i] * Ks[i] for i in 1:num_bars) - t * Id)
-    if inst.formulation == :psd
-        JuMP.@constraint(model, Symmetric(Matrix(S)) in JuMP.PSDCone())
-    elseif inst.formulation == :linmatrixineq
+    if inst.formulation == :linmatrixineq
         cone = Hypatia.LinMatrixIneqCone{T, T}([Id, Ks...])
         JuMP.@constraint(model, vcat(-t, x) in cone)
     else
-        (row_idxs, col_idxs, S_vec) = findnz(sparse(LowerTriangular(S)))
-        if inst.formulation == :chordal
-            impl = Cones.PSDSparseChordal
-            (row_idxs, col_idxs) = Cones.chordal_extension(side, row_idxs, col_idxs)
-            # the added entries are zero
-            S_vec = vcat(S_vec, zeros(length(row_idxs) - length(S_vec)))
+        S = JuMP.@expression(model, sum(x[i] * Ks[i] for i in 1:num_bars) - t * Id)
+        if inst.formulation == :psd
+            JuMP.@constraint(model, Symmetric(Matrix(S)) in JuMP.PSDCone())
         else
-            @assert inst.formulation == :cholmod
-            impl = Cones.PSDSparseCholmod
+            (row_idxs, col_idxs, S_vec) = findnz(sparse(LowerTriangular(S)))
+            if inst.formulation == :chordal
+                impl = Cones.PSDSparseChordal
+                (row_idxs, col_idxs) = Cones.chordal_extension(side, row_idxs, col_idxs)
+                # the added entries are zero
+                S_vec = vcat(S_vec, zeros(length(row_idxs) - length(S_vec)))
+            else
+                impl = Cones.PSDSparseCholmod
+            end
+            rt2 = sqrt(2)
+            scal = [i == j ? 1.0 : rt2 for (i, j) in zip(row_idxs, col_idxs)]
+            cone = Hypatia.PosSemidefTriSparseCone{impl, T, T}
+            JuMP.@constraint(model, S_vec .* scal in cone(side, row_idxs, col_idxs))
         end
-        rt2 = sqrt(2)
-        scal = [i == j ? 1.0 : rt2 for (i, j) in zip(row_idxs, col_idxs)]
-        cone = Hypatia.PosSemidefTriSparseCone{impl, T, T}
-        JuMP.@constraint(model, S_vec .* scal in cone(side, row_idxs, col_idxs))
     end
 
     # save for use in tests
