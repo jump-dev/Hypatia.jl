@@ -33,7 +33,7 @@ function sample(dom::Domain, npts::Int)::Matrix end
 """
 $(SIGNATURES)
 
-Degree of a polynomial constraints defining a domain.
+Degree of the polynomial constraints defining a domain.
 """
 function degree(dom::Domain)::Int end
 

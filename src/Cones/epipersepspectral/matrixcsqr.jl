@@ -15,7 +15,7 @@ struct MatrixCSqr{T <: Real, R <: RealOrComplex{T}} <: ConeOfSquares{T} end
 """
 $(TYPEDSIGNATURES)
 
-The rank of the matrix cone of squares, equal to the side dimension of the matrix.
+The dimension of the vectorized matrix cone of squares of rank (side dimension) `d`.
 """
 vector_dim(::Type{<:MatrixCSqr{<:Real, R}}, d::Int) where {R} = svec_length(R, d)
 
