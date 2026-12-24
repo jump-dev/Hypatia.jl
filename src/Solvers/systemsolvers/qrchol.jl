@@ -207,7 +207,9 @@ function update_lhs(
     model = solver.model
 
     # update LHS and factorization
-    isempty(syssolver.Q2div) || update_lhs_fact(syssolver, solver)
+    if !isempty(syssolver.Q2div)
+        update_lhs_fact(syssolver, solver) || return false
+    end
 
     # update solution for fixed c,b,h part
     rhs_const = syssolver.rhs_const
@@ -217,7 +219,7 @@ function update_lhs(
     end
     solve_subsystem3(syssolver, solver, syssolver.sol_const, rhs_const)
 
-    return syssolver
+    return true
 end
 
 function update_lhs_fact(
@@ -271,9 +273,5 @@ function update_lhs_fact(
     solver.time_upfact += @elapsed syssolver.fact =
         posdef_fact_copy!(syssolver.lhs_sub_fact, syssolver.lhs_sub)
 
-    if !issuccess(syssolver.fact)
-        println("positive definite linear system factorization failed")
-    end
-
-    return
+    return issuccess(syssolver.fact)
 end

@@ -157,10 +157,13 @@ function update_lhs(syssolver::SymIndefSparseSystemSolver, solver::Solver)
         set_hess_block!(-, syssolver.lhs_sub, offset, offset, H_k)
     end
 
-    solver.time_upfact += @elapsed update_fact(syssolver.fact_cache, syssolver.lhs_sub)
+    solver.time_upfact +=
+        @elapsed is_factorized = update_fact(syssolver.fact_cache, syssolver.lhs_sub)
+    is_factorized || return false
+
     solve_subsystem3(syssolver, solver, syssolver.sol_const, syssolver.rhs_const)
 
-    return syssolver
+    return true
 end
 
 function solve_subsystem3(
@@ -223,13 +226,11 @@ function update_lhs(syssolver::SymIndefDenseSystemSolver, solver::Solver)
     solver.time_upfact +=
         @elapsed syssolver.fact = symm_fact_copy!(syssolver.lhs_sub_fact, syssolver.lhs_sub)
 
-    if !issuccess(syssolver.fact)
-        println("symmetric linear system factorization failed")
-    end
+    issuccess(syssolver.fact) || return false
 
     solve_subsystem3(syssolver, solver, syssolver.sol_const, syssolver.rhs_const)
 
-    return syssolver
+    return true
 end
 
 function solve_subsystem3(
@@ -303,7 +304,7 @@ end
 
 function update_lhs(syssolver::SymIndefIndirectSystemSolver, solver::Solver)
     solve_subsystem3(syssolver, solver, syssolver.sol_const, syssolver.rhs_const)
-    return syssolver
+    return true # there is no factorization
 end
 
 function solve_subsystem3(

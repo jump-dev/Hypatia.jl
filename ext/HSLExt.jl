@@ -42,7 +42,7 @@ function Hypatia.update_fact(
         copyto!(cache.ma57.vals, A.nzval)
     end
     HSL.ma57_factorize!(cache.ma57)
-    return
+    return true
 end
 
 function Hypatia.inv_prod(

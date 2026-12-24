@@ -39,7 +39,7 @@ function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real
     copyto!(best, dir.vec)
     res_norm = update_residual(stepper, solver)
     if isnan(res_norm)
-        @warn("residual of the search direction is NaN; terminating")
+        solver.verbose && println("residual of the search direction is NaN")
         return false
     end
 

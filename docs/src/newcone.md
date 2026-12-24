@@ -266,6 +266,7 @@ dual(con)
 ## Optional oracles
 
 By default, [`hess_prod!`](@ref Hypatia.Cones.hess_prod!) multiplies by the explicit Hessian, and [`inv_hess`](@ref Hypatia.Cones.inv_hess) (through `Cones.update_inv_hess`) and [`inv_hess_prod!`](@ref Hypatia.Cones.inv_hess_prod!) use a factorization of it.
+If the factorization fails, both give `NaN`, and the solver rejects the point or stops; a method that uses its own factorization should do the same.
 Methods that use the structure of the cone can be faster and more accurate.
 If a cone has its own methods for both products, `Cones.use_sqrt_hess_oracles(::Int, ::NonnegBall) = false` makes the default system solver use them instead of a factorization of the explicit Hessian.
 [`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) returns true by default; a test of the dual point can reject it before the Hessian is computed.
