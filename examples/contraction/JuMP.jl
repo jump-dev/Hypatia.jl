@@ -66,12 +66,12 @@ function build(inst::ContractionJuMP{T}) where {T <: Float64}
             pt in eachrow(pts_R)
         ]
 
-        wsosmatT = Hypatia.WSOSInterpPosSemidefTriCone
+        wsosmatT = Hypatia.WSOSInterpPosSemidefTriCone{T}
         rt2 = sqrt(2)
         M_scal = Cones.scale_svec_incr!(M_gap, rt2, U_M)
         R_scal = Cones.scale_svec_incr!(R_gap, rt2, U_R)
-        JuMP.@constraint(model, M_scal in wsosmatT(n, Ps_M))
-        JuMP.@constraint(model, R_scal in wsosmatT(n, Ps_R))
+        JuMP.@constraint(model, M_scal in wsosmatT(n, U_M, Ps_M))
+        JuMP.@constraint(model, R_scal in wsosmatT(n, U_R, Ps_R))
     else
         PolyJuMP.setpolymodule!(model, SumOfSquares)
         JuMP.@constraint(model, M - Matrix(delta * I, n, n) in JuMP.PSDCone())

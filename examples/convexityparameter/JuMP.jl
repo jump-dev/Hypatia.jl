@@ -50,7 +50,7 @@ function build(inst::ConvexityParameterJuMP{T}) where {T <: Float64}
     if inst.use_matrixwsos
         d = div(maximum(DP.maxdegree.(H)) + 1, 2)
         (; U, pts, Ps) = PolyUtils.interpolate(dom, d)
-        mat_wsos_cone = Hypatia.WSOSInterpPosSemidefTriCone(n, Ps)
+        mat_wsos_cone = Hypatia.WSOSInterpPosSemidefTriCone{T}(n, U, Ps)
         H_interp = [H[i, j](x => pt) for i in 1:n for j in 1:i for pt in eachrow(pts)]
         Cones.scale_svec_incr!(H_interp, sqrt(T(2)), U)
         JuMP.@constraint(model, H_interp in mat_wsos_cone)

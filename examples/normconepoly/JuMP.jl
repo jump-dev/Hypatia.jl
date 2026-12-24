@@ -19,13 +19,13 @@ end
 
 function build(inst::NormConePoly{T}) where {T <: Float64}
     halfdeg = div(inst.deg + 1, 2)
-    (; pts, Ps) = PolyUtils.interpolate(PolyUtils.FreeDomain{T}(1), halfdeg)
+    (; U, pts, Ps) = PolyUtils.interpolate(PolyUtils.FreeDomain{T}(1), halfdeg)
     vals = normconepoly_data[inst.polys_name].(pts)
     l = length(vals[1])
     if inst.use_L2
-        cone = Hypatia.WSOSInterpEpiNormEuclCone(l, Ps)
+        cone = Hypatia.WSOSInterpEpiNormEuclCone{T}(l, U, Ps)
     else
-        cone = Hypatia.WSOSInterpEpiNormOneCone(l, Ps)
+        cone = Hypatia.WSOSInterpEpiNormOneCone{T}(l, U, Ps)
     end
 
     model = JuMP.Model()

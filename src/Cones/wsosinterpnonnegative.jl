@@ -16,7 +16,6 @@ The columns of each matrix in `Ps` must be linearly independent, and a solve can
 fail if they are ill-conditioned, so for matrices that are not from
 `PolyUtils.interpolate`, use `PolyUtils.orthonormal_basis`.
 
-    $(FUNCTIONNAME)(Ps::Vector{Matrix{R}}; use_dual::Bool = false)
     $(FUNCTIONNAME){T, R}(U::Int, Ps::Vector{Matrix{R}}; use_dual::Bool = false)
 """
 mutable struct WSOSInterpNonnegative{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
@@ -68,13 +67,6 @@ mutable struct WSOSInterpNonnegative{T <: Real, R <: RealOrComplex{T}} <: Cone{T
         cone.nu = sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
-end
-
-function WSOSInterpNonnegative(
-    Ps::Vector{Matrix{R}};
-    use_dual::Bool = false,
-) where {R <: RealOrComplex}
-    return WSOSInterpNonnegative{real(R), R}(size(first(Ps), 1), Ps, use_dual = use_dual)
 end
 
 function reset_data(cone::WSOSInterpNonnegative)
