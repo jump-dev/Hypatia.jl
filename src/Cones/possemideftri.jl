@@ -162,8 +162,8 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Pos
     return prod
 end
 
-# U⁻ᴴ A U⁻¹ for the matrix A of each column. If a = A[j, k] is its only nonzero element, this is
-# a (u vᴴ + v uᴴ), or a u uᴴ on the diagonal, for the columns u and v at j and k of U⁻ᴴ
+# U⁻ᴴ A U⁻¹ for the matrix A of each column. If a = A[j, k] is its only nonzero element and real,
+# this is a (u vᴴ + v uᴴ), or a u uᴴ on the diagonal, for the columns u and v at j and k of U⁻ᴴ
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::PosSemidefTri)
     @assert is_feas(cone)
     (A, inv_Ut, U) = (cone.mat4, cone.mat3, cone.fact_mat.U)
@@ -171,12 +171,13 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Po
 
     @inbounds for i in 1:size(arr, 2)
         @views (prod_i, arr_i) = (prod[:, i], arr[:, i])
-        if all(iszero, arr_i)
+        idx = findfirst(!iszero, arr_i)
+        if isnothing(idx)
             fill!(prod_i, 0)
             continue
         end
 
-        element = single_element(arr_i, cone)
+        element = single_element(arr_i, idx, cone)
         if isnothing(element)
             copytri!(svec_to_smat!(A, arr_i, cone.rt2), 'U', true)
             rdiv!(A, U)
@@ -207,18 +208,19 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Po
     return prod
 end
 
-# value, row and column of the only nonzero element of a matrix in svec format, or nothing if the
-# general product is needed: for more nonzeros, or one off the diagonal of a complex matrix, for
-# which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least √2 ‖u‖ ‖v‖
+# value, row and column of the only nonzero element of a matrix in svec format, at idx, or nothing
+# if the general product is needed: for more nonzeros, or one off the diagonal of a complex matrix,
+# for which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least √2 ‖u‖ ‖v‖
 function single_element(
     arr::AbstractVector{T},
+    idx::Int,
     cone::PosSemidefTri{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
-    idx = findfirst(!iszero, arr)
     isnothing(findnext(!iszero, arr, idx + 1)) || return nothing
     k = findfirst(k -> svec_length(R, k) >= idx, 1:(cone.side))
     idx == svec_length(R, k) && return (arr[idx], k, k)
-    return cone.is_complex ? nothing : (arr[idx] / cone.rt2, idx - svec_length(k - 1), k)
+    cone.is_complex && return nothing
+    return (arr[idx] * inv(cone.rt2), idx - svec_length(k - 1), k)
 end
 
 function inv_sqrt_hess_prod!(

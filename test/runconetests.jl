@@ -296,9 +296,9 @@ sep_spectral_funs = [
         for (R, identity) in ((Float64, [1, 0, 1]), (ComplexF64, [1, 0, 0, 1]))
             # a / x where a / 2 is zero
             test_prod(R, [1e-300], [nextfloat(0.0)], [nextfloat(0.0) / 1e-300])
-            # a / x where 1 / x + 1 / x is infinite
+            # a / x where 1 / x is infinite
             units = Matrix(1.0I, length(identity), length(identity))
-            test_prod(R, 1e-308 * identity, 1e-308 * units, units)
+            test_prod(R, 1e-310 * identity, 1e-310 * units, units)
         end
 
         # the zeros of U⁻ᴴ times an infinite a u
