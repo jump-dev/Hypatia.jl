@@ -86,6 +86,18 @@ end
 
 get_cone_idxs(model::Model) = model.cone_idxs
 
+counted(n::Integer, noun::String) = "$n $noun$(n == 1 ? "" : "s")"
+
+function describe_size(model::Model)
+    num_cones = length(model.cones)
+    return "$(counted(model.n, "variable")), " *
+           "$(counted(model.p, "equality constraint")) and $(counted(num_cones, "cone"))"
+end
+
+function Base.show(io::IO, model::Model)
+    return print(io, typeof(model), " with ", describe_size(model))
+end
+
 # convert UniformScaling A and G to diagonal matrices, which have a size, and other linear
 # operators to dense matrices if use_dense
 function convert_operators!(model::Model{T}, use_dense::Bool) where {T <: Real}
