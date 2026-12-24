@@ -69,6 +69,14 @@ struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
 
 Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
 
+function get_log(solver::Solvers.Solver)
+    return mktemp() do path, io
+        redirect_stdout(() -> Solvers.solve(solver), io)
+        flush(io)
+        return read(path, String)
+    end
+end
+
 @testset "native tests" begin
     @testset "printing" begin
         cones = Hypatia.Cones.Cone{Float64}[
@@ -87,13 +95,6 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         @test repr(solver) == "$(typeof(solver)): NotLoaded"
         Solvers.load(solver, model)
         @test repr(solver) == "$(typeof(solver)): Loaded; $sizes"
-        function get_log(solver)
-            return mktemp() do path, io
-                redirect_stdout(() -> Solvers.solve(solver), io)
-                flush(io)
-                return read(path, String)
-            end
-        end
         log = get_log(solver)
         @test occursin(
             """
@@ -533,17 +534,15 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         (c, A, G) = (T[1, 0, 0, 0], T[0 1 1 1], -one(T) * I)
         model = Hypatia.Models.Model{T}(c, A, T[6], G, zeros(T, 4), cones)
         for (near_factor, status) in (
-            (1, r"IterationLimit after 1 iterations and [0-9.]+ seconds"),
-            (1e12, r"NearOptimal after 1 .* seconds \(stopped by IterationLimit\)"),
+            (1, r"IterationLimit after 1 iteration and [0-9.]+ seconds"),
+            (
+                1e12,
+                r"NearOptimal after 1 iteration and [0-9.]+ seconds \(stopped by IterationLimit\)",
+            ),
         )
             solver = Solvers.Solver{T}(; iter_limit = 1, near_factor)
             Solvers.load(solver, model)
-            output = mktemp() do path, io
-                redirect_stdout(() -> Solvers.solve(solver), io)
-                close(io)
-                return read(path, String)
-            end
-            @test occursin("status is " * status * "\n", output)
+            @test occursin("status is " * status * "\n", get_log(solver))
         end
     end
 
