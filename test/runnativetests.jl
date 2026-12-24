@@ -64,6 +64,9 @@ function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver,
     return sol
 end
 
+# real number that cannot be converted to a float, to test an interrupted modification
+struct NoFloatReal <: Real end
+
 # system solver that cannot be loaded, to test an interrupted setup
 struct FailingSystemSolver{T <: Real} <: Solvers.QRCholSystemSolver{T} end
 
@@ -345,6 +348,35 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         )
             @test_throws message Solvers.Solver{T}(; options...)
         end
+    end
+
+    @testset "vectors of any real type" begin
+        # minimize x₁ + 2x₂ + 3 subject to x₁ + x₂ = 1 and x ≥ 0
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        model =
+            Hypatia.Models.Model{T}(1:2, [1 1], [1], -I, spzeros(2), cones, obj_offset = 3)
+        solver = Solvers.Solver{T}(verbose = false)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 4 atol = 1e-6
+        # minimize 2x₁ + 3x₂ + 1 subject to x₁ + x₂ = 2 and x ≥ (0, 1)
+        Solvers.modify_c(solver, 2:3)
+        Solvers.modify_b(solver, [1], [2])
+        # indices that do not start at 1
+        Solvers.modify_h(solver, view([5, 0, -1], Base.IdentityUnitRange(2:3)))
+        Solvers.modify_obj_offset(solver, 1)
+        Solvers.solve(solver)
+        @test Solvers.get_primal_obj(solver) ≈ 6 atol = 1e-6
+
+        # nothing is modified if there is an error
+        @test_throws DimensionMismatch Solvers.modify_b(solver, T[])
+        @test_throws DimensionMismatch Solvers.modify_h(solver, [2], [1, 0])
+        @test_throws BoundsError Solvers.modify_h(solver, [2, 3], [1, 0])
+        @test_throws MethodError Solvers.modify_c(solver, Real[1, NoFloatReal()])
+        orig_model = solver.orig_model
+        @test orig_model.c == 2:3 && orig_model.b == [2] && orig_model.h == [0, -1]
+        @test Solvers.get_status(solver) == Solvers.Optimal
     end
 
     @testset "equalities without variables" begin
