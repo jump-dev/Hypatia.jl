@@ -171,13 +171,7 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Po
 
     @inbounds for i in 1:size(arr, 2)
         @views (prod_i, arr_i) = (prod[:, i], arr[:, i])
-        idx = findfirst(!iszero, arr_i)
-        if isnothing(idx)
-            fill!(prod_i, 0)
-            continue
-        end
-
-        element = single_element(arr_i, idx, cone)
+        element = single_element(arr_i, cone)
         if isnothing(element)
             copytri!(svec_to_smat!(A, arr_i, cone.rt2), 'U', true)
             rdiv!(A, U)
@@ -208,14 +202,15 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Po
     return prod
 end
 
-# value, row and column of the only nonzero element of a matrix in svec format, at idx, or nothing
-# if the general product is needed: for more nonzeros, or one off the diagonal of a complex matrix,
+# value, row and column of the only nonzero element of a matrix in svec format, or nothing if the
+# general product is needed: for no or more nonzeros, or one off the diagonal of a complex matrix,
 # for which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least √2 ‖u‖ ‖v‖
 function single_element(
     arr::AbstractVector{T},
-    idx::Int,
     cone::PosSemidefTri{T, R},
 ) where {T <: Real, R <: RealOrComplex{T}}
+    idx = findfirst(!iszero, arr)
+    isnothing(idx) && return nothing
     isnothing(findnext(!iszero, arr, idx + 1)) || return nothing
     k = findfirst(k -> svec_length(R, k) >= idx, 1:(cone.side))
     idx == svec_length(R, k) && return (arr[idx], k, k)
