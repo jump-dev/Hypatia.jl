@@ -50,7 +50,7 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
             model,
             vcat(
                 [full_coeffs[i, j] * (i == j ? 1 : sqrt(2)) for j in 1:R for i in 1:j]...,
-            ) in Hypatia.WSOSInterpPosSemidefTriCone(R, Ps)
+            ) in Hypatia.WSOSInterpPosSemidefTriCone{T}(R, U, Ps)
         )
     elseif inst.use_wsos
         ypts = zeros(svec_dim, R)
@@ -68,7 +68,10 @@ function build(inst::NearestPolyMatJuMP{T}) where {T <: Float64}
         Y = PolyUtils.orthonormal_basis(ypts)
         new_Ps = [kron(Y, P) for P in Ps]
         wsos_expr = vcat([full_coeffs[i, j] for j in 1:R for i in 1:j]...)
-        JuMP.@constraint(model, wsos_expr in Hypatia.WSOSInterpNonnegativeCone(new_Ps))
+        JuMP.@constraint(
+            model,
+            wsos_expr in Hypatia.WSOSInterpNonnegativeCone{T, T}(U * svec_dim, new_Ps)
+        )
     else
         # one PSD matrix for each weight of the domain
         psd_vars =

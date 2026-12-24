@@ -45,7 +45,7 @@ function build(inst::SemidefinitePolyJuMP{T}) where {T <: Float64}
         n = DP.nvariables(x)
         dom = PolyUtils.FreeDomain{T}(n)
         (; U, pts, Ps) = PolyUtils.interpolate(dom, halfdeg)
-        mat_wsos_cone = Hypatia.WSOSInterpPosSemidefTriCone(side, Ps, inst.use_dual)
+        mat_wsos_cone = Hypatia.WSOSInterpPosSemidefTriCone{T}(side, U, Ps, inst.use_dual)
 
         rt2 = sqrt(T(2))
         H_svec = [H[i, j](pt) for i in 1:side for j in 1:i for pt in eachrow(pts)]

@@ -728,9 +728,6 @@ $(TYPEDEF)
 
 See [`Cones.WSOSInterpNonnegative`](@ref).
 
-    $(FUNCTIONNAME)(Ps::Vector{Matrix{R}}, use_dual::Bool = false)
-    $(FUNCTIONNAME){T, R}(U::Int, Ps::Vector{Matrix{R}}, use_dual::Bool = false)
-
 $(TYPEDFIELDS)
 """
 struct WSOSInterpNonnegativeCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCones{T}
@@ -739,13 +736,6 @@ struct WSOSInterpNonnegativeCone{T <: Real, R <: RealOrComplex{T}} <: HypatiaCon
     use_dual::Bool
 end
 export WSOSInterpNonnegativeCone
-
-function WSOSInterpNonnegativeCone(
-    Ps::Vector{Matrix{R}},
-    use_dual::Bool = false,
-) where {R <: RealOrComplex}
-    return WSOSInterpNonnegativeCone{real(R), R}(size(first(Ps), 1), Ps, use_dual)
-end
 
 function WSOSInterpNonnegativeCone{T, R}(
     U::Int,
@@ -774,9 +764,6 @@ $(TYPEDEF)
 
 See [`Cones.WSOSInterpPosSemidefTri`](@ref).
 
-    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-    $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-
 $(TYPEDFIELDS)
 """
 struct WSOSInterpPosSemidefTriCone{T <: Real} <: HypatiaCones{T}
@@ -786,14 +773,6 @@ struct WSOSInterpPosSemidefTriCone{T <: Real} <: HypatiaCones{T}
     use_dual::Bool
 end
 export WSOSInterpPosSemidefTriCone
-
-function WSOSInterpPosSemidefTriCone(
-    R::Int,
-    Ps::Vector{Matrix{T}},
-    use_dual::Bool = false,
-) where {T <: Real}
-    return WSOSInterpPosSemidefTriCone{T}(R, size(first(Ps), 1), Ps, use_dual)
-end
 
 function WSOSInterpPosSemidefTriCone{T}(
     R::Int,
@@ -825,9 +804,6 @@ $(TYPEDEF)
 
 See [`Cones.WSOSInterpEpiNormOne`](@ref).
 
-    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-    $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-
 $(TYPEDFIELDS)
 """
 struct WSOSInterpEpiNormOneCone{T <: Real} <: HypatiaCones{T}
@@ -837,14 +813,6 @@ struct WSOSInterpEpiNormOneCone{T <: Real} <: HypatiaCones{T}
     use_dual::Bool
 end
 export WSOSInterpEpiNormOneCone
-
-function WSOSInterpEpiNormOneCone(
-    R::Int,
-    Ps::Vector{Matrix{T}},
-    use_dual::Bool = false,
-) where {T <: Real}
-    return WSOSInterpEpiNormOneCone{T}(R, size(first(Ps), 1), Ps, use_dual)
-end
 
 function WSOSInterpEpiNormOneCone{T}(
     R::Int,
@@ -871,9 +839,6 @@ $(TYPEDEF)
 
 See [`Cones.WSOSInterpEpiNormEucl`](@ref).
 
-    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-    $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}, use_dual::Bool = false)
-
 $(TYPEDFIELDS)
 """
 struct WSOSInterpEpiNormEuclCone{T <: Real} <: HypatiaCones{T}
@@ -883,14 +848,6 @@ struct WSOSInterpEpiNormEuclCone{T <: Real} <: HypatiaCones{T}
     use_dual::Bool
 end
 export WSOSInterpEpiNormEuclCone
-
-function WSOSInterpEpiNormEuclCone(
-    R::Int,
-    Ps::Vector{Matrix{T}},
-    use_dual::Bool = false,
-) where {T <: Real}
-    return WSOSInterpEpiNormEuclCone{T}(R, size(first(Ps), 1), Ps, use_dual)
-end
 
 function WSOSInterpEpiNormEuclCone{T}(
     R::Int,

@@ -534,8 +534,8 @@ function solve(solver::Solver{T}) where {T <: Real}
     if solver.verbose
         reason = (stop_status == solver.status ? "" : " (stopped by $stop_status)")
         println(
-            "\nstatus is $(solver.status) after $(solver.num_iters) iterations and " *
-            "$(trunc(solver.solve_time, digits=3)) seconds$reason\n",
+            "\nstatus is $(solver.status) after $(Models.counted(solver.num_iters, "iteration")) " *
+            "and $(trunc(solver.solve_time, digits=3)) seconds$reason\n",
         )
     end
 
@@ -912,7 +912,13 @@ function free_memory(
     return free_memory(syssolver.fact_cache)
 end
 
-_plural(n::Integer) = n == 1 ? "" : "s"
+function Base.show(io::IO, solver::Solver)
+    print(io, typeof(solver), ": ", solver.status)
+    if solver.status != NotLoaded
+        print(io, "; ", Models.describe_size(solver.orig_model))
+    end
+    return
+end
 
 # verbose helpers
 function print_header(stepper::Stepper, solver::Solver{T}) where {T}
@@ -926,13 +932,24 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
         typeof(solver.syssolver),
     ) config.reduce config.use_dense_model
     println()
-    @printf "Problem with %i variable%s, %i equality constraint%s and %i cone%s:" model.n _plural(
-        model.n,
-    ) model.p _plural(model.p) length(model.cones) _plural(length(model.cones))
-    println()
-    for (cone, idxs) in zip(model.cones, model.cone_idxs)
-        @printf "%i-dimensional %s cone." length(idxs) Cones.pretty_name(cone)
-        println()
+    orig_model = solver.orig_model
+    println("Problem with ", Models.describe_size(orig_model), ":")
+    lines = [
+        "$(length(idxs))-dimensional $(Cones.pretty_name(cone)) cone" for
+        (cone, idxs) in zip(orig_model.cones, orig_model.cone_idxs)
+    ]
+    counts = Dict{String, Int}()
+    for line in lines
+        counts[line] = get(counts, line, 0) + 1
+    end
+    for line in unique(lines)
+        println(line, counts[line] == 1 ? "." : " ($(counts[line]) times).")
+    end
+    if (model.n, model.p) != (orig_model.n, orig_model.p)
+        println(
+            "Solving with $(Models.counted(model.n, "variable")) and " *
+            "$(Models.counted(model.p, "equality constraint")) after preprocessing.",
+        )
     end
     println()
     @printf("%5s %12s %12s |%9s ", "iter", "p_obj", "d_obj", "abs_gap")
