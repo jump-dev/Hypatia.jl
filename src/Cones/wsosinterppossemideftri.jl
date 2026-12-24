@@ -16,7 +16,6 @@ The columns of each matrix in `Ps` must be linearly independent, and a solve can
 fail if they are ill-conditioned, so for matrices that are not from
 `PolyUtils.interpolate`, use `PolyUtils.orthonormal_basis`.
 
-    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
     $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
 """
 mutable struct WSOSInterpPosSemidefTri{T <: Real} <: Cone{T}
@@ -79,14 +78,6 @@ mutable struct WSOSInterpPosSemidefTri{T <: Real} <: Cone{T}
         cone.nu = R * sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
-end
-
-function WSOSInterpPosSemidefTri(
-    R::Int,
-    Ps::Vector{Matrix{T}};
-    use_dual::Bool = false,
-) where {T <: Real}
-    return WSOSInterpPosSemidefTri{T}(R, size(first(Ps), 1), Ps, use_dual = use_dual)
 end
 
 function reset_data(cone::WSOSInterpPosSemidefTri)

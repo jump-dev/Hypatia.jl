@@ -48,9 +48,9 @@ function build(inst::RegionOfAttrJuMP{T}) where {T <: Float64}
         interp1 = PolyUtils.interpolate(dom1, halfdeg, get_quadr = true)
         interp2 = PolyUtils.interpolate(dom2, halfdeg_dvdt)
         interp3 = PolyUtils.interpolate(dom3, halfdeg)
-        cone1 = Hypatia.WSOSInterpNonnegativeCone(interp1.Ps)
-        cone2 = Hypatia.WSOSInterpNonnegativeCone(interp2.Ps)
-        cone3 = Hypatia.WSOSInterpNonnegativeCone(interp3.Ps)
+        cone1 = Hypatia.WSOSInterpNonnegativeCone{T, T}(interp1.U, interp1.Ps)
+        cone2 = Hypatia.WSOSInterpNonnegativeCone{T, T}(interp2.U, interp2.Ps)
+        cone3 = Hypatia.WSOSInterpNonnegativeCone{T, T}(interp3.U, interp3.Ps)
 
         JuMP.@objective(model, Min, dot(interp1.w, w.(eachrow(interp1.pts))))
         JuMP.@constraints(model, begin
