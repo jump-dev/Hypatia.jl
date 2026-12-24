@@ -472,6 +472,27 @@ Solvers.load(::FailingSystemSolver, ::Solvers.Solver) = error("load failed")
         end
     end
 
+    @testset "reason for stopping with a near status" begin
+        # minimize the norm of x subject to sum(x) = 6
+        T = Float64
+        cones = Cone{T}[Cones.EpiNormEucl{T}(4)]
+        (c, A, G) = (T[1, 0, 0, 0], T[0 1 1 1], -one(T) * I)
+        model = Hypatia.Models.Model{T}(c, A, T[6], G, zeros(T, 4), cones)
+        for (near_factor, status) in (
+            (1, r"IterationLimit after 1 iterations and [0-9.]+ seconds"),
+            (1e12, r"NearOptimal after 1 .* seconds \(stopped by IterationLimit\)"),
+        )
+            solver = Solvers.Solver{T}(; iter_limit = 1, near_factor)
+            Solvers.load(solver, model)
+            output = mktemp() do path, io
+                redirect_stdout(() -> Solvers.solve(solver), io)
+                close(io)
+                return read(path, String)
+            end
+            @test occursin("status is " * status * "\n", output)
+        end
+    end
+
     @testset "inconsistent equalities with large data" begin
         # after rescaling, the inconsistent entries are small relative to the largest in b or c
         T = Float32

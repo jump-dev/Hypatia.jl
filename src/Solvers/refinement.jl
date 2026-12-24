@@ -40,7 +40,6 @@ function get_directions(stepper::Stepper{T}, solver::Solver{T}) where {T <: Real
     res_norm = update_residual(stepper, solver)
     if isnan(res_norm)
         @warn("residual of the search direction is NaN; terminating")
-        solver.status = NumericalFailure
         return false
     end
 
