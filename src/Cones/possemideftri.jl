@@ -162,18 +162,63 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Pos
     return prod
 end
 
+# U⁻ᴴ A U⁻¹ for the matrix A of each column. If a = A[j, k] is its only nonzero element, this is
+# a (u vᴴ + v uᴴ), or a u uᴴ on the diagonal, for the columns u and v at j and k of U⁻ᴴ
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::PosSemidefTri)
     @assert is_feas(cone)
+    (A, inv_Ut, U) = (cone.mat4, cone.mat3, cone.fact_mat.U)
+    has_inv = false
 
     @inbounds for i in 1:size(arr, 2)
-        svec_to_smat!(cone.mat4, view(arr, :, i), cone.rt2)
-        copytri!(cone.mat4, 'U', true)
-        rdiv!(cone.mat4, cone.fact_mat.U)
-        ldiv!(cone.fact_mat.U', cone.mat4)
-        smat_to_svec!(view(prod, :, i), cone.mat4, cone.rt2)
+        @views (prod_i, arr_i) = (prod[:, i], arr[:, i])
+        if all(iszero, arr_i)
+            fill!(prod_i, 0)
+            continue
+        end
+
+        element = single_element(arr_i, cone)
+        if isnothing(element)
+            copytri!(svec_to_smat!(A, arr_i, cone.rt2), 'U', true)
+            rdiv!(A, U)
+            ldiv!(U', A)
+        else
+            has_inv || ldiv!(U', copyto!(inv_Ut, I))
+            has_inv = true
+            (a, j, k) = element
+            @views (u, v) = (inv_Ut[:, j], inv_Ut[:, k])
+            fill!(A, 0)
+            # the nonzeros of u and v start at j and k
+            for l in k:(cone.side)
+                # a first, since u vᴴ can overflow when the product does not
+                a_v = a * v[l]'
+                for m in j:l
+                    A[m, l] = u[m] * a_v
+                end
+                j == k && continue
+                a_u = a * u[l]'
+                for m in k:l
+                    A[m, l] += v[m] * a_u
+                end
+            end
+        end
+        smat_to_svec!(prod_i, A, cone.rt2)
     end
 
     return prod
+end
+
+# value, row and column of the only nonzero element of a matrix in svec format, or nothing if the
+# general product is needed: for more nonzeros, or one off the diagonal of a complex matrix, for
+# which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least √2 ‖u‖ ‖v‖
+function single_element(
+    arr::AbstractVector{T},
+    cone::PosSemidefTri{T, R},
+) where {T <: Real, R <: RealOrComplex{T}}
+    idx = findfirst(!iszero, arr)
+    isnothing(findnext(!iszero, arr, idx + 1)) || return nothing
+    k = findfirst(k -> svec_length(R, k) >= idx, 1:(cone.side))
+    idx == svec_length(R, k) && return (arr[idx], k, k)
+    return cone.is_complex ? nothing : (arr[idx] / cone.rt2, idx - svec_length(k - 1), k)
 end
 
 function inv_sqrt_hess_prod!(

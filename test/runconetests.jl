@@ -256,6 +256,59 @@ sep_spectral_funs = [
         end
     end
 
+    # columns with one nonzero element do not use the general product U⁻ᴴ A U⁻¹, except off the
+    # diagonal of a complex matrix
+    @testset "PSD square root product, $R" for T in (Float32, Float64, BigFloat),
+        R in (T, Complex{T})
+
+        (side, rt2) = (4, sqrt(T(2)))
+        dim = Cones.svec_length(R, side)
+        smat(a) = Hermitian(Cones.svec_to_smat!(zeros(R, side, side), a, rt2), :U)
+        svec(M) = Cones.smat_to_svec!(zeros(T, dim), M, rt2)
+        Random.seed!(1)
+        M = randn(R, side, side)
+        X = M * M' + I
+        cone = Cones.PosSemidefTri{T, R}(dim)
+        Cones.setup_data!(cone)
+        Cones.load_point(cone, svec(X))
+        @test Cones.is_feas(cone)
+        U = cholesky(Hermitian(X)).U
+
+        # one nonzero in each position, two, all, and none
+        units = Matrix(Diagonal(randn(T, dim)))
+        two = units[:, 2] + units[:, dim]
+        arr = hcat(randn(T, dim), units, two, zeros(T, dim), randn(T, dim))
+        prod = Cones.sqrt_hess_prod!(similar(arr), arr, cone)
+        for (prod_i, arr_i) in zip(eachcol(prod), eachcol(arr))
+            @test prod_i ≈ svec(U' \ Matrix(smat(arr_i)) / U)
+        end
+    end
+
+    @testset "PSD square root product, extreme values" begin
+        function test_prod(R, point, arr, result)
+            cone = Cones.PosSemidefTri{Float64, R}(length(point))
+            Cones.setup_data!(cone)
+            Cones.load_point(cone, point)
+            @test Cones.is_feas(cone)
+            @test Cones.sqrt_hess_prod!(similar(arr), arr, cone) ≈ result
+        end
+
+        for (R, identity) in ((Float64, [1, 0, 1]), (ComplexF64, [1, 0, 0, 1]))
+            # a / x where a / 2 is zero
+            test_prod(R, [1e-300], [nextfloat(0.0)], [nextfloat(0.0) / 1e-300])
+            # a / x where 1 / x + 1 / x is infinite
+            units = Matrix(1.0I, length(identity), length(identity))
+            test_prod(R, 1e-308 * identity, 1e-308 * units, units)
+        end
+
+        # the zeros of U⁻ᴴ times an infinite a u
+        test_prod(Float64, [1e-300, 0, 1e300], [0, 1e200, 0], [0, 1e200, 0])
+
+        # a zero column where the computed U⁻ᴴ is infinite
+        point = [2.0^-1060, sqrt(2) * 2.0^-21, 2.0^1019]
+        test_prod(Float64, point, zeros(3), zeros(3))
+    end
+
     println("starting oracle tests")
     @testset "oracle tests" begin
         real_types = [
