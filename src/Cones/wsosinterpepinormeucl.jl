@@ -17,7 +17,6 @@ The columns of each matrix in `Ps` must be linearly independent, and a solve can
 fail if they are ill-conditioned, so for matrices that are not from
 `PolyUtils.interpolate`, use `PolyUtils.orthonormal_basis`.
 
-    $(FUNCTIONNAME)(R::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
     $(FUNCTIONNAME){T}(R::Int, U::Int, Ps::Vector{Matrix{T}}; use_dual::Bool = false)
 """
 mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
@@ -87,14 +86,6 @@ mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
         cone.nu = 2 * sum(size(Pk, 2) for Pk in Ps)
         return cone
     end
-end
-
-function WSOSInterpEpiNormEucl(
-    R::Int,
-    Ps::Vector{Matrix{T}};
-    use_dual::Bool = false,
-) where {T <: Real}
-    return WSOSInterpEpiNormEucl{T}(R, size(first(Ps), 1), Ps, use_dual = use_dual)
 end
 
 function setup_extra_data!(cone::WSOSInterpEpiNormEucl{T}) where {T <: Real}

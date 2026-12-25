@@ -97,7 +97,7 @@ function build(inst::DensityEstJuMP{T}) where {T <: Float64}
     # density nonnegative
     if inst.use_wsos
         # WSOS formulation
-        JuMP.@constraint(model, f_pts in Hypatia.WSOSInterpNonnegativeCone(Ps))
+        JuMP.@constraint(model, f_pts in Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps))
     else
         # PSD formulation
         psd_vars = []
