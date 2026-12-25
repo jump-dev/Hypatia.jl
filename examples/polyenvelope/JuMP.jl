@@ -31,7 +31,7 @@ function build(inst::PolyEnvelopeJuMP{T}) where {T <: Float64}
     model = JuMP.Model()
     JuMP.@variable(model, fpv[j in 1:U]) # values at Fekete points
     JuMP.@objective(model, Max, dot(fpv, w)) # integral over domain (quadrature)
-    cone = Hypatia.WSOSInterpNonnegativeCone(Ps)
+    cone = Hypatia.WSOSInterpNonnegativeCone{T, T}(U, Ps)
     JuMP.@constraint(model, [i in 1:(inst.num_polys)], polys[:, i] - fpv in cone)
 
     return model

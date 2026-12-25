@@ -50,7 +50,8 @@ function build(inst::PolyEnvelopeNative{T}) where {T <: Real}
     end
 
     cones = Cones.Cone{T}[
-        Cones.WSOSInterpNonnegative(Ps, use_dual = !inst.primal_wsos) for k in 1:num_polys
+        Cones.WSOSInterpNonnegative{T, T}(U, Ps, use_dual = !inst.primal_wsos) for
+        k in 1:num_polys
     ]
 
     model = Models.Model{T}(c, A, b, G, h, cones)

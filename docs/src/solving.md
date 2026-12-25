@@ -37,7 +37,7 @@ nothing # hide
 ```
 
 Now we load the model, solve it and query the solution.
-The log describes the model after the equality constraints are eliminated:
+The log gives the size of the loaded model and, since the equality constraints are eliminated here, the size that is solved:
 
 ```@repl native
 solver = Solvers.Solver{T}(verbose = true);

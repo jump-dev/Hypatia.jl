@@ -73,7 +73,7 @@ function build(inst::DensityEstNative{T}) where {T <: Real}
         # U variables
         h_poly = zeros(T, U)
         b_poly = T[]
-        push!(cones, Cones.WSOSInterpNonnegative(Ps))
+        push!(cones, Cones.WSOSInterpNonnegative{T, T}(U, Ps))
     else
         # U polynomial coefficient variables plus PSD variables
         # there are length(Ps) new PSD variables:
