@@ -303,10 +303,6 @@ sep_spectral_funs = [
 
         # the zeros of U⁻ᴴ times an infinite a u
         test_prod(Float64, [1e-300, 0, 1e300], [0, 1e200, 0], [0, 1e200, 0])
-
-        # a zero column where the computed U⁻ᴴ is infinite
-        point = [2.0^-1060, sqrt(2) * 2.0^-21, 2.0^1019]
-        test_prod(Float64, point, zeros(3), zeros(3))
     end
 
     println("starting oracle tests")

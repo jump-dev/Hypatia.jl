@@ -203,8 +203,9 @@ function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Po
 end
 
 # value, row and column of the only nonzero element of a matrix in svec format, or nothing if the
-# general product is needed: for no or more nonzeros, or one off the diagonal of a complex matrix,
-# for which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least √2 ‖u‖ ‖v‖
+# general product is needed: for zero or several nonzeros, or one off the diagonal of a complex
+# matrix, for which u vᴴ + v uᴴ can cancel; for real u and v its Frobenius norm is at least
+# √2 ‖u‖ ‖v‖
 function single_element(
     arr::AbstractVector{T},
     cone::PosSemidefTri{T, R},
