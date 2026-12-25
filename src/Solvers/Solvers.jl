@@ -106,9 +106,11 @@ does not change. The values used are printed above the iteration log.
   - `time_limit::Real = Inf`: time limit in seconds.
   - `tol_rel_opt`: relative optimality gap tolerance; default `eps(T)^p`.
   - `tol_abs_opt`: absolute optimality gap tolerance; default `eps(T)^(1.5 p)`.
-  - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
-  - `tol_infeas`: tolerance for detecting primal or dual infeasibility; default
-    `eps(T)^(1.5 p)`.
+  - `tol_feas`: primal and dual feasibility tolerance, and the largest change of the scaled
+    entries in one row or column of `A` and `G` that may be needed to make an
+    infeasibility certificate exact; default `eps(T)^p`.
+  - `tol_infeas`: tolerance on the residual of an infeasibility certificate relative
+    to its objective value; default `eps(T)^(1.5 p)`.
   - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
     variable `tau` is at most this value (times `near_factor` when checking for
     near convergence); default `1e-2`.
@@ -872,9 +874,13 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
 
     # check primal or dual infeasibility
     if tau <= near_factor * solver.tol_tau_infeas
+        # any feasible point is large, and the certificate is exact for a nearby model
         tol = near_factor * solver.tol_infeas
+        max_change = near_factor * solver.tol_feas
 
-        if (dual_obj_t > eps(T)) && (solver.x_norm_res_t <= tol * dual_obj_t)
+        if (dual_obj_t > eps(T)) &&
+           (solver.x_norm_res_t <= tol * dual_obj_t) &&
+           (certificate_change(solver, true) <= max_change)
             solver.verbose && println(near, "primal infeasibility detected; terminating")
             solver.status = (check_near ? NearPrimalInfeasible : PrimalInfeasible)
             solver.primal_obj = primal_obj_t
@@ -883,7 +889,9 @@ function check_converged(solver::Solver{T}, check_near::Bool = false) where {T <
         end
 
         yz_res = max(solver.y_norm_res_t, solver.z_norm_res_t)
-        if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
+        if (primal_obj_t < -eps(T)) &&
+           (yz_res <= tol * -primal_obj_t) &&
+           (certificate_change(solver, false) <= max_change)
             solver.verbose && println(near, "dual infeasibility detected; terminating")
             solver.status = (check_near ? NearDualInfeasible : DualInfeasible)
             solver.primal_obj = primal_obj_t

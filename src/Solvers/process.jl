@@ -80,6 +80,18 @@ function max_rel_residual(
     return maximum(abs(lhs[j] - rhs[j]) / max(one(T), abs(rhs[j])) for j in dep_idxs)
 end
 
+# absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
+# O(nnz + rows + columns) time for a SparseMatrixCSC
+function absmaxima(M::AbstractMatrix, dims::Int, minval::T) where {T <: Real}
+    # keep any wider entry type
+    R = promote_type(T, eltype(M))
+    r = fill!(Matrix{R}(undef, dims == 1 ? (1, size(M, 2)) : (size(M, 1), 1)), minval)
+    # float first since abs(typemin(Int)) is negative
+    return vec(maximum!(abs ∘ float, r, M; init = false))
+end
+
+absmaxima(M::Diagonal, ::Int, minval::Real) = max.(abs.(float.(M.diag)), minval)
+
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
@@ -96,22 +108,11 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     (c, b, h) = (model.c, model.b, model.h)
 
     minval = sqrt(eps(T))
-    maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
-    # O(nnz + rows + columns) time for a SparseMatrixCSC
-    # float first since abs(typemin(Int)) is negative
-    absfloat(x) = abs(float(x))
-    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(absfloat.(v.diag), minval)
-    function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
-        # keep any wider entry type until the square root
-        R = promote_type(T, eltype(v))
-        r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
-        return vec(maximum!(absfloat, r, v; init = false))
-    end
-    A_cols = maxabsmin(A, 1, model.n)
-    A_rows = maxabsmin(A, 2, model.p)
-    G_cols = maxabsmin(G, 1, model.n)
-    G_rows = maxabsmin(G, 2, model.q)
+    maxabsmin(v::AbstractVector) = mapreduce(abs, max, v; init = minval)
+    A_cols = absmaxima(A, 1, minval)
+    A_rows = absmaxima(A, 2, minval)
+    G_cols = absmaxima(G, 1, minval)
+    G_rows = absmaxima(G, 2, minval)
 
     @inbounds solver.c_scale =
         c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
@@ -421,9 +422,18 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         return
     end
 
+    recover_result!(solver, !in(solver.status, infeas_statuses))
+    solver.has_result = true
+    return
+end
+
+# save in result the solution or the certificate that the interior point gives for the
+# loaded model
+function recover_result!(solver::Solver{T}, is_solution::Bool) where {T <: Real}
+    (; point, result) = solver
+
     # a solution is normalized by tau, but a certificate is not
-    is_solution = !in(solver.status, infeas_statuses)
-    scale = (is_solution ? tau : one(T))
+    scale = (is_solution ? point.tau[] : one(T))
     @. result.s = point.s / scale
     @. result.z = point.z / scale
 
@@ -444,8 +454,6 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         result.y ./= solver.b_scale
         result.x ./= solver.c_scale
     end
-    solver.has_result = true
-
     return
 end
 
@@ -465,4 +473,58 @@ function unreduce!(result::Point, solver::Solver, scale::Real, is_solution::Bool
     ldiv!(solver.Ap_fact.R, y)
     @views @. result.y[solver.y_keep_idxs] = -y
     return
+end
+
+# change of the loaded A and G that makes the infeasibility certificate given by the interior
+# point exact: the largest change of an entry, relative to the largest entries of its row and
+# column, if only one row (for a primal certificate) or column (dual) is changed
+function certificate_change(solver::Solver{T}, is_primal::Bool) where {T <: Real}
+    model = solver.orig_model
+    get_matrix(M, ::Int) = M
+    get_matrix(M::UniformScaling, m::Int) = M(m)
+    # keep any wider entry type, but an abstract one may have no zero
+    get_matrix(M::AbstractMatrix, ::Int) =
+        (isconcretetype(eltype(M)) ? M : convert(AbstractMatrix{T}, M))
+    (A, G) = (get_matrix(model.A, model.p), get_matrix(model.G, model.q))
+    # the entries of a linear operator are not available
+    (A isa AbstractMatrix && G isa AbstractMatrix) || return zero(T)
+    recover_result!(solver, false)
+    return certificate_change(solver, is_primal, A, G)
+end
+
+# separate method so that A and G have concrete types
+function certificate_change(solver::Solver{T}, is_primal::Bool, A, G) where {T <: Real}
+    model = solver.orig_model
+    (; x, y, z, s) = solver.result
+
+    # largest entries of the rows, with one value for all rows of a cone other than the
+    # nonnegative cone, and of the columns after dividing by these
+    A_rows = absmaxima(A, 2, zero(T))
+    G_rows = absmaxima(G, 2, zero(T))
+    for (cone, idxs) in zip(model.cones, model.cone_idxs)
+        cone isa Cones.Nonnegative || (@views G_rows[idxs] .= maximum(G_rows[idxs]))
+    end
+    one_if_zero(v) = (iszero(v) ? one(v) : v)
+    A_diag = Diagonal(one_if_zero.(A_rows))
+    G_diag = Diagonal(one_if_zero.(G_rows))
+    cols = max.(absmaxima(A_diag \ A, 1, zero(T)), absmaxima(G_diag \ G, 1, zero(T)))
+    col_diag = Diagonal(one_if_zero.(cols))
+
+    # changing only the row or column with the largest multiplier removes the residual;
+    # mul! since a row vector times a vector is a scalar
+    R = promote_type(T, eltype(A), eltype(G))
+    if is_primal
+        obj = -dot(model.b, y) - dot(model.h, z)
+        res_x = mul!(zeros(R, length(x)), A', y)
+        mul!(res_x, G', z, true, true)
+        res = norm(col_diag \ res_x, Inf)
+        multiplier = max(norm(A_diag * y, Inf), norm(G_diag * z, Inf))
+    else
+        obj = -dot(model.c, x)
+        res_y = mul!(zeros(R, length(y)), A, x)
+        res_z = mul!(Vector{R}(s), G, x, true, true)
+        res = max(norm(A_diag \ res_y, Inf), norm(G_diag \ res_z, Inf))
+        multiplier = norm(col_diag * x, Inf)
+    end
+    return (obj > 0 ? res / multiplier : T(Inf))
 end
