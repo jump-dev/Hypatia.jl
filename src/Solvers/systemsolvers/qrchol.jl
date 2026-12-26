@@ -9,8 +9,8 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 QR+Cholesky linear system solver
 requires precomputed QR factorization of A'
 
-solves linear system in naive.jl by first eliminating s, kap, and tau via the
-method in the symindef solver, then reducing the 3x3 symmetric indefinite system
+solves the 6x6 system in common.jl by first eliminating s, kap, and tau as for
+SymIndef in blocks.jl, then reducing the 3x3 symmetric indefinite system
 to a series of low-dimensional operations via a procedure similar to that
 described by S10.3 of
 http://www.seas.ucla.edu/~vandenbe/publications/coneprog.pdf
