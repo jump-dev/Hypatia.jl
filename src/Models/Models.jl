@@ -21,8 +21,9 @@ Conic model corresponding to Hypatia's primal general conic form.
 
     $(FUNCTIONNAME){T}(c, A, b, G, h, cones; obj_offset = zero(T))
 
-`A` and `G` can be matrices, `UniformScaling`s such as `-I`, or linear operators such
-as those from LinearMaps.jl. The default system solver converts both to dense matrices.
+`c`, `b` and `h` can be any real vectors. `A` and `G` can be matrices, `UniformScaling`s
+such as `-I`, or linear operators such as those from LinearMaps.jl. The default system
+solver converts both to dense matrices.
 """
 mutable struct Model{T <: Real}
     n::Int
@@ -39,13 +40,13 @@ mutable struct Model{T <: Real}
     nu::T
 
     function Model{T}(
-        c::Vector{T},
+        c::AbstractVector{<:Real},
         A,
-        b::Vector{T},
+        b::AbstractVector{<:Real},
         G,
-        h::Vector{T},
+        h::AbstractVector{<:Real},
         cones::Vector{<:Cones.Cone{T}};
-        obj_offset::T = zero(T),
+        obj_offset::Real = zero(T),
     ) where {T <: Real}
         model = new{T}()
 
