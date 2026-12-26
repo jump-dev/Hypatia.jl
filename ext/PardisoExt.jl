@@ -46,8 +46,10 @@ const PardisoSparseCache = Union{PardisoSymCache, PardisoNonSymCache}
 Hypatia.int_type(::PardisoSparseCache) = Int32
 
 function Hypatia.update_fact(cache::PardisoSparseCache, A::SparseMatrixCSC{Float64, Int32})
-    pardiso = cache.pardiso
+    # NaN from the Hessian of a cone that cannot be factorized
+    all(isfinite, A.nzval) || return false
 
+    pardiso = cache.pardiso
     if !cache.analyzed
         Pardiso.pardisoinit(pardiso)
         # solve transposed problem (Pardiso accepts CSR matrices)
@@ -60,7 +62,7 @@ function Hypatia.update_fact(cache::PardisoSparseCache, A::SparseMatrixCSC{Float
     Pardiso.set_phase!(pardiso, Pardiso.NUM_FACT)
     Pardiso.pardiso(pardiso, A, Float64[])
 
-    return
+    return true
 end
 
 function Hypatia.inv_prod(

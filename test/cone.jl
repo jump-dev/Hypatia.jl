@@ -2429,7 +2429,7 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     Cones.grad(cone)
     @test ldiv!(cone.hess_fact, g) ≈ point rtol = 1e-6
     # at z = 2^-54 the Schur complement rounds to zero, so the factorization fails and the
-    # inverse is not formed
+    # inverse is NaN
     cone = C(3)
     Cones.setup_data!(cone)
     Cones.reset_data(cone)
@@ -2438,8 +2438,7 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
     Cones.grad(cone)
     @test !Cones.update_hess_fact(cone)
     @test !Cones.update_hess_fact(cone) # a repeat call reports the same failure
-    @test_throws SingularException Cones.inv_hess(cone)
-    @test !cone.inv_hess_updated
+    @test all(isnan, Cones.inv_hess(cone))
     @test_throws DimensionMismatch ldiv!(cone.hess_fact, ones(T, 4))
     @test size(cone.hess_fact, 1) == 3
     # the root oracles need a Cholesky factor, which a small array does not trigger

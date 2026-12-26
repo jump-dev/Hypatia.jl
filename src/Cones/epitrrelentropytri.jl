@@ -501,7 +501,6 @@ function use_sqrt_hess_oracles(arr_dim::Int, cone::EpiTrRelEntropyTri)
 end
 
 function inv_fact!(mat::Matrix{T}, F::EpiTrRelEntropyTriHessFact{T}) where {T <: Real}
-    issuccess(F) || throw(SingularException(F.S_fact.info))
     copyto!(mat, I)
     return ldiv!(F, mat)
 end

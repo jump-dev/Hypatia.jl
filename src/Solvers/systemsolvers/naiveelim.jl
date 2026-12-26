@@ -224,9 +224,10 @@ function update_lhs(syssolver::NaiveElimSparseSystemSolver, solver::Solver)
     tau = solver.point.tau[]
     syssolver.lhs_sub.nzval[end] = solver.mu / tau / tau
 
-    solver.time_upfact += @elapsed update_fact(syssolver.fact_cache, syssolver.lhs_sub)
+    solver.time_upfact +=
+        @elapsed is_factorized = update_fact(syssolver.fact_cache, syssolver.lhs_sub)
 
-    return syssolver
+    return is_factorized
 end
 
 function solve_inner_system(syssolver::NaiveElimSparseSystemSolver, sol::Point, rhs::Point)
@@ -320,11 +321,7 @@ function update_lhs(
     solver.time_upfact += @elapsed syssolver.fact =
         nonsymm_fact_copy!(syssolver.lhs_sub_fact, syssolver.lhs_sub)
 
-    if !issuccess(syssolver.fact)
-        println("nonsymmetric linear system factorization failed")
-    end
-
-    return syssolver
+    return issuccess(syssolver.fact)
 end
 
 function solve_inner_system(syssolver::NaiveElimDenseSystemSolver, sol::Point, rhs::Point)

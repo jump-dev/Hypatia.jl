@@ -34,6 +34,9 @@ function Hypatia.update_fact(
     cache::HSLSymCache{T},
     A::SparseMatrixCSC{T, Int},
 ) where {T <: BlasReal}
+    # NaN from the Hessian of a cone that cannot be factorized
+    all(isfinite, A.nzval) || return false
+
     if !cache.analyzed
         cache.ma57 = HSL.Ma57(A)
         cache.work = Vector{T}(undef, cache.ma57.n)
@@ -42,7 +45,7 @@ function Hypatia.update_fact(
         copyto!(cache.ma57.vals, A.nzval)
     end
     HSL.ma57_factorize!(cache.ma57)
-    return
+    return true
 end
 
 function Hypatia.inv_prod(

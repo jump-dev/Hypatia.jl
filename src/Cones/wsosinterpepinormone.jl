@@ -302,7 +302,7 @@ function update_inv_hess_prod(cone::WSOSInterpEpiNormOne)
                 false,
             )
         @views Diz = cone.hess_Diz[block_idxs(U, r - 1), :]
-        ldiv!(Diz, fact, Hm)
+        issuccess(fact) ? ldiv!(Diz, fact, Hm) : fill!(Diz, NaN)
         mul!(schur, Hp, Diz, 4, true)
         # (Hp + Hm)⁻¹ (Hp - Hm) = I - 2 (Hp + Hm)⁻¹ Hm
         Diz .*= -2
@@ -331,6 +331,9 @@ function inv_hess_prod!(
     cone::WSOSInterpEpiNormOne,
 )
     cone.inv_hess_prod_updated || update_inv_hess_prod(cone)
+    if !(issuccess(cone.hess_schur_fact) && all(issuccess, cone.hess_diag_facts))
+        return fill!(prod, NaN)
+    end
     U = cone.U
     Diz = cone.hess_Diz
     copyto!(prod, arr)
