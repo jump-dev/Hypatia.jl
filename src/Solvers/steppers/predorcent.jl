@@ -155,7 +155,6 @@ function step(stepper::PredOrCentStepper{T}, solver::Solver{T}) where {T <: Real
 
     if iszero(alpha)
         @warn("very small alpha in line search; terminating")
-        solver.status = NumericalFailure
         stepper.prev_alpha = alpha
         return false
     end

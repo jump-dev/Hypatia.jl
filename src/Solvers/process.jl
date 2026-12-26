@@ -413,9 +413,9 @@ end
 
 # postprocess the interior point and save in result point
 function postprocess(solver::Solver{T}) where {T <: Real}
-    point = solver.point
-    result = solver.result
+    (; point, result, measures) = solver
     tau = point.tau[]
+
     if tau <= 0 || any(isnan, point.vec)
         result.vec .= NaN
         return
@@ -423,6 +423,8 @@ function postprocess(solver::Solver{T}) where {T <: Real}
 
     # a solution is normalized by tau, but a certificate is not
     is_solution = !in(solver.status, infeas_statuses)
+    solver.primal_obj = (is_solution ? measures.primal_obj : measures.primal_obj_t)
+    solver.dual_obj = (is_solution ? measures.dual_obj : measures.dual_obj_t)
     scale = (is_solution ? tau : one(T))
     @. result.s = point.s / scale
     @. result.z = point.z / scale
