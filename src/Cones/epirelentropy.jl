@@ -214,9 +214,6 @@ function update_inv_hess_aux(cone::EpiRelEntropy{T}) where {T}
         cone.Hivv[i] = vi * zwi * vz2wi
     end
     cone.Hiuu = abs2(z) - HiuHu
-    if cone.Hiuu < zero(T)
-        @warn("bad Hiuu $(cone.Hiuu)")
-    end
 
     cone.inv_hess_aux_updated = true
     return
