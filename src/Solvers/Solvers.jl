@@ -435,62 +435,41 @@ function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     return
 end
 
-function modify_obj_offset(solver::Solver{T}, offset_new::T) where {T <: Real}
+function modify_obj_offset(solver::Solver, offset_new::Real)
     solver.orig_model.obj_offset = offset_new
     solver.status = Modified
     return
 end
 
-function modify_c(solver::Solver{T}, c_new::AbstractVector{T}) where {T <: Real}
-    @assert length(c_new) == solver.orig_model.n
-    copyto!(solver.orig_model.c, c_new)
-    solver.status = Modified
-    return
+# modify the entries of c, b or h at the given indices, or all entries
+function modify_c(solver::Solver, idxs::AbstractVector{Int}, c_new::AbstractVector{<:Real})
+    return modify_vector(solver, solver.orig_model.c, idxs, c_new)
+end
+function modify_b(solver::Solver, idxs::AbstractVector{Int}, b_new::AbstractVector{<:Real})
+    return modify_vector(solver, solver.orig_model.b, idxs, b_new)
+end
+function modify_h(solver::Solver, idxs::AbstractVector{Int}, h_new::AbstractVector{<:Real})
+    return modify_vector(solver, solver.orig_model.h, idxs, h_new)
+end
+function modify_c(solver::Solver, c_new::AbstractVector{<:Real})
+    return modify_c(solver, eachindex(solver.orig_model.c), c_new)
+end
+function modify_b(solver::Solver, b_new::AbstractVector{<:Real})
+    return modify_b(solver, eachindex(solver.orig_model.b), b_new)
+end
+function modify_h(solver::Solver, h_new::AbstractVector{<:Real})
+    return modify_h(solver, eachindex(solver.orig_model.h), h_new)
 end
 
-function modify_c(
-    solver::Solver{T},
-    idxs::AbstractVector{Int},
-    c_new::Vector{T},
-) where {T <: Real}
-    @assert length(c_new) == length(idxs) <= solver.orig_model.n
-    solver.orig_model.c[idxs] .= c_new
-    solver.status = Modified
-    return
-end
-
-function modify_b(solver::Solver{T}, b_new::AbstractVector{T}) where {T <: Real}
-    @assert length(b_new) == solver.orig_model.p
-    copyto!(solver.orig_model.b, b_new)
-    solver.status = Modified
-    return
-end
-
-function modify_b(
-    solver::Solver{T},
-    idxs::AbstractVector{Int},
-    b_new::Vector{T},
-) where {T <: Real}
-    @assert length(b_new) == length(idxs) <= solver.orig_model.p
-    solver.orig_model.b[idxs] .= b_new
-    solver.status = Modified
-    return
-end
-
-function modify_h(solver::Solver{T}, h_new::AbstractVector{T}) where {T <: Real}
-    @assert length(h_new) == solver.orig_model.q
-    copyto!(solver.orig_model.h, h_new)
-    solver.status = Modified
-    return
-end
-
-function modify_h(
-    solver::Solver{T},
-    idxs::AbstractVector{Int},
-    h_new::Vector{T},
-) where {T <: Real}
-    @assert length(h_new) == length(idxs) <= solver.orig_model.q
-    solver.orig_model.h[idxs] .= h_new
+function modify_vector(solver::Solver, vec::Vector, idxs::AbstractVector{Int}, vec_new)
+    (num_idxs, num_new) = (length(idxs), length(vec_new))
+    if num_idxs != num_new
+        throw(DimensionMismatch("$num_new new values for $num_idxs entries"))
+    end
+    # convert first, by position since the indices of vec_new may not start at 1; a broadcast
+    # checks idxs before it modifies an entry
+    values = copyto!(similar(vec, num_new), vec_new)
+    vec[idxs] .= values
     solver.status = Modified
     return
 end
