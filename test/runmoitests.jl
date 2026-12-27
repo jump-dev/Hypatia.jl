@@ -391,6 +391,10 @@ end
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 4 rtol = 1e-6
+
+        MOI.empty!(opt)
+        @test MOI.get(opt, MOI.ResultCount()) == 0
+        @test MOI.get(opt, MOI.BarrierIterations()) == 0
     end
 
     @testset "discarded iterate then modify and solve" begin

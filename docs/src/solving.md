@@ -49,6 +49,9 @@ Solvers.get_dual_obj(solver)
 Solvers.get_x(solver)
 ```
 
+`Solvers.has_result(solver)` is `true` if there is a solution or certificate for the current model, which may be inaccurate, depending on the status.
+Otherwise, for example after inconsistent equality constraints or after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
+
 ## MathOptInterface and JuMP
 
 ```@meta

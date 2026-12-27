@@ -77,12 +77,17 @@ function process_result(model::Models.Model{T}, solver::Solvers.Solver{T}) where
 
     primal_obj = Solvers.get_primal_obj(solver)
     dual_obj = Solvers.get_dual_obj(solver)
-    z = Solvers.get_z(solver)
-    s = Solvers.get_s(solver)
-    x = Solvers.get_x(solver)
-    y = Solvers.get_y(solver)
-    (x_viol, y_viol, z_viol, compl, rel_obj_diff) =
-        certificate_violations(status, primal_obj, dual_obj, model, x, y, z, s)
+    if Solvers.has_result(solver)
+        z = Solvers.get_z(solver)
+        s = Solvers.get_s(solver)
+        x = Solvers.get_x(solver)
+        y = Solvers.get_y(solver)
+        (x_viol, y_viol, z_viol, compl, rel_obj_diff) =
+            certificate_violations(status, primal_obj, dual_obj, model, x, y, z, s)
+    else
+        x = y = z = s = T[]
+        x_viol = y_viol = z_viol = compl = rel_obj_diff = T(NaN)
+    end
 
     flush(stdout)
     flush(stderr)

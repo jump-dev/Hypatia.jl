@@ -62,6 +62,15 @@ function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver,
     return sol
 end
 
+# stepper with a given function for the step
+struct StubStepper{T <: Real} <: Solvers.Stepper{T}
+    step::Function
+end
+
+Solvers.load(stepper::StubStepper, ::Solvers.Solver) = stepper
+Solvers.expect_improvement(::StubStepper) = true
+Solvers.step(stepper::StubStepper, solver::Solvers.Solver) = stepper.step(solver)
+
 # real number that cannot be converted to a float, to test an interrupted modification
 struct NoFloatReal <: Real end
 
@@ -403,6 +412,73 @@ end
                 @test Solvers.get_status(solver) == status
             end
         end
+    end
+
+    @testset "queries without a result" begin
+        T = Float64
+        solver = Solvers.Solver{T}(verbose = false)
+        function test_no_result(status)
+            @test Solvers.get_status(solver) == status
+            @test !Solvers.has_result(solver)
+            @test isnan(Solvers.get_primal_obj(solver))
+            @test isnan(Solvers.get_dual_obj(solver))
+            message = "no result for the current model (status $status)"
+            for query in (Solvers.get_x, Solvers.get_y, Solvers.get_z, Solvers.get_s)
+                @test_throws message query(solver)
+            end
+        end
+        function test_no_solve(status)
+            test_no_result(status)
+            @test iszero(Solvers.get_num_iters(solver))
+            @test iszero(Solvers.get_solve_time(solver))
+        end
+        test_no_solve(Solvers.NotLoaded)
+
+        # minimize x subject to x ≥ 0, x = 1 and x = b₂
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[1], T[1; 1;;], T[1, 1], T[-1;;], T[0], cones)
+        function solve_consistent()
+            Solvers.solve(solver)
+            @test Solvers.has_result(solver)
+            @test Solvers.get_x(solver) ≈ T[1]
+        end
+        Solvers.load(solver, model)
+        test_no_solve(Solvers.Loaded)
+        solve_consistent()
+        # an old result is not returned for modified data
+        for modify in (
+            () -> Solvers.modify_c(solver, T[2]),
+            () -> Solvers.modify_c(solver, [1], T[2]),
+            () -> Solvers.modify_b(solver, T[1, 1]),
+            () -> Solvers.modify_b(solver, [2], T[1]),
+            () -> Solvers.modify_h(solver, T[1]),
+            () -> Solvers.modify_h(solver, [1], T[1]),
+            () -> Solvers.modify_obj_offset(solver, T(1)),
+        )
+            modify()
+            test_no_solve(Solvers.Modified)
+            solve_consistent()
+        end
+        # a modification that fails keeps the result
+        @test_throws DimensionMismatch Solvers.modify_c(solver, T[])
+        @test_throws BoundsError Solvers.modify_h(solver, [2], T[0])
+        @test Solvers.get_x(solver) ≈ T[1]
+
+        # an exception in a step, and an iterate that is not a solution
+        Solvers.modify_h(solver, T[1])
+        solver.stepper = StubStepper{T}(solver -> error("step failed"))
+        @test_throws "step failed" Solvers.solve(solver)
+        test_no_result(Solvers.SolveCalled)
+        Solvers.modify_h(solver, T[1])
+        solver.stepper = StubStepper{T}(solver -> (solver.point.tau[] = 0; false))
+        Solvers.solve(solver)
+        test_no_result(Solvers.NumericalFailure)
+
+        Solvers.modify_b(solver, T[1, 2])
+        Solvers.solve(solver)
+        test_no_result(Solvers.PrimalInconsistent)
+        Solvers.load(solver, model)
+        test_no_solve(Solvers.Loaded)
     end
 
     @testset "invalid options" begin

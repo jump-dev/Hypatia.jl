@@ -234,7 +234,7 @@ mutable struct Solver{T <: Real}
 
     # result (solution) point of the model before rescaling and preprocessing
     result::Point{T}
-    has_result::Bool # last solve finished with a solution or certificate in result
+    has_result::Bool # result is a solution or certificate for the current model
     primal_obj::T
     dual_obj::T
 
@@ -329,8 +329,7 @@ mutable struct Solver{T <: Real}
         solver.stepper = stepper
         solver.syssolver = syssolver
         solver.use_dense_model = use_dense_model
-        solver.status = NotLoaded
-        solver.has_result = false
+        reset_status(solver, NotLoaded)
         check_options(solver)
 
         return solver
@@ -419,6 +418,17 @@ end
 # names of the options of `Solver`, which are its fields before `status`
 const option_names = fieldnames(Solver)[1:(findfirst(==(:status), fieldnames(Solver)) - 1)]
 
+# set a status for which there is no result
+function reset_status(solver::Solver, status::Status)
+    solver.status = status
+    solver.has_result = false
+    solver.primal_obj = NaN
+    solver.dual_obj = NaN
+    solver.num_iters = 0
+    solver.solve_time = 0
+    return
+end
+
 function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
     # copy the data that can be modified, so that modifying it only changes the solver
     solver.orig_model = Models.Model{T}(
@@ -431,13 +441,13 @@ function load(solver::Solver{T}, model::Models.Model{T}) where {T <: Real}
         obj_offset = model.obj_offset,
     )
     solver.reuse_setup = false
-    solver.status = Loaded
+    reset_status(solver, Loaded)
     return
 end
 
 function modify_obj_offset(solver::Solver, offset_new::Real)
     solver.orig_model.obj_offset = offset_new
-    solver.status = Modified
+    reset_status(solver, Modified)
     return
 end
 
@@ -470,7 +480,7 @@ function modify_vector(solver::Solver, vec::Vector, idxs::AbstractVector{Int}, v
     # checks idxs before it modifies an entry
     values = copyto!(similar(vec, num_new), vec_new)
     vec[idxs] .= values
-    solver.status = Modified
+    reset_status(solver, Modified)
     return
 end
 
@@ -648,9 +658,7 @@ function setup_stepping(solver::Solver{T}) where {T <: Real}
 end
 
 function setup_solver(solver::Solver{T}) where {T <: Real}
-    solver.status = SolveCalled
-    solver.has_result = false
-    solver.num_iters = 0
+    reset_status(solver, SolveCalled)
     solver.solve_time = time()
 
     solver.time_rescale = 0
@@ -666,8 +674,6 @@ function setup_solver(solver::Solver{T}) where {T <: Real}
     solver.res_norm_cutoff = 0
 
     solver.measures = nothing
-    solver.primal_obj = NaN
-    solver.dual_obj = NaN
     return
 end
 
@@ -857,13 +863,23 @@ get_status(solver::Solver) = solver.status
 get_solve_time(solver::Solver) = solver.solve_time
 get_num_iters(solver::Solver) = solver.num_iters
 
+# whether there is a solution or certificate for the current model
+has_result(solver::Solver) = solver.has_result
+
+# NaN if there is no result
 get_primal_obj(solver::Solver) = solver.primal_obj
 get_dual_obj(solver::Solver) = solver.dual_obj
 
-get_s(solver::Solver) = copy(solver.result.s)
-get_z(solver::Solver) = copy(solver.result.z)
-get_x(solver::Solver) = copy(solver.result.x)
-get_y(solver::Solver) = copy(solver.result.y)
+get_s(solver::Solver) = copy(get_result(solver).s)
+get_z(solver::Solver) = copy(get_result(solver).z)
+get_x(solver::Solver) = copy(get_result(solver).x)
+get_y(solver::Solver) = copy(get_result(solver).y)
+
+function get_result(solver::Solver)
+    has_result(solver) ||
+        error("there is no result for the current model (status $(solver.status))")
+    return solver.result
+end
 
 get_tau(solver::Solver) = solver.point.tau[]
 get_kappa(solver::Solver) = solver.point.kap[]

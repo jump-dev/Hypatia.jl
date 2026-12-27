@@ -37,7 +37,7 @@ Optimizer(; options...) = Optimizer{Float64}(; options...) # default to Float64
 
 MOI.is_empty(opt::Optimizer) = (opt.solver.status == Solvers.NotLoaded)
 
-MOI.empty!(opt::Optimizer) = (opt.solver.status = Solvers.NotLoaded)
+MOI.empty!(opt::Optimizer) = Solvers.reset_status(opt.solver, Solvers.NotLoaded)
 
 MOI.get(::Optimizer, ::MOI.SolverName) = "Hypatia"
 
@@ -400,10 +400,7 @@ function MOI.get(opt::Optimizer, attr::MOI.DualObjectiveValue)
     return _sense_val(opt.obj_sense) * opt.solver.dual_obj
 end
 
-function MOI.get(opt::Optimizer, ::MOI.ResultCount)
-    solver = opt.solver
-    return (solver.status in _unsolved_statuses || !solver.has_result) ? 0 : 1
-end
+MOI.get(opt::Optimizer, ::MOI.ResultCount) = (Solvers.has_result(opt.solver) ? 1 : 0)
 
 function MOI.get(opt::Optimizer, attr::MOI.VariablePrimal, vi::VI)
     MOI.check_result_index_bounds(opt, attr)
