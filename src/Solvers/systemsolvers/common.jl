@@ -77,9 +77,7 @@ function apply_lhs_k(
     return
 end
 
-include("naive.jl")
-include("naiveelim.jl")
-include("symindef.jl")
+include("blocks.jl")
 include("qrchol.jl")
 
 # reduce to 4x4 subsystem
@@ -144,23 +142,36 @@ function solve_subsystem4(
 end
 
 function setup_point_sub(
-    syssolver::Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}},
+    syssolver::Union{SymIndefSystemSolver{T}, QRCholSystemSolver{T}},
     model::Models.Model{T},
 ) where {T <: Real}
-    (n, p, q) = (model.n, model.p, model.q)
-    sol_sub = syssolver.sol_sub = Point{T}()
-    rhs_sub = syssolver.rhs_sub = Point{T}()
-    rhs_const = syssolver.rhs_const = Point{T}()
-    sol_const = syssolver.sol_const = Point{T}()
-    for point_sub in (sol_sub, rhs_sub, rhs_const, sol_const)
-        point_sub.vec = zeros(T, n + p + q)
-        @views point_sub.x = point_sub.vec[1:n]
-        @views point_sub.y = point_sub.vec[n .+ (1:p)]
-        @views point_sub.z = point_sub.vec[n + p .+ (1:q)]
-        point_sub.z_views = [view(point_sub.z, idxs) for idxs in model.cone_idxs]
-    end
+    syssolver.sol_sub = point_sub(model, false)
+    syssolver.rhs_sub = point_sub(model, false)
+    syssolver.rhs_const = point_sub(model, false)
+    syssolver.sol_const = point_sub(model, false)
     set_point_sub_rhs(syssolver, model)
     return
+end
+
+function setup_point_sub(
+    syssolver::NaiveElimSystemSolver{T},
+    model::Models.Model{T},
+) where {T <: Real}
+    syssolver.sol_sub = point_sub(model, true)
+    syssolver.rhs_sub = point_sub(model, true)
+    return
+end
+
+# point of a subsystem in (x, y, z), or in (x, y, z, tau)
+function point_sub(model::Models.Model{T}, has_tau::Bool) where {T <: Real}
+    (n, p, q) = (model.n, model.p, model.q)
+    point = Point{T}()
+    point.vec = zeros(T, n + p + q + has_tau)
+    @views point.x = point.vec[1:n]
+    @views point.y = point.vec[n .+ (1:p)]
+    @views point.z = point.vec[n + p .+ (1:q)]
+    point.z_views = [view(point.z, idxs) for idxs in model.cone_idxs]
+    return point
 end
 
 function set_point_sub_rhs(

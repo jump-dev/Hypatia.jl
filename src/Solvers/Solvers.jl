@@ -881,15 +881,8 @@ include("systemsolvers/common.jl")
 
 # release memory used by sparse system solvers
 free_memory(::SystemSolver) = nothing
-function free_memory(
-    syssolver::Union{
-        NaiveSparseSystemSolver,
-        NaiveElimSparseSystemSolver,
-        SymIndefSparseSystemSolver,
-    },
-)
-    return free_memory(syssolver.fact_cache)
-end
+
+solver_name(syssolver::SystemSolver) = string(nameof(typeof(syssolver)))
 
 function Base.show(io::IO, solver::Solver)
     print(io, typeof(solver), ": ", solver.status)
@@ -907,8 +900,8 @@ function print_header(stepper::Stepper, solver::Solver{T}) where {T}
     (model, config) = (solver.model, solver.config)
     @printf "Floating-point type: %s." string(T)
     println()
-    @printf "System solver: %s, with reduce = %s and use_dense_model = %s." nameof(
-        typeof(solver.syssolver),
+    @printf "System solver: %s, with reduce = %s and use_dense_model = %s." solver_name(
+        solver.syssolver,
     ) config.reduce config.use_dense_model
     println()
     orig_model = solver.orig_model

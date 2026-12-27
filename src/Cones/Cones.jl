@@ -517,12 +517,7 @@ function update_inv_hess_from_prod(cone::Cone{T}) where {T <: Real}
     return cone.inv_hess
 end
 
-# number of nonzeros in the Hessian and inverse
-hess_nz_count(cone::Cone) = dimension(cone)^2
-hess_nz_count_tril(cone::Cone) = svec_length(dimension(cone))
-inv_hess_nz_count(cone::Cone) = dimension(cone)^2
-inv_hess_nz_count_tril(cone::Cone) = svec_length(dimension(cone))
-# row indices of nonzero elements in column j
+# row indices of nonzero elements in column j of the Hessian and inverse
 hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
 hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 inv_hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)

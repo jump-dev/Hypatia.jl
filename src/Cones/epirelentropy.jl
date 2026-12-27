@@ -428,11 +428,6 @@ function dder3(cone::EpiRelEntropy, dir::AbstractVector)
     return dder3
 end
 
-# TODO remove this in favor of new hess_nz_count etc functions that directly use uu, uw, ww etc
-inv_hess_nz_count(cone::EpiRelEntropy) = 3 * cone.dim - 2 + 2 * cone.w_dim
-
-inv_hess_nz_count_tril(cone::EpiRelEntropy) = 2 * cone.dim - 1 + cone.w_dim
-
 function inv_hess_nz_idxs_col(cone::EpiRelEntropy, j::Int)
     return (
         if j == 1

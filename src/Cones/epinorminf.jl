@@ -540,16 +540,6 @@ function alloc_hess!(cone::EpiNormInf{T, Complex{T}}) where {T <: Real}
     return
 end
 
-# TODO remove this in favor of new hess_nz_count etc functions
-# that directly use uu, uw, ww etc
-hess_nz_count(cone::EpiNormInf{<:Real, <:Real}) = 3 * cone.dim - 2
-
-hess_nz_count(cone::EpiNormInf{<:Real, <:Complex}) = 3 * cone.dim - 2 + 2 * cone.d
-
-hess_nz_count_tril(cone::EpiNormInf{<:Real, <:Real}) = 2 * cone.dim - 1
-
-hess_nz_count_tril(cone::EpiNormInf{<:Real, <:Complex}) = 2 * cone.dim - 1 + cone.d
-
 function hess_nz_idxs_col(cone::EpiNormInf{<:Real, <:Real}, j::Int)
     return (j == 1 ? (1:(cone.dim)) : [1, j])
 end

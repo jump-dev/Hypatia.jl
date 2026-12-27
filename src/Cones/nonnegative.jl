@@ -116,10 +116,6 @@ function dder3(cone::Nonnegative, dir::AbstractVector)
     return cone.dder3
 end
 
-hess_nz_count(cone::Nonnegative) = cone.dim
-hess_nz_count_tril(cone::Nonnegative) = cone.dim
-inv_hess_nz_count(cone::Nonnegative) = cone.dim
-inv_hess_nz_count_tril(cone::Nonnegative) = cone.dim
 hess_nz_idxs_col(cone::Nonnegative, j::Int) = [j]
 hess_nz_idxs_col_tril(cone::Nonnegative, j::Int) = [j]
 inv_hess_nz_idxs_col(cone::Nonnegative, j::Int) = [j]
