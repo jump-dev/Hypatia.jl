@@ -531,6 +531,41 @@ end
         end
     end
 
+    @testset "unsupported data" begin
+        T = Float64
+        # the error from copying a model with one variable x ≥ 0 after `change`
+        function test_copy_throws(change, err)
+            src = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}())
+            x = MOI.add_variable(src)
+            f = MOI.Utilities.operate(vcat, T, one(T) * x)
+            ci = MOI.add_constraint(src, f, MOI.Nonnegatives(1))
+            change(src, x, ci)
+            @test_throws err MOI.copy_to(Hypatia.Optimizer{T}(), src)
+        end
+
+        attr = MOI.ObjectiveFunction{MOI.ScalarQuadraticFunction{T}}()
+        test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, x, _
+            MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+            MOI.set(src, attr, one(T) * x * x)
+        end
+        attr = MOI.Test.UnknownModelAttribute()
+        test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, _, _
+            MOI.set(src, attr, 1)
+        end
+        attr = MOI.Test.UnknownVariableAttribute()
+        test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, x, _
+            MOI.set(src, attr, x, 1)
+        end
+        attr = MOI.Test.UnknownConstraintAttribute()
+        test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, _, ci
+            MOI.set(src, attr, ci, 1)
+        end
+        (F, S) = (MOI.VariableIndex, MOI.GreaterThan{T})
+        test_copy_throws(MOI.UnsupportedConstraint{F, S}) do src, x, _
+            MOI.add_constraint(src, x, S(0))
+        end
+    end
+
     @testset "SolverVersion" begin
         version = MOI.get(Hypatia.Optimizer(), MOI.SolverVersion())
         @test VersionNumber(version) == pkgversion(Hypatia)
