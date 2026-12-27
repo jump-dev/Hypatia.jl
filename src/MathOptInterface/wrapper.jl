@@ -148,8 +148,8 @@ function MOI.copy_to(opt::Optimizer{T}, src::MOI.ModelLike) where {T <: Real}
         if attr == MOI.Name() || attr == MOI.ObjectiveSense()
             continue
         elseif attr isa MOI.ObjectiveFunction
-            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue # no objective
             MOI.supports(opt, attr) || throw(MOI.UnsupportedAttribute(attr))
+            opt.obj_sense == MOI.FEASIBILITY_SENSE && continue # no objective
             obj = convert(SAF{T}, MOI.get(src, attr))
             for t in obj.terms
                 model_c[idx_map[t.variable].value] += t.coefficient

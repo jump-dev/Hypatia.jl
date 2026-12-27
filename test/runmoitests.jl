@@ -544,9 +544,11 @@ end
         end
 
         attr = MOI.ObjectiveFunction{MOI.ScalarQuadraticFunction{T}}()
-        test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, x, _
-            MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
-            MOI.set(src, attr, one(T) * x * x)
+        for sense in (MOI.FEASIBILITY_SENSE, MOI.MIN_SENSE)
+            test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, x, _
+                MOI.set(src, MOI.ObjectiveSense(), sense)
+                MOI.set(src, attr, one(T) * x * x)
+            end
         end
         attr = MOI.Test.UnknownModelAttribute()
         test_copy_throws(MOI.UnsupportedAttribute(attr)) do src, _, _
