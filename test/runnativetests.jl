@@ -938,6 +938,27 @@ end
         end
     end
 
+    @testset "Optimal only if the objective values agree, $T" for T in all_reals
+        # minimize c x subject to x >= 1 / c, for a small c: since x is large, the dual objective
+        # value z / c is inaccurate even if the residual c - z is small
+        c = eps(T)^T(0.4)
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}([c], zeros(T, 0, 1), T[], T[-1;;], [-inv(c)], cones)
+        for syssolver in (
+            Solvers.QRCholDenseSystemSolver{T}(),
+            Solvers.SymIndefDenseSystemSolver{T}(),
+            Solvers.NaiveElimDenseSystemSolver{T}(),
+            Solvers.NaiveDenseSystemSolver{T}(),
+        )
+            solver = Solvers.Solver{T}(; verbose = false, syssolver)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1 rtol = 2 * solver.tol_rel_opt
+            @test Solvers.get_dual_obj(solver) ≈ 1 rtol = 2 * solver.tol_rel_opt
+        end
+    end
+
     @testset "singular Hessian of a cone, $T" for T in all_reals
         # the barriers depend only on sums of some variables, and the entries of the Hessians at
         # the initial points are powers of 4, for which the factorizations have no rounding
