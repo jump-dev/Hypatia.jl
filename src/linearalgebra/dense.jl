@@ -42,13 +42,6 @@ function inv_fact!(mat::Matrix{T}, fact::BunchKaufman{T, Matrix{T}}) where {T <:
     return mat
 end
 
-# LU, BlasReal
-function inv_fact!(mat::Matrix{T}, fact::LU{T, Matrix{T}}) where {T <: BlasReal}
-    copyto!(mat, fact.factors)
-    LAPACK.getri!(mat, fact.ipiv)
-    return mat
-end
-
 # LU, generic
 function inv_fact!(mat::Matrix{T}, fact::LU{T, Matrix{T}}) where {T <: Real}
     # this is how Julia computes the inverse, but it could be implemented better
@@ -134,28 +127,6 @@ function spectral_outer!(
 ) where {T <: Real, R <: RealOrComplex{T}}
     mul!(temp, vecs, Diagonal(diag))
     mul!(mat, temp, vecs')
-    return mat
-end
-
-function spectral_outer!(
-    mat::AbstractMatrix{T},
-    vecs::Matrix{T},
-    symm::Symmetric{T},
-    temp::Matrix{T},
-) where {T <: Real}
-    mul!(temp, vecs, symm)
-    mul!(mat, temp, vecs')
-    return mat
-end
-
-function spectral_outer!(
-    mat::AbstractMatrix{T},
-    vecs::Adjoint{T, Matrix{T}},
-    symm::Symmetric{T},
-    temp::Matrix{T},
-) where {T <: Real}
-    mul!(temp, symm, vecs')
-    mul!(mat, vecs, temp)
     return mat
 end
 
