@@ -12,6 +12,7 @@ module Models
 
 using DocStringExtensions
 using LinearAlgebra
+import SparseArrays: sparse
 import Hypatia.Cones
 
 """
@@ -22,8 +23,11 @@ Conic model corresponding to Hypatia's primal general conic form.
     $(FUNCTIONNAME){T}(c, A, b, G, h, cones; obj_offset = zero(T))
 
 `c`, `b` and `h` can be any real vectors. `A` and `G` can be matrices, `UniformScaling`s
-such as `-I`, or linear operators such as those from LinearMaps.jl. The default system
-solver converts both to dense matrices.
+such as `-I`, or linear operators such as those from LinearMaps.jl, which must have a `size`
+method. The default system solver converts both to dense matrices.
+
+Sizes that do not match throw a `DimensionMismatch`. NaN or infinite entries make a solve
+stop with the status `NonfiniteData`, except in linear operators that are not converted.
 """
 mutable struct Model{T <: Real}
     n::Int
@@ -53,6 +57,8 @@ mutable struct Model{T <: Real}
         model.n = length(c)
         model.p = length(b)
         model.q = length(h)
+        check_size(A, "A", model.p, "b", model.n)
+        check_size(G, "G", model.q, "h", model.n)
         model.obj_offset = obj_offset
         model.c = c
         model.A = A
@@ -65,6 +71,20 @@ mutable struct Model{T <: Real}
 
         return model
     end
+end
+
+# check that A (or G) has a row for each entry of b (or h) and a column for each entry of c
+function check_size(M, M_name::String, num_rows::Int, rhs_name::String, num_cols::Int)
+    M_size = (M isa UniformScaling ? (num_cols, num_cols) : size(M))
+    if M_size != (num_rows, num_cols)
+        throw(
+            DimensionMismatch(
+                "`$M_name` has size $M_size but `$rhs_name` has length $num_rows and `c` " *
+                "has length $num_cols",
+            ),
+        )
+    end
+    return
 end
 
 # cones store the state of their oracles, so each block needs its own cone object
@@ -81,7 +101,13 @@ function build_cone_idxs(q::Int, cones::Vector{Cones.Cone{T}}) where {T <: Real}
         cone_idxs[k] = (prev_idx + 1):(prev_idx + dim)
         prev_idx += dim
     end
-    @assert q == prev_idx
+    if q != prev_idx
+        throw(
+            DimensionMismatch(
+                "the dimensions of the cones sum to $prev_idx but `h` has length $q",
+            ),
+        )
+    end
     return cone_idxs
 end
 
@@ -103,7 +129,6 @@ end
 # operators to dense matrices if use_dense
 function convert_operators!(model::Model{T}, use_dense::Bool) where {T <: Real}
     function to_matrix(M::UniformScaling{S}, num_rows::Int) where {S}
-        @assert num_rows == model.n
         # keep a wider type than T, since rescaling may make the entries representable
         return Diagonal(fill(promote_type(T, S)(M.λ), num_rows))
     end
@@ -123,5 +148,18 @@ function convert_matrices!(model::Model{T}, use_dense::Bool) where {T <: Real}
     model.G = convert_matrix(model.G)
     return model
 end
+
+# names of the data with NaN or infinite entries
+function nonfinite_data(model::Model)
+    names = (:c, :A, :b, :G, :h, :obj_offset)
+    return filter(name -> !all_finite(getfield(model, name)), names)
+end
+
+all_finite(x::Union{Real, AbstractArray}) = all(isfinite, x)
+# for these types `all` also visits the zeros that are not stored
+function all_finite(M::Union{Diagonal, Bidiagonal, Tridiagonal, SymTridiagonal})
+    return all_finite(sparse(M))
+end
+all_finite(M) = true # the entries of a linear operator are not known
 
 end

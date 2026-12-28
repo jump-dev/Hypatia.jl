@@ -52,6 +52,8 @@ Solvers.get_x(solver)
 `Solvers.has_result(solver)` is `true` if there is a solution or certificate for the current model, which may be inaccurate, depending on the status.
 Otherwise, for example after inconsistent equality constraints or after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
 
+The status `NonfiniteData`, which is `INVALID_MODEL` in MathOptInterface, means that the data have entries that are `NaN`, infinite, or too large for the number type of the solver.
+
 ## MathOptInterface and JuMP
 
 ```@meta

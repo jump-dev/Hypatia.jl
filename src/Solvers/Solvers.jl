@@ -44,6 +44,7 @@ include("point.jl")
     Loaded
     Modified
     SolveCalled
+    NonfiniteData
     PrimalInconsistent
     DualInconsistent
     Optimal
@@ -504,7 +505,7 @@ function solve(solver::Solver{T}) where {T <: Real}
     end
 
     stop_status = solver.status
-    if !in(stop_status, (PrimalInconsistent, DualInconsistent))
+    if stop_status == SolveCalled
         initialize_point(solver)
         setup_stepping(solver)
         solver.verbose && print_header(solver.stepper, solver)
@@ -553,6 +554,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     Models.convert_operators!(model, use_dense_model) # only matrices are rescaled
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_matrices!(model, use_dense_model)
+    check_finite(solver) || return
 
     # do not keep data from an earlier setup
     solver.Ap_fact = solver.AG_fact = solver.reduction = nothing
@@ -592,11 +594,21 @@ function setup_modified(solver::Solver{T}) where {T <: Real}
         model.b ./= solver.b_scale
         model.h ./= solver.h_scale
     end
+    check_finite(solver) || return
 
     setup_point(solver, false)
 
     set_point_sub_rhs(solver.syssolver, solver.model)
     return
+end
+
+# set the status and return false if any data are NaN or infinite
+function check_finite(solver::Solver)
+    names = Models.nonfinite_data(solver.model)
+    isempty(names) && return true
+    solver.verbose && println("NaN or infinite entries in ", join(names, ", "))
+    solver.status = NonfiniteData
+    return false
 end
 
 # find the initial point, first preprocessing the equalities if the setup is not reused

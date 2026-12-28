@@ -497,6 +497,116 @@ end
         end
     end
 
+    @testset "sizes of the data" begin
+        T = Float64
+        cones = Cone{T}[Cones.Nonnegative{T}(1), Cones.EpiNormEucl{T}(2)]
+        (c, A, b, G, h) = (ones(T, 2), ones(T, 1, 2), T[1], ones(T, 3, 2), ones(T, 3))
+        for (data, message) in (
+            ((c, A', b, G, h), "`A` has size (2, 1) but `b` has length 1 and `c` has"),
+            ((c, I, b, G, h), "`A` has size (2, 2) but `b` has length 1 and `c` has"),
+            ((c, A, b, sparse(G'), h), "`G` has size (2, 3) but `h` has length 3"),
+            ((c, A, b, -I, h), "`G` has size (2, 2) but `h` has length 3"),
+            ((c, A, b, ones(T, 4, 2), ones(T, 4)), "cones sum to 3 but `h` has length 4"),
+        )
+            err = @test_throws DimensionMismatch Hypatia.Models.Model{T}(data..., cones)
+            @test occursin(message, err.value.msg)
+        end
+    end
+
+    @testset "NaN or infinite entries of banded matrices, $T" for T in all_reals
+        for x in T[2, NaN, Inf], (i, j) in ((1, 1), (1, 2), (3, 3))
+            M = T[1 2 0; 2 3 4; 0 4 5]
+            M[i, j] = M[j, i] = x
+            for banded in (
+                Diagonal(M),
+                Bidiagonal(M, :U),
+                Bidiagonal(M, :L),
+                Tridiagonal(M),
+                SymTridiagonal(diag(M), diag(M, 1)),
+            )
+                @test Hypatia.Models.all_finite(banded) == all(isfinite, Matrix(banded))
+            end
+        end
+    end
+
+    @testset "NaN or infinite data, $T" for T in all_reals
+        # minimize x₁ + 2x₂ subject to x₁ + x₂ = 1 and x ≥ 0
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        data = (; c = T[1, 2], A = T[1 1], b = T[1], G = T[-1 0; 0 -1], h = T[0, 0])
+        function load_model(options; obj_offset = zero(T), new_data...)
+            (; c, A, b, G, h) = merge(data, new_data)
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones; obj_offset)
+            solver = Solvers.Solver{T}(; verbose = false, options...)
+            Solvers.load(solver, model)
+            return solver
+        end
+        # `names` are the data with NaN or infinite entries after the setup
+        function test_solve(solver, names)
+            Solvers.solve(solver)
+            is_good = isempty(names)
+            status = (is_good ? Solvers.Optimal : Solvers.NonfiniteData)
+            @test Solvers.get_status(solver) == status
+            @test Hypatia.Models.nonfinite_data(solver.model) == names
+            @test Solvers.has_result(solver) == is_good
+            return
+        end
+
+        sparse_options = (;
+            use_dense_model = false,
+            reduce = false,
+            syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
+        )
+        for options in ((;), (; rescale = false), sparse_options),
+            x in T[NaN, Inf, -Inf],
+            new_data in (
+                (; c = T[1, x]),
+                (; b = T[x]),
+                (; h = T[x, 0]),
+                (; obj_offset = x),
+                (; A = T[1 x]),
+                (; A = sparse(T[1 x])),
+                (; A = T[1, x]'),
+                (; G = T[-1 0; x -1]),
+                (; G = sparse(T[-1 0; x -1])'),
+                (; G = Diagonal(T[-1, x])),
+                (; G = x * I),
+                (; c = T[x, 1], G = T[-1 0; x -1]),
+            )
+
+            test_solve(load_model(options; new_data...), keys(new_data))
+        end
+
+        # linear operators that are converted to matrices
+        test_solve(load_model((;); A = LinearMaps.LinearMap(T[NaN 1])), (:A,))
+        test_solve(load_model((;); G = LinearMaps.LinearMap(T[-1 0; Inf -1])), (:G,))
+
+        # entries that are too large for T, unless rescaling makes them small enough
+        M = 2 * big(floatmax(T)) # infinite if T is BigFloat, which has no wider type
+        for new_data in (T == BigFloat ? () : ((; A = [M M]), (; G = -M * I)))
+            test_solve(load_model((; rescale = false); new_data...), keys(new_data))
+            square_data = map(X -> M * X, new_data)
+            test_solve(load_model((;); square_data...), keys(new_data))
+        end
+
+        # modified data, which can become too large when they are rescaled
+        small = (; c = T[1, 1e-4], A = T[1 1e-4], G = T[-1 0; 0 -1e-4])
+        solver = load_model((;); small...)
+        test_solve(solver, ())
+        for (modify, name, bad, good) in (
+            (Solvers.modify_c, :c, T[1, NaN], small.c),
+            (Solvers.modify_c, :c, T[1, floatmax(T)], small.c),
+            (Solvers.modify_b, :b, T[Inf], T[1]),
+            (Solvers.modify_h, :h, T[NaN, 0], T[0, 0]),
+            (Solvers.modify_obj_offset, :obj_offset, T(NaN), T(0)),
+        )
+            @test solver.reuse_setup
+            modify(solver, bad)
+            test_solve(solver, (name,))
+            modify(solver, good)
+            test_solve(solver, ())
+        end
+    end
+
     @testset "vectors of any real type" begin
         # minimize x₁ + 2x₂ + 3 subject to x₁ + x₂ = 1 and x ≥ 0
         T = Float64
