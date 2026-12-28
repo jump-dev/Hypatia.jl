@@ -818,8 +818,9 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
         # the objectives is (s'z - x'x_res - y'y_res - z'z_res) / tau^2, and the variables can
         # be large
         is_abs_opt = (m.gap <= near_factor * solver.tol_abs_opt)
+        obj_diff = abs(primal_obj_t - dual_obj_t)
         max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
-        is_rel_opt = (m.gap * tau <= near_factor * solver.tol_rel_opt * max_tau_obj)
+        is_rel_opt = (obj_diff <= near_factor * solver.tol_rel_opt * max_tau_obj)
         if is_abs_opt || is_rel_opt
             return (near ? NearOptimal : Optimal)
         end
