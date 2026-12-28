@@ -307,6 +307,8 @@ function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
     status = opt.solver.status
     if status in _unsolved_statuses
         return MOI.OPTIMIZE_NOT_CALLED
+    elseif status == Solvers.NonfiniteData
+        return MOI.INVALID_MODEL
     elseif status == Solvers.Optimal
         return MOI.OPTIMAL
     elseif status == Solvers.NearOptimal
@@ -381,10 +383,10 @@ end
 
 _sense_val(sense::MOI.OptimizationSense) = (sense == MOI.MAX_SENSE ? -1 : 1)
 
-# factor from the objective function to Hypatia's minimization objective, zero if the
-# sense says that there is no objective
+# factor from the objective function to Hypatia's minimization objective; if the sense says
+# that there is no objective, `false`, for which the product is zero even with NaN or Inf
 function _obj_factor(sense::MOI.OptimizationSense)
-    return (sense == MOI.FEASIBILITY_SENSE ? 0 : _sense_val(sense))
+    return (sense == MOI.FEASIBILITY_SENSE ? false : _sense_val(sense))
 end
 
 function MOI.get(opt::Optimizer, attr::MOI.ObjectiveValue)
