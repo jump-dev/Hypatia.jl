@@ -471,8 +471,8 @@ end
 
 # overwrites cone.vec1
 function update_use_hess_prod_slow(cone::Cone{T}) where {T <: Real}
-    # near the boundary the terms of the quadratic form dot(x, H, x) are so large that it is
-    # rounded to a coarse grid and can equal nu by chance, so use the product H * x
+    # near the boundary dot(x, H, x) is rounded more coarsely than H * x, so it equals nu by
+    # chance more often
     Hx = hess_prod!(cone.vec1, cone.point, cone)
     rel_viol = abs(1 - dot(cone.point, Hx) / get_nu(cone))
     # TODO tune

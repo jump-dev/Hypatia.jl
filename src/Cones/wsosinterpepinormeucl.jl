@@ -342,8 +342,8 @@ function partial_prod!(
         mul!(S_head, LUk, matLiP', true, true)
 
         if use_symm_prod
-            # S² is not an arrow, but of its blocks after the head only the sum S2_diag of
-            # those on the diagonal is needed, with S_diag² counted once
+            # S² is not an arrow, but only its head, its edge and the sum S2_diag of its other
+            # diagonal blocks are needed, where S_diag² counts once as explained below
             mul!(S2_head, S_head, S_head')
             mul!(S2_diag, S_diag, S_diag')
             for S_r in S_edge
