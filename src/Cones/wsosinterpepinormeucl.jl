@@ -43,20 +43,18 @@ mutable struct WSOSInterpEpiNormEucl{T <: Real} <: Cone{T}
     inv_hess::Symmetric{T, Matrix{T}}
     hess_fact_mat::Symmetric{T, Matrix{T}}
     hess_fact::Factorization{T}
+    use_hess_prod_slow::Bool
+    use_hess_prod_slow_updated::Bool
 
     mat::Vector{Matrix{T}}
     matfact::Vector{Cholesky{T, Matrix{T}}}
     ΛLi_Λ::Vector{Vector{Matrix{T}}}
     Λ11::Vector{Matrix{T}}
-    tempLL::Vector{Matrix{T}}
     tempLU::Vector{Matrix{T}}
     tempLU2::Vector{Matrix{T}}
-    tempLU_vec::Vector{Vector{Matrix{T}}}
-    tempLU_vec2::Vector{Vector{Matrix{T}}}
-    tempLU_vec3::Vector{Matrix{T}}
+    tempLU3::Vector{Matrix{T}}
     tempLL_vec::Vector{Vector{Matrix{T}}}
-    tempLL_vec2::Vector{Matrix{T}}
-    tempLRUR::Vector{Matrix{T}}
+    tempLL_vec2::Vector{Vector{Matrix{T}}}
     tempUU::Matrix{T}
     ΛLiPs_edge::Vector{Vector{Matrix{T}}}
     PΛiP_head::Matrix{T}
@@ -98,15 +96,11 @@ function setup_extra_data!(cone::WSOSInterpEpiNormEucl{T}) where {T <: Real}
     cone.matfact = Vector{Cholesky{T, Matrix{T}}}(undef, K)
     cone.ΛLi_Λ = [[zeros(T, L, L) for _ in 1:(R - 1)] for L in Ls]
     cone.Λ11 = [zeros(T, L, L) for L in Ls]
-    cone.tempLL = [zeros(T, L, L) for L in Ls]
     cone.tempLU = [zeros(T, L, U) for L in Ls]
     cone.tempLU2 = [zeros(T, L, U) for L in Ls]
-    cone.tempLU_vec = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.tempLU_vec2 = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
-    cone.tempLU_vec3 = [zeros(T, L, U * R) for L in Ls]
+    cone.tempLU3 = [zeros(T, L, U) for L in Ls]
     cone.tempLL_vec = [[zeros(T, L, L) for _ in 1:(R - 1)] for L in Ls]
-    cone.tempLL_vec2 = [zeros(R * L, L) for L in Ls]
-    cone.tempLRUR = [zeros(T, L * R, U * R) for L in Ls]
+    cone.tempLL_vec2 = [[zeros(T, L, L) for _ in 1:5] for L in Ls]
     cone.tempUU = zeros(T, U, U)
     cone.ΛLiPs_edge = [[zeros(T, L, U) for _ in 1:(R - 1)] for L in Ls]
     cone.matLiP = [zeros(T, L, U) for L in Ls]
@@ -293,107 +287,100 @@ function update_hess(cone::WSOSInterpEpiNormEucl)
     return cone.hess
 end
 
+function hess_prod_slow!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::WSOSInterpEpiNormEucl,
+)
+    cone.use_hess_prod_slow_updated || update_use_hess_prod_slow(cone)
+    cone.use_hess_prod_slow || return hess_prod!(prod, arr, cone)
+    return partial_prod!(prod, arr, false, cone)
+end
+
 function dder3(cone::WSOSInterpEpiNormEucl, dir::AbstractVector)
+    return partial_prod!(cone.dder3, dir, true, cone)
+end
+
+# diagonals of the blocks of ΛLiP' * S * ΛLiP, or of ΛLiP' * S² * ΛLiP if use_symm_prod, where
+# S = ΛLiP * D * ΛLiP', ΛLiP is half an arrow and D is the arrow of a column of arr
+function partial_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    use_symm_prod::Bool,
+    cone::WSOSInterpEpiNormEucl,
+)
     @assert cone.grad_updated
-    dder3 = cone.dder3
-    dder3 .= 0
-    R = cone.R
+    prod .= 0
     U = cone.U
+    R = cone.R
 
-    @inbounds for k in eachindex(cone.Ps)
-        Pk = cone.Ps[k]
+    @inbounds @views for k in eachindex(cone.Ps), j in 1:size(arr, 2)
         LUk = cone.tempLU[k]
-        LLk = cone.tempLL[k]
-        ΛFLPk = cone.Λ11LiP[k]
-
-        @views mul!(LUk, ΛFLPk, Diagonal(dir[1:U]))
-        mul!(LLk, LUk, ΛFLPk')
-        mul!(LUk, Hermitian(LLk), ΛFLPk)
-        @views for u in 1:U
-            dder3[u] += sum(abs2, LUk[:, u])
-        end
-    end
-    @. @views dder3[1:U] *= 2 - R
-
-    @inbounds for k in eachindex(cone.Ps)
-        L = size(cone.Ps[k], 2)
-        ΛLiP_edge = cone.ΛLiPs_edge[k]
-        matLiP = cone.matLiP[k]
+        LUk2 = cone.tempLU2[k]
+        LUk3 = cone.tempLU3[k]
         Λ11LiP = cone.Λ11LiP[k]
-        scaled_row = cone.tempLU_vec[k]
-        scaled_col = cone.tempLU_vec2[k]
-        ΛLiP_edge_ctgs = cone.tempLU_vec3[k]
-        ΛLiP_D_ΛLiPt_row = cone.tempLL_vec[k]
-        ΛLiP_D_ΛLiPt_col = cone.tempLL_vec2[k]
-        ΛLiP_D_ΛLiPt_diag = cone.tempLL[k]
-        dder3_half = cone.tempLRUR[k]
-        dder3_half .= 0
+        matLiP = cone.matLiP[k]
+        ΛLiP_edge = cone.ΛLiPs_edge[k]
+        (S_head, S_diag, S2_head, S2_diag, S2_edge) = cone.tempLL_vec2[k]
+        S_edge = cone.tempLL_vec[k]
+        arr_1 = arr[1:U, j]
+        prod_1 = prod[1:U, j]
 
-        # get ΛLiP * D * PΛiP where D is diagonalized dir scattered in an arrow
-        # and ΛLiP is half an arrow
-        # ΛLiP * D is an arrow matrix but row edge doesn't equal column edge
-        @views scaled_diag = mul!(cone.tempLU[k], Λ11LiP, Diagonal(dir[1:U]))
-        @views scaled_pt = mul!(cone.tempLU2[k], matLiP, Diagonal(dir[1:U]))
-        @views for r in 2:R
-            mul!(scaled_pt, ΛLiP_edge[r - 1], Diagonal(dir[block_idxs(U, r)]), true, true)
-            mul!(scaled_row[r - 1], matLiP, Diagonal(dir[block_idxs(U, r)]))
-            mul!(scaled_row[r - 1], ΛLiP_edge[r - 1], Diagonal(dir[1:U]), true, true)
-            mul!(scaled_col[r - 1], Λ11LiP, Diagonal(dir[block_idxs(U, r)]))
+        # S is an arrow with equal blocks S_diag on the diagonal after the head
+        mul!(LUk, Λ11LiP, Diagonal(arr_1))
+        mul!(S_diag, LUk, Λ11LiP')
+        mul!(LUk, matLiP, Diagonal(arr_1))
+        S_head .= 0
+        for r in 1:(R - 1)
+            arr_r = arr[block_idxs(U, r + 1), j]
+            mul!(LUk, ΛLiP_edge[r], Diagonal(arr_r), true, true)
+            mul!(LUk2, matLiP, Diagonal(arr_r))
+            mul!(LUk2, ΛLiP_edge[r], Diagonal(arr_1), true, true)
+            mul!(S_head, LUk2, ΛLiP_edge[r]', true, true)
+            mul!(S_edge[r], LUk2, Λ11LiP')
+        end
+        mul!(S_head, LUk, matLiP', true, true)
+
+        if use_symm_prod
+            # S² is not an arrow, but of its blocks after the head only the sum S2_diag of
+            # those on the diagonal is needed, with S_diag² counted once
+            mul!(S2_head, S_head, S_head')
+            mul!(S2_diag, S_diag, S_diag')
+            for S_r in S_edge
+                mul!(S2_head, S_r, S_r', true, true)
+                mul!(S2_diag, S_r', S_r, true, true)
+                mul!(S2_edge, S_head, S_r)
+                mul!(S2_edge, S_r, S_diag, true, true)
+                copyto!(S_r, S2_edge)
+            end
+            (S_head, S_diag) = (S2_head, S2_diag)
         end
 
-        # ΛLiP is half an arrow, multiplying arrow by its transpose gives arrow
-        @views mul!(ΛLiP_D_ΛLiPt_col[1:L, :], scaled_pt, matLiP')
-        @views for r in 2:R
-            mul!(ΛLiP_D_ΛLiPt_col[1:L, :], scaled_row[r - 1], ΛLiP_edge[r - 1]', true, true)
-            mul!(ΛLiP_D_ΛLiPt_row[r - 1], scaled_row[r - 1], Λ11LiP')
-            mul!(ΛLiP_D_ΛLiPt_col[block_idxs(L, r), :], scaled_col[r - 1], matLiP')
-            mul!(
-                ΛLiP_D_ΛLiPt_col[block_idxs(L, r), :],
-                scaled_diag,
-                ΛLiP_edge[r - 1]',
-                true,
-                true,
-            )
+        # the barrier has only one of the R - 1 terms logdet(Λ11) of the arrow, so S_diag
+        # counts once
+        mul!(LUk, Hermitian(S_diag), Λ11LiP)
+        for u in 1:U
+            prod_1[u] += dot(Λ11LiP[:, u], LUk[:, u])
         end
-        mul!(ΛLiP_D_ΛLiPt_diag, scaled_diag, Λ11LiP')
-
-        # TODO check that this is worthwhile
-        @. @views ΛLiP_edge_ctgs[:, 1:U] = matLiP
-        for r in 2:R
-            @. @views ΛLiP_edge_ctgs[:, block_idxs(U, r)] = ΛLiP_edge[r - 1]
+        mul!(LUk, Hermitian(S_head), matLiP)
+        for u in 1:U
+            prod_1[u] += dot(matLiP[:, u], LUk[:, u])
         end
-
-        # multiply by ΛLiP
-        mul!(dder3_half, ΛLiP_D_ΛLiPt_col, ΛLiP_edge_ctgs)
-        @views for r in 2:R
-            mul!(
-                dder3_half[1:L, block_idxs(U, r)],
-                ΛLiP_D_ΛLiPt_row[r - 1],
-                Λ11LiP,
-                true,
-                true,
-            )
-            mul!(
-                dder3_half[block_idxs(L, r), block_idxs(U, r)],
-                ΛLiP_D_ΛLiPt_diag,
-                Λ11LiP,
-                true,
-                true,
-            )
-        end
-
-        @views for u in 1:U
-            dder3[u] += sum(abs2, dder3_half[:, u])
-            idx = U + u
-            for r in 2:R
-                dder3[idx] += 2 * dot(dder3_half[:, idx], dder3_half[:, u])
-                dder3[u] += sum(abs2, dder3_half[:, idx])
-                idx += U
+        for r in 1:(R - 1)
+            prod_r = prod[block_idxs(U, r + 1), j]
+            edge_r = ΛLiP_edge[r]
+            mul!(LUk2, Hermitian(S_head), edge_r)
+            mul!(LUk3, S_edge[r], Λ11LiP)
+            for u in 1:U
+                prod_1[u] +=
+                    dot(edge_r[:, u], LUk2[:, u]) + 2 * dot(edge_r[:, u], LUk3[:, u])
+                prod_r[u] +=
+                    2 * (dot(edge_r[:, u], LUk[:, u]) + dot(matLiP[:, u], LUk3[:, u]))
             end
         end
     end
 
-    return dder3
+    return prod
 end
 
 function pretty_name(cone::WSOSInterpEpiNormEucl)

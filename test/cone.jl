@@ -557,10 +557,6 @@ function local_norm_errors(
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
     Cones.grad(cone)
-    if hasproperty(cone, :use_hess_prod_slow)
-        Cones.update_use_hess_prod_slow(cone)
-        cone.use_hess_prod_slow = true
-    end
     x = big.(point)
     # chunk size 1 compiles much faster than the default in BigFloat
     chunk = ForwardDiff.Chunk{1}()
@@ -585,6 +581,33 @@ function local_norm_errors(
         inv_hess = Float64(inv_hess_err),
         dder3 = Float64(dder3_err),
     )
+end
+
+# hess_prod_slow! and dder3 at points of relative distance 1e-8 to the boundary, on random
+# rays from the initial point
+function test_hess_prod_slow(cone::Cones.Cone{T}, barrier::Function) where {T}
+    Cones.setup_data!(cone)
+    init = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+    function is_feas_step(step, dir)
+        Cones.reset_data(cone)
+        Cones.load_point(cone, init + step * dir)
+        return Cones.is_feas(cone)
+    end
+    for _ in 1:5
+        dir = normalize(randn(T, length(init)))
+        (lo, hi) = (zero(T), T(1000))
+        # the cone contains no line, so if this ray does not leave it, the opposite ray does
+        is_feas_step(hi, dir) && (dir = -dir)
+        # bisect for the feasible steps
+        while hi - lo > eps(T) * hi
+            mid = (lo + hi) / 2
+            is_feas_step(mid, dir) ? (lo = mid) : (hi = mid)
+        end
+        errors = local_norm_errors(cone, barrier, init + (1 - T(1e-8)) * lo * dir)
+        @test errors.hess < 1e-6
+        @test errors.dder3 < 1e-6
+    end
+    return
 end
 
 # load x into cone, checking that it is feasible and that the root oracles are used, even
@@ -1098,6 +1121,7 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
     Ps = rand_herms(2, 2, R)
     barrier(s, As) = -logdet_pd(Hermitian(sum(s[i] * As[i] for i in eachindex(s)), :U))
     test_barrier(C(Ps), s -> barrier(s, Ps))
+    test_hess_prod_slow(C(Ps), s -> barrier(s, Ps))
     # near the boundary, where the matrix I + As[2] has eigenvalues 1e-10, 2e-10, 1 and 2
     dim = Cones.svec_length(R, 4) - 1
     As = rand_herms(4, dim, R)
@@ -2508,7 +2532,8 @@ end
 function test_barrier(C::Type{Cones.WSOSInterpNonnegative{T, R}}) where {T, R}
     (d, Ps) = rand_interp(2, 1, R)
     barrier(s) = -sum(logdet_pd(Hermitian(P' * Diagonal(s) * P)) for P in Ps)
-    return test_barrier(C(d, Ps), barrier)
+    test_barrier(C(d, Ps), barrier)
+    return test_hess_prod_slow(C(d, Ps), barrier)
 end
 
 function show_time_alloc(C::Type{Cones.WSOSInterpNonnegative{T, R}}) where {T, R}
@@ -2543,7 +2568,8 @@ function test_barrier(C::Type{Cones.WSOSInterpPosSemidefTri{T}}) where {T}
         end
         return sum(ldΛP, Ps)
     end
-    return test_barrier(C(ds, d, Ps), barrier)
+    test_barrier(C(ds, d, Ps), barrier)
+    return test_hess_prod_slow(C(ds, d, Ps), barrier)
 end
 
 function show_time_alloc(C::Type{Cones.WSOSInterpPosSemidefTri{T}}) where {T}
@@ -2575,7 +2601,8 @@ function test_barrier(C::Type{Cones.WSOSInterpEpiNormEucl{T}}) where {T}
         end
         return sum(ldΛP, Ps)
     end
-    return test_barrier(C(1 + ds, d, Ps), barrier)
+    test_barrier(C(1 + ds, d, Ps), barrier)
+    return test_hess_prod_slow(C(1 + ds, d, Ps), barrier)
 end
 
 function show_time_alloc(C::Type{Cones.WSOSInterpEpiNormEucl{T}}) where {T}
@@ -2641,7 +2668,8 @@ function test_barrier(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}
         end
         return sum(ldΛP, Ps)
     end
-    return test_barrier(C(1 + ds, d, Ps), barrier)
+    test_barrier(C(1 + ds, d, Ps), barrier)
+    return test_hess_prod_slow(C(1 + ds, d, Ps), barrier)
 end
 
 function show_time_alloc(C::Type{Cones.WSOSInterpEpiNormOne{T}}) where {T}

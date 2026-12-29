@@ -99,18 +99,6 @@ function check_pattern(side::Int, row_idxs::Vector{Int}, col_idxs::Vector{Int})
     return
 end
 
-function reset_data(cone::PosSemidefTriSparse)
-    return (
-        cone.feas_updated =
-            cone.grad_updated =
-                cone.hess_updated =
-                    cone.inv_hess_updated =
-                        cone.hess_fact_updated =
-                            cone.use_hess_prod_slow =
-                                cone.use_hess_prod_slow_updated = false
-    )
-end
-
 get_nu(cone::PosSemidefTriSparse) = cone.side
 
 function set_initial_point!(arr::AbstractVector, cone::PosSemidefTriSparse)
