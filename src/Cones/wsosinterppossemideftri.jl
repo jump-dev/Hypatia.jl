@@ -80,18 +80,6 @@ mutable struct WSOSInterpPosSemidefTri{T <: Real} <: Cone{T}
     end
 end
 
-function reset_data(cone::WSOSInterpPosSemidefTri)
-    return (
-        cone.feas_updated =
-            cone.grad_updated =
-                cone.hess_updated =
-                    cone.inv_hess_updated =
-                        cone.hess_fact_updated =
-                            cone.use_hess_prod_slow =
-                                cone.use_hess_prod_slow_updated = false
-    )
-end
-
 function setup_extra_data!(cone::WSOSInterpPosSemidefTri{T}) where {T <: Real}
     U = cone.U
     R = cone.R
