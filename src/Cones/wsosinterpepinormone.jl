@@ -39,6 +39,8 @@ mutable struct WSOSInterpEpiNormOne{T <: Real} <: Cone{T}
     inv_hess_updated::Bool
     hess_prod_updated::Bool
     inv_hess_prod_updated::Bool
+    use_hess_prod_slow::Bool
+    use_hess_prod_slow_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
@@ -120,7 +122,9 @@ function reset_data(cone::WSOSInterpEpiNormOne)
             cone.grad_updated =
                 cone.hess_updated =
                     cone.inv_hess_updated =
-                        cone.hess_prod_updated = cone.inv_hess_prod_updated = false
+                        cone.hess_prod_updated =
+                            cone.inv_hess_prod_updated =
+                                cone.use_hess_prod_slow_updated = false
     )
 end
 
@@ -400,37 +404,57 @@ function inv_sqrt_hess_prod!(
     return prod
 end
 
+function hess_prod_slow!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    cone::WSOSInterpEpiNormOne,
+)
+    cone.use_hess_prod_slow_updated || update_use_hess_prod_slow(cone)
+    cone.use_hess_prod_slow || return hess_prod!(prod, arr, cone)
+    return partial_prod!(prod, arr, false, cone)
+end
+
 function dder3(cone::WSOSInterpEpiNormOne, dir::AbstractVector)
+    return partial_prod!(cone.dder3, dir, true, cone)
+end
+
+function partial_prod!(
+    prod::AbstractVecOrMat,
+    arr::AbstractVecOrMat,
+    use_symm_prod::Bool,
+    cone::WSOSInterpEpiNormOne,
+)
     @assert cone.grad_updated
+    prod .= 0
     U = cone.U
     R = cone.R
-    dir_s = cone.tempU
-    dder3 = cone.dder3
-    dder3 .= 0
-    @views dir_1 = dir[1:U]
+    arr_s = cone.tempU
 
-    @inbounds for k in eachindex(cone.Ps)
+    @inbounds @views for k in eachindex(cone.Ps), col in 1:size(arr, 2)
         LUk = cone.tempLU[k]
         LLk = cone.tempLL[k]
         ΛLiP = cone.ΛLiP[k]
+        arr_1 = arr[1:U, col]
 
-        partial_lambda!(LUk, dir_1, LLk, ΛLiP[1])
-        @views for u in 1:U
-            dder3[u] -= (R - 2) * sum(abs2, LUk[:, u])
+        partial_lambda!(LUk, arr_1, LLk, ΛLiP[1])
+        left_prod = (use_symm_prod ? LUk : ΛLiP[1])
+        for u in 1:U
+            prod[u, col] -= (R - 2) * dot(left_prod[:, u], LUk[:, u])
         end
 
         for r in 2:R, (j, s) in signed_sums(r)
-            @views @. dir_s = dir_1 + s * dir[block_idxs(U, r)]
-            partial_lambda!(LUk, dir_s, LLk, ΛLiP[j])
-            @views for u in 1:U
-                d = sum(abs2, LUk[:, u])
-                dder3[u] += d
-                dder3[(r - 1) * U + u] += s * d
+            @. arr_s = arr_1 + s * arr[block_idxs(U, r), col]
+            partial_lambda!(LUk, arr_s, LLk, ΛLiP[j])
+            left_prod = (use_symm_prod ? LUk : ΛLiP[j])
+            for u in 1:U
+                d = dot(left_prod[:, u], LUk[:, u])
+                prod[u, col] += d
+                prod[(r - 1) * U + u, col] += s * d
             end
         end
     end
 
-    return dder3
+    return prod
 end
 
 function pretty_name(cone::WSOSInterpEpiNormOne)

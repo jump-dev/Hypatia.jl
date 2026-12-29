@@ -87,18 +87,6 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     end
 end
 
-function reset_data(cone::LinMatrixIneq)
-    return (
-        cone.feas_updated =
-            cone.grad_updated =
-                cone.hess_updated =
-                    cone.inv_hess_updated =
-                        cone.hess_fact_updated =
-                            cone.use_hess_prod_slow =
-                                cone.use_hess_prod_slow_updated = false
-    )
-end
-
 get_nu(cone::LinMatrixIneq) = cone.side
 
 function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
