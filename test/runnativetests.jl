@@ -959,6 +959,71 @@ end
         end
     end
 
+    @testset "objective values wrong by the same amount, $T" for T in all_reals
+        # minimize c x subject to x >= h: with rescaling, the initial point is x = h + 1 / delta
+        # and z = delta, so s'z = 1, but the objective values c x and h z are both too large by
+        # about 1 and agree up to delta, because the small residual z - c is multiplied by x
+        delta = eps(T)^T(0.3)
+        c = delta * (1 - delta)
+        h = inv(delta)^2
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}([c], zeros(T, 0, 1), T[], T[-1;;], [-h], cones)
+        for syssolver in (
+            Solvers.QRCholDenseSystemSolver{T}(),
+            Solvers.SymIndefDenseSystemSolver{T}(),
+            Solvers.NaiveElimDenseSystemSolver{T}(),
+            Solvers.NaiveDenseSystemSolver{T}(),
+        )
+            solver = Solvers.Solver{T}(; verbose = false, rescale = true, syssolver)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_num_iters(solver) > 0 # not the initial point
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ c * h rtol = 2 * solver.tol_rel_opt
+            @test Solvers.get_dual_obj(solver) ≈ c * h rtol = 2 * solver.tol_rel_opt
+        end
+    end
+
+    @testset "Optimal at a given point, $T" for T in all_reals
+        # one variable, one equality and one inequality, with the data and the point set below
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(T[1], T[1;;], T[1], T[-1;;], T[0], cones)
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        options = (; preprocess = false, rescale = false, iter_limit = 0, syssolver)
+        solver = Solvers.Solver{T}(; verbose = false, options...)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        function is_optimal(c, A, b, G, h, point)
+            m = solver.model
+            (m.c[1], m.A[1], m.b[1], m.G[1], m.h[1]) = (c, A, b, G, h)
+            solver.point.vec .= point
+            Solvers.calc_measures(solver, map(v -> inv(1 + abs(v)), (c, b, h)))
+            return Solvers.convergence_status(solver) == Solvers.Optimal
+        end
+        tol = solver.tol_rel_opt
+
+        # at x = y = z = 1, both objective values are 1 and s'z is 0.3 tolerances; for the nearby
+        # model, the primal value is larger by dx, and the dual value by dy + dz
+        for (dx, dy, dz, optimal) in (
+            (1.2, 0.4, 0.5, false),
+            (-0.9, -0.6, -0.6, false),
+            (0.9, 0.5, 0.1, true),
+            (0.9, 0.1, 0.5, true),
+        )
+            (dx, dy, dz) = tol .* T.((dx, dy, dz))
+            half = T(0.5)
+            point = half * [1, 1, 1, 1, dx - dy - dz, 1] # x, y, z, tau, s, kappa
+            (A, G) = (-half - dy, -half - dx + dy)
+            @test is_optimal(one(T), A, -half, G, -half, point) == optimal
+        end
+
+        # the objective values c x / tau and -b y / tau overflow, and are opposite or equal
+        (x, c, tau) = (floatmax(T) / 4, tol / 4, tol / 32)
+        for y in (c, -c)
+            @test !is_optimal(c, tau, x, zero(T), zero(T), [x, y, 0, tau, 0, 1])
+        end
+    end
+
     @testset "singular Hessian of a cone, $T" for T in all_reals
         # the barriers depend only on sums of some variables, and the entries of the Hessians at
         # the initial points are powers of 4, for which the factorizations have no rounding

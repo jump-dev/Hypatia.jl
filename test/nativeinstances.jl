@@ -1510,8 +1510,10 @@ function matrixepipersquare3(T; options...)
         for use_dual in (false, true)
             cones = Cone{T}[Cones.MatrixEpiPerSquare{T, R}(Xn, Xm, use_dual = use_dual)]
             r = build_solve_check(c, A, b, G, h, cones, tol; options...)
-            # the perspective variable is zero, so there is no interior point
-            @test r.status in (Solvers.Optimal, Solvers.NearOptimal)
+            # the perspective variable is zero, so there is no interior point and the values may
+            # not reach the tolerances
+            @test r.status in (Solvers.Optimal, Solvers.NearOptimal, Solvers.SlowProgress)
+            @test Solvers.has_result(r.solver)
             @test norm(r.x) ≈ 0 atol = 2tol rtol = 2tol
         end
     end
@@ -1897,7 +1899,8 @@ function hyporootdettri3(T; options...)
         cones = Cone{T}[Cones.HypoRootdetTri{T, R}(dim)]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
-        @test r.status == Solvers.Optimal
+        # W is singular, so there is no interior point and tau can become very small
+        @test r.status in (Solvers.Optimal, Solvers.NearOptimal, Solvers.IllPosed)
         @test r.primal_obj ≈ 0 atol = tol rtol = tol
         @test r.x[1] ≈ zero(T) atol = tol rtol = tol
     end
