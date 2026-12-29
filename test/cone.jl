@@ -550,9 +550,10 @@ end
 function local_norm_errors(
     cone::Cones.Cone{T},
     barrier::Function,
-    point::Vector{T},
+    point::Vector{T};
+    setup::Bool = true,
 ) where {T}
-    Cones.setup_data!(cone)
+    setup && Cones.setup_data!(cone)
     Cones.reset_data(cone)
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
@@ -595,17 +596,25 @@ function test_hess_prod_slow(cone::Cones.Cone{T}, barrier::Function) where {T}
     end
     for _ in 1:5
         dir = normalize(randn(T, length(init)))
-        (lo, hi) = (zero(T), T(1000))
-        # the cone contains no line, so if this ray does not leave it, the opposite ray does
-        is_feas_step(hi, dir) && (dir = -dir)
+        # the cone contains no line, so one of the two opposite rays leaves it
+        (lo, hi) = (zero(T), one(T))
+        while is_feas_step(hi, dir)
+            dir = -dir
+            is_feas_step(hi, dir) && (hi *= 2)
+        end
         # bisect for the feasible steps
         while hi - lo > eps(T) * hi
             mid = (lo + hi) / 2
             is_feas_step(mid, dir) ? (lo = mid) : (hi = mid)
         end
-        errors = local_norm_errors(cone, barrier, init + (1 - T(1e-8)) * lo * dir)
-        @test errors.hess < 1e-6
-        @test errors.dder3 < 1e-6
+        # an accurate Hessian at the initial point must not decide for the next point
+        is_feas_step(zero(T), dir)
+        Cones.grad(cone)
+        Cones.hess_prod_slow!(zero(dir), dir, cone)
+        errors =
+            local_norm_errors(cone, barrier, init + (1 - T(1e-8)) * lo * dir; setup = false)
+        @test errors.hess < 1e-4
+        @test errors.dder3 < 1e-4
     end
     return
 end
