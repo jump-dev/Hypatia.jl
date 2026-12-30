@@ -840,6 +840,37 @@ end
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_x(solver) == x
         end
+
+        @testset "copy of a solver with a sparse factorization, $elim" for elim in (
+            :Naive,
+            :SymIndef,
+        )
+            # the factorization of a copy is not freed with the original
+            T = Float64
+            G = sparse(-one(T) * I, 3, 3)
+            cones = Cone{T}[Cones.Nonnegative{T}(3)]
+            model = Hypatia.Models.Model{T}(
+                ones(T, 3),
+                ones(T, 1, 3),
+                T[6],
+                G,
+                zeros(T, 3),
+                cones,
+            )
+            S = Solvers.BlockSystemSolver{T, getfield(Solvers, elim), Solvers.Sparse{T}}
+            solver = Solvers.Solver{T}(; verbose = false, syssolver = S())
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            solver2 = deepcopy(solver)
+            (cache, cache2) =
+                map(s -> s.syssolver.block_solver.fact_cache, (solver, solver2))
+            @test cache.analyzed && !cache2.analyzed
+            @test Solvers.get_x(solver2) == Solvers.get_x(solver)
+            Solvers.modify_c(solver2, T[1, 2, 3])
+            Solvers.solve(solver2)
+            @test Solvers.get_status(solver2) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver2) ≈ 6 atol = 1e-6
+        end
     end
 
     @testset "UniformScaling and LinearMap data" begin

@@ -186,5 +186,13 @@ symmetric
 helpers
 =#
 
-    free_memory(::Union{UMFPACKNonSymCache{Float64}, CHOLMODSymCache{Float64}}) = nothing
+    const SuiteSparseCache = Union{UMFPACKNonSymCache{Float64}, CHOLMODSymCache{Float64}}
+
+    free_memory(::SuiteSparseCache) = nothing
+
+    # a factorization has pointers to memory that is freed with it, so a copy of the cache gets its own
+    # factorization when it needs one
+    function Base.deepcopy_internal(cache::SuiteSparseCache, copies::IdDict)
+        return get!(() -> typeof(cache)(), copies, cache)
+    end
 end # @static if USE_GPL_LIBS
