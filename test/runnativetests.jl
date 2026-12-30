@@ -1179,8 +1179,8 @@ end
         # zero vectors prove nothing
         @test get_statuses(data, (0, 0, 0, 0), tau, kap) == (nothing, nothing)
         # neither does a certificate that lies only on a zero row of G
-        data = ([1], zeros(0, 1), [], [0; -1;;], [0, 1])
-        @test get_statuses(data, (0, [], [1, 0], 0), tau, kap) == (nothing, nothing)
+        data = ([1], zeros(0, 1), zeros(0), [0; -1;;], [0, 1])
+        @test get_statuses(data, (0, zeros(0), [1, 0], 0), tau, kap) == (nothing, nothing)
 
         # the tests do not become stricter with the number of rows and columns
         n = 100
