@@ -1748,9 +1748,11 @@ end
             dir = solver.stepper.dir
             fill!(dir.vec, NaN)
             Solvers.solve_system(syssolver, solver, dir, rhs)
-            # the entries of the direction are large for a small mu
+            # rounding errors are multiplied by the Hessians or their inverses
+            hess = [Matrix(Cones.hess(cone)) for cone in solver.model.cones]
+            scale = maximum(H -> max(1, norm(H), norm(inv(H))), hess)
             res = Solvers.apply_lhs(solver.stepper, solver).vec - rhs.vec
-            @test norm(res) <= 1000 * eps(T) * norm(dir.vec)
+            @test norm(res) <= 10 * eps(T) * scale * norm(dir.vec)
         end
 
         cones = Cone{T}[
