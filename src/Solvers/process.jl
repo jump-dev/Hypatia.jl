@@ -19,8 +19,8 @@ end
 
 Base.size(Q::RowPermutedQ) = size(Q.Q)
 
-function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVector)
-    x[Q.prow] = lmul!(Q.Q, copy(x))
+function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVecOrMat)
+    x[Q.prow, :] = lmul!(Q.Q, copy(x))
     return x
 end
 
@@ -56,6 +56,7 @@ function independent_qr(qr_fact::Factorization{T}, rank::Integer) where {T <: Re
     R = UpperTriangular(qr_fact.R[1:rank, 1:rank])
     return (IndependentQR{T}(Q, R), col_piv[1:rank])
 end
+independent_qr(F::IndependentQR, rank::Integer) = (F, 1:rank)
 
 # least squares solution
 function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
