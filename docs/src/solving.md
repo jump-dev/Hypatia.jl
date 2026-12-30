@@ -60,7 +60,7 @@ The close model may have no optimal solution, or different primal and dual optim
 The result is this proof, with the rescaling and preprocessing undone, and not a solution, as for an infeasible model.
 These statuses are not used if the solver keeps `A` or `G` as a linear operator.
 In MathOptInterface, the termination status is `OTHER_LIMIT`, and the dual or the primal status is `REDUCTION_CERTIFICATE`, or `NEARLY_REDUCTION_CERTIFICATE` for a near status.
-There, the value of a constraint can include its constant, so check the proof with the values of the variables.
+There, with `DualIllPosed`, the value of a constraint can include its constant, so check the proof with the values of the variables.
 
 The status `NonfiniteData`, which is `INVALID_MODEL` in MathOptInterface, means that the data have entries that are `NaN`, infinite, or too large for the number type of the solver.
 

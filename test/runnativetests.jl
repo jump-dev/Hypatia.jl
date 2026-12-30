@@ -1103,6 +1103,31 @@ end
         @test Solvers.get_primal_obj(solver) ≈ -256 rtol = 2 * solver.tol_rel_opt
     end
 
+    @testset "no claim without finite values" begin
+        # minimize -10 x₃ subject to 10 x₁ = 0, v x₁ ≤ x₂, x₂ ≤ -v x₁ and ε x₃ ≤ 0 with a very
+        # large v and a very small ε, which is ill-posed. The multiplier of the equality is
+        # finite, but its computation overflows
+        T = Float64
+        (v, ε) = (0.9 * floatmax(T), 1e-12)
+        G = T[v -1 0; v 1 0; 0 0 ε]
+        cones = Cone{T}[Cones.Nonnegative{T}(3)]
+        lp = Hypatia.Models.Model{T}(
+            T[0, 0, -10],
+            T[10 0 0],
+            zeros(T, 1),
+            G,
+            zeros(T, 3),
+            cones,
+        )
+        for iter_limit in (1000, 12)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, iter_limit)
+            Solvers.load(solver, lp)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.NumericalFailure
+            @test !Solvers.has_result(solver)
+        end
+    end
+
     @testset "sizes of rows and columns, $T" for T in all_reals
         A = T[0 0 -4]
         G = T[0 0 2; 0 0 0; 0 -3 0; 0 0 1; 0 0 0; 0 0 0]

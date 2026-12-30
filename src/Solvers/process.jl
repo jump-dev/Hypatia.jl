@@ -458,6 +458,12 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         result.x ./= solver.c_scale
     end
 
+    # the values can overflow here, and then they do not prove the status
+    if !in(solver.status, check_near_statuses) && !all(isfinite, result.vec)
+        solver.status = NumericalFailure
+        return
+    end
+
     solver.primal_obj = (is_solution ? measures.primal_obj : measures.primal_obj_t)
     solver.dual_obj = (is_solution ? measures.dual_obj : measures.dual_obj_t)
     solver.has_result = true
