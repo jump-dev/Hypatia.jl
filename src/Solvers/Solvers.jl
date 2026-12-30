@@ -885,7 +885,8 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
         # if A'y + G'z = 0 and b'y + h'z = 0, every feasible s has s'z = 0, so it is not in the
         # interior of the cone. Both become exact after a change of each entry of G relative to
         # the size of its row, and of h relative to the larger of that and |h|, by at most the
-        # residual divided by the sum of these sizes * |z|. A zero row of G does not change
+        # residual divided by the sum of these sizes * |z|. A zero row of G does not change. The
+        # strict inequality excludes z = 0
         if m.x_norm_res_t < tol * dot(z_sizes, abs_z) &&
            abs(dual_obj_t) < tol * dot(max.(z_sizes, abs.(h)), abs_z)
             return (near ? NearPrimalIllPosed : PrimalIllPosed)
@@ -893,8 +894,8 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
 
         # if Ax = 0, -Gx = s and c'x = 0, every dual feasible z has s'z = 0. These become exact
         # in the same way, by changes of A and G relative to the sizes of the columns of [A; G],
-        # and of c relative to the larger of these and |c|. With the limit relative to s, -Gx is
-        # close to s and not only rounding errors
+        # and of c relative to the larger of these and |c|. The limit relative to s excludes s = 0
+        # and makes the computed -Gx close to s
         if yz_res < tol * min(dot(x_sizes, abs_x), norm(s, Inf)) &&
            abs(primal_obj_t) < tol * dot(max.(x_sizes, abs.(c)), abs_x)
             return (near ? NearDualIllPosed : DualIllPosed)

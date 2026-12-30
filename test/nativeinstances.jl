@@ -1952,6 +1952,7 @@ function hyporootdettri3(T; options...)
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
         # W is singular, so there is no interior point
         @test r.status in (Solvers.Optimal, Solvers.NearOptimal, Solvers.PrimalIllPosed)
+        r.status == Solvers.PrimalIllPosed && continue # the result is a direction
         @test r.primal_obj ≈ 0 atol = tol rtol = tol
         @test r.x[1] ≈ zero(T) atol = tol rtol = tol
     end
