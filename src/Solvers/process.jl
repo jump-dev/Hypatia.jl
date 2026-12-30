@@ -80,6 +80,29 @@ function max_rel_residual(
     return maximum(abs(lhs[j] - rhs[j]) / max(one(T), abs(rhs[j])) for j in dep_idxs)
 end
 
+# largest absolute values in the columns (dims = 1) or rows (dims = 2) of a matrix, at least
+# minval, in O(nnz + rows + columns) time for a SparseMatrixCSC
+function max_abs(M::AbstractMatrix, dims::Int, minval::T) where {T <: Real}
+    # keep any wider entry type
+    R = promote_type(T, eltype(M))
+    r = fill!(Matrix{R}(undef, dims == 1 ? (1, size(M, 2)) : (size(M, 1), 1)), minval)
+    return vec(maximum!(abs_float, r, M; init = false))
+end
+
+max_abs(M::Diagonal, ::Int, minval::Real) = max.(abs_float.(M.diag), minval)
+
+# float first since abs(typemin(Int)) is negative
+abs_float(x::Real) = abs(float(x))
+
+# largest absolute values in the columns of [A; G] and in the rows of G. Nothing if A or G is a
+# linear operator, whose entries are not known
+function data_sizes(model::Models.Model{T}) where {T <: Real}
+    (; A, G) = model
+    (A isa AbstractMatrix && G isa AbstractMatrix) || return nothing
+    x_sizes = max.(max_abs(A, 1, zero(T)), max_abs(G, 1, zero(T)))
+    return (x_sizes, max_abs(G, 2, zero(T)))
+end
+
 # rescale the rows and columns of the conic data to get an equivalent conic problem
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
@@ -97,21 +120,10 @@ function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
 
     minval = sqrt(eps(T))
     maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    # absolute maxima of the columns (dims = 1) or rows (dims = 2), at least minval;
-    # O(nnz + rows + columns) time for a SparseMatrixCSC
-    # float first since abs(typemin(Int)) is negative
-    absfloat(x) = abs(float(x))
-    maxabsmin(v::Diagonal, ::Int, ::Int) = max.(absfloat.(v.diag), minval)
-    function maxabsmin(v::AbstractMatrix, dims::Int, len::Int)
-        # keep any wider entry type until the square root
-        R = promote_type(T, eltype(v))
-        r = fill!(Matrix{R}(undef, dims == 1 ? (1, len) : (len, 1)), minval)
-        return vec(maximum!(absfloat, r, v; init = false))
-    end
-    A_cols = maxabsmin(A, 1, model.n)
-    A_rows = maxabsmin(A, 2, model.p)
-    G_cols = maxabsmin(G, 1, model.n)
-    G_rows = maxabsmin(G, 2, model.q)
+    A_cols = max_abs(A, 1, minval)
+    A_rows = max_abs(A, 2, minval)
+    G_cols = max_abs(G, 1, minval)
+    G_rows = max_abs(G, 2, minval)
 
     @inbounds solver.c_scale =
         c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
@@ -423,7 +435,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     (tau <= 0 || any(isnan, point.vec)) && return # there is no result
 
     # a solution is normalized by tau, but a certificate is not
-    is_solution = !in(solver.status, infeas_statuses)
+    is_solution = !in(solver.status, certificate_statuses)
     scale = (is_solution ? tau : one(T))
     @. result.s = point.s / scale
     @. result.z = point.z / scale
@@ -444,6 +456,12 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         result.z ./= solver.h_scale
         result.y ./= solver.b_scale
         result.x ./= solver.c_scale
+    end
+
+    # the values can overflow here, and then they do not prove the status
+    if !in(solver.status, check_near_statuses) && !all(isfinite, result.vec)
+        solver.status = NumericalFailure
+        return
     end
 
     solver.primal_obj = (is_solution ? measures.primal_obj : measures.primal_obj_t)

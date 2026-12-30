@@ -35,6 +35,60 @@ sep_spectral_funs = [
 
 test_tol(::Type{T}) where {T} = sqrt(sqrt(eps(T)))
 
+# test that M' * u + p = 0 and v' * u + q = 0 after a change of each entry of M by at most tol
+# relative to the largest absolute value in its row, and of v relative to that or to itself
+function test_close_model(M, v, u, p, q, tol)
+    sizes = maximum(abs, M; dims = 2)
+    v = reshape(v, :, 1)
+    for (N, N_sizes, r) in ((M, sizes, p), (v, max.(sizes, abs.(v)), [q]))
+        sum_sizes = dot(N_sizes, abs.(u))
+        change = -(N_sizes .* sign.(u)) * (N' * u + r)' / sum_sizes
+        @test all(abs.(change) .<= tol * N_sizes)
+        @test norm((N + change)' * u + r, Inf) <= 100 * eps(BigFloat) * sum_sizes
+    end
+    return
+end
+
+# test that the point of a solver with a primal or dual ill-posed status, or a near one, proves it
+# for the rescaled and preprocessed model, and that the result is a direction for the original one
+function test_illposed(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
+    (; model, point) = solver
+    (c, A, b, G, h) = map(name -> big.(getproperty(model, name)), (:c, :A, :b, :G, :h))
+    (x, y, z, s) = map(name -> big.(getproperty(point, name)), (:x, :y, :z, :s))
+    status = Solvers.get_status(solver)
+    is_near = status in (Solvers.NearPrimalIllPosed, Solvers.NearDualIllPosed)
+    model_tol = (is_near ? solver.near_factor : 1) * solver.tol_illposed
+    # the solver computes the residuals with rounding errors
+    model_tol += 2 * (model.n + model.p + model.q) * eps(T)
+    if status in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
+        test_close_model(Matrix(G), h, z, A' * y, dot(b, y), model_tol)
+    else
+        test_close_model([A; G]', c, x, [zero(b); s], 0, model_tol)
+    end
+    return test_direction(solver, tol)
+end
+
+# test the result of a solver with a primal or dual ill-posed status, where b, h and c have an
+# effect only on the objective values, and which is not divided by tau
+function test_direction(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
+    (; c, A, b, G, h) = Solvers.get_model(solver)
+    h_scale = (solver.used_rescaling ? solver.h_scale : ones(T, length(h)))
+    @test Solvers.get_z(solver) ≈ solver.point.z ./ h_scale
+    @test Solvers.get_s(solver) ≈ solver.point.s .* h_scale
+    if Solvers.get_status(solver) in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
+        (y, z) = (Solvers.get_y(solver), Solvers.get_z(solver))
+        @test norm(A' * y + G' * z, Inf) <= tol * norm(z, Inf)
+        @test Solvers.get_dual_obj(solver) ≈ -dot(b, y) - dot(h, z) atol =
+            tol * norm(z, Inf)
+    else
+        (x, s) = (Solvers.get_x(solver), Solvers.get_s(solver))
+        @test norm(A * x, Inf) <= tol * norm(s, Inf)
+        @test norm(G * x + s, Inf) <= tol * norm(s, Inf)
+        @test Solvers.get_primal_obj(solver) ≈ dot(c, x) atol = tol * norm(s, Inf)
+    end
+    return
+end
+
 # build model, solve, test conic certificates, and return solve information
 function build_solve_check(
     c::Vector{T},
@@ -88,8 +142,8 @@ function build_solve_check(
         @test -Inf < cert_obj < 0
         @test norm(G * x + s, Inf) <= tol * -cert_obj
         @test norm(A * x, Inf) <= tol * -cert_obj
-    elseif status == Solvers.IllPosed
-        # TODO primal vs dual ill-posed statuses and conditions
+    elseif status in (Solvers.PrimalIllPosed, Solvers.DualIllPosed)
+        test_illposed(solver, tol)
     end
 
     solve_time = Solvers.get_solve_time(solver)
@@ -1899,8 +1953,9 @@ function hyporootdettri3(T; options...)
         cones = Cone{T}[Cones.HypoRootdetTri{T, R}(dim)]
 
         r = build_solve_check(c, A, b, G, h, cones, tol; options...)
-        # W is singular, so there is no interior point and tau can become very small
-        @test r.status in (Solvers.Optimal, Solvers.NearOptimal, Solvers.IllPosed)
+        # W is singular, so there is no interior point
+        @test r.status in (Solvers.Optimal, Solvers.NearOptimal, Solvers.PrimalIllPosed)
+        r.status == Solvers.PrimalIllPosed && continue # the result is a direction
         @test r.primal_obj ≈ 0 atol = tol rtol = tol
         @test r.x[1] ≈ zero(T) atol = tol rtol = tol
     end

@@ -1024,6 +1024,227 @@ end
         end
     end
 
+    @testset "ill-posed only with a certificate, $T" for T in all_reals
+        rt2 = sqrt(T(2))
+        psd = Cones.PosSemidefTri{T, T}(6)
+        no_eq = (zeros(T, 0, 2), T[])
+        function get_solver(c, A, b, G, h, cone; options...)
+            solver = Solvers.Solver{T}(; verbose = false, options...)
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[cone])
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            return solver
+        end
+
+        # minimize x₁ subject to [0 x₁ 0; x₁ x₂ 0; 0 0 1 + x₁] positive semidefinite, so x₁ = 0,
+        # but the optimal value of the dual is -1; and the dual as a primal model, with a
+        # solution 16 times as large. Neither the primal nor the dual has a strictly feasible
+        # point, so both claims are right
+        (c, h) = (T[1, 0], T[0, 0, 0, 0, 0, 1])
+        G = T[0 0; -rt2 0; 0 -1; 0 0; 0 0; -1 0]
+        syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+        for args in (
+            (c, no_eq..., G, h, psd),
+            (h, Matrix(G'), -16 * c, -one(T) * I, zeros(T, 6), psd),
+        )
+            for options in ((;), (; rescale = false, preprocess = false, syssolver))
+                solver = get_solver(args...; options...)
+                status = Solvers.get_status(solver)
+                @test status in (Solvers.PrimalIllPosed, Solvers.DualIllPosed)
+                test_illposed(solver, 100 * solver.tol_illposed)
+                is_primal = (status == Solvers.PrimalIllPosed)
+                v = (is_primal ? Solvers.get_z(solver) : Solvers.get_s(solver))
+                @test isposdef(Symmetric(Cones.svec_to_smat!(zeros(T, 3, 3), v, rt2)))
+
+                # the point one iteration earlier satisfies the relaxed conditions
+                iter_limit = Solvers.get_num_iters(solver) - 1
+                solver = get_solver(args...; options..., iter_limit, near_factor = 100)
+                near = (is_primal ? Solvers.NearPrimalIllPosed : Solvers.NearDualIllPosed)
+                @test Solvers.get_status(solver) == near
+                test_illposed(solver, 100 * solver.near_factor * solver.tol_illposed)
+            end
+        end
+
+        # the first model with a third variable, which has cost 1 and is equal to 1024
+        args = (T[1, 0, 1], T[0 0 1], T[1024], [G zeros(T, 6)], 16 * h, psd)
+        for reduce in (true, false)
+            solver = get_solver(args...; reduce)
+            @test Solvers.get_status(solver) == Solvers.DualIllPosed
+            test_illposed(solver, 100 * solver.tol_illposed)
+
+            # a z that is zero except for the first entry proves that the primal is ill-posed
+            solver.point.tau[] = 2
+            solver.point.y .= 0
+            solver.point.z .= (1:6 .== 1)
+            Solvers.calc_measures(solver, (one(T), one(T), one(T)))
+            for status in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
+                solver.status = status
+                Solvers.postprocess(solver)
+                test_direction(solver, solver.tol_illposed)
+            end
+        end
+
+        # maximize 5e-5 x subject to -100 ≤ x and 1.0005e-3 x ≤ 100. The dual has a strictly feasible
+        # point if the data change by at most 1e-3 relative to the size of the column
+        lp = (T[-5] / 10^5, zeros(T, 0, 1), T[], T[-1; 10005 // 10^7;;], T[100, 100])
+        for options in (
+            (; tol_illposed = 1e-3, near_factor = 1),
+            (; tol_illposed = 1e-6, iter_limit = 8),
+        )
+            solver = get_solver(lp..., Cones.Nonnegative{T}(2); options...)
+            @test !contains(string(Solvers.get_status(solver)), "IllPosed")
+        end
+
+        # maximize x₁ subject to 0 ≤ x₁ ≤ 16 x₂ and x₂ ≤ 16, with tau and kappa below the tolerance
+        # before the solution is found
+        lp = (T[-1, 0], no_eq..., T[1 -16; 0 1; -1 0], T[0, 16, 0], Cones.Nonnegative{T}(3))
+        solver = get_solver(lp...; tol_illposed = 0.1)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ -256 rtol = 2 * solver.tol_rel_opt
+    end
+
+    @testset "no claim without finite values" begin
+        # minimize -10 x₃ subject to 10 x₁ = 0, v x₁ ≤ x₂, x₂ ≤ -v x₁ and ε x₃ ≤ 0 with a very
+        # large v and a very small ε, which is ill-posed. The multiplier of the equality is
+        # finite, but its computation overflows
+        T = Float64
+        (v, ε) = (0.9 * floatmax(T), 1e-12)
+        G = T[v -1 0; v 1 0; 0 0 ε]
+        cones = Cone{T}[Cones.Nonnegative{T}(3)]
+        lp = Hypatia.Models.Model{T}(
+            T[0, 0, -10],
+            T[10 0 0],
+            zeros(T, 1),
+            G,
+            zeros(T, 3),
+            cones,
+        )
+        for iter_limit in (1000, 12)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, iter_limit)
+            Solvers.load(solver, lp)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.NumericalFailure
+            @test !Solvers.has_result(solver)
+        end
+    end
+
+    @testset "sizes of rows and columns, $T" for T in all_reals
+        A = T[0 0 -4]
+        G = T[0 0 2; 0 0 0; 0 -3 0; 0 0 1; 0 0 0; 0 0 0]
+        (c, b, h) = (ones(T, 3), ones(T, 1), ones(T, 6))
+        cones = Cone{T}[Cones.Nonnegative{T}(3), Cones.EpiNormEucl{T}(3)]
+        get_sizes(A, G) = Solvers.data_sizes(Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+        for (A, G) in ((A, G), (sparse(A), sparse(G)))
+            @test get_sizes(A, G) == ([0, 3, 4], [2, 0, 3, 1, 0, 0])
+        end
+        # the entries of a linear operator are not known
+        (A_op, G_op) = LinearMaps.LinearMap.((A, G))
+        @test isnothing(get_sizes(A_op, G))
+        @test isnothing(get_sizes(A, G_op))
+    end
+
+    @testset "ill-posed at a given point, $T" for T in all_reals
+        # the status and the near status of a model with a nonnegative cone at a given point
+        function get_statuses((c, A, b, G, h), (x, y, z, s), tau, kap)
+            cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
+            data = map(v -> T.(v), (c, A, b, G, h))
+            syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+            options = (; preprocess = false, rescale = false, iter_limit = 0)
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                near_factor = 10,
+                syssolver,
+                options...,
+            )
+            Solvers.load(solver, Hypatia.Models.Model{T}(data..., cones))
+            Solvers.solve(solver)
+            point = solver.point
+            foreach((u, v) -> u .= v, (point.x, point.y, point.z, point.s), (x, y, z, s))
+            (point.tau[], point.kap[]) = (tau, kap)
+            Solvers.calc_measures(solver, (one(T), one(T), one(T)))
+            return map(near -> Solvers.convergence_status(solver; near), (false, true))
+        end
+        tol = Solvers.Solver{T}().tol_illposed
+        primal = (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
+        dual = (Solvers.DualIllPosed, Solvers.NearDualIllPosed)
+        G = -I(3)
+        dual_point(scale, val) = (fill(val, 3), 0, 0, fill(scale * val, 3)) # G x + s = 0
+
+        # a residual or the objective value, relative to the size of the data and the point, tau or
+        # kappa is half or twice as large as allowed. The solution is so large for val = 64 that
+        # tau and kappa are not compared with the size of the point
+        for scale in (1, 64, 1 // 64), val in (1, 64), i in 0:4
+            limits = [i == k ? 2 : 0.5 for k in 1:4]
+            (res, obj, tau, kap) = tol .* T.(limits)
+            # the entries of z or x add up to 3 val
+            data = map(
+                v -> scale .* v,
+                (ones(3), [1 + 3 * res 1 1], [1], G, [3 * obj - 1, 0, 0]),
+            )
+            statuses = get_statuses(data, (0, val, val, 0), tau, kap)
+            @test statuses == (i == 0 ? primal[1] : nothing, primal[2])
+            data = map(
+                v -> scale .* v,
+                ([1 + 3 * obj, 0, -1], [1 + res -1 0], [1], G, zeros(3)),
+            )
+            statuses = get_statuses(data, dual_point(scale, val), tau, kap)
+            @test statuses == (i == 0 ? dual[1] : nothing, dual[2])
+        end
+
+        # the objective value is small relative to the entries of h or c, but not to those of A
+        # and G
+        tau = kap = tol / 2
+        obj = 32 * tol
+        data = (ones(3), ones(1, 3), [1], G, [obj - 64, 63, 0])
+        @test get_statuses(data, (0, 1, 1, 0), tau, kap) == primal
+        # a residual is not compared with the entries of h
+        data = (ones(3), [1 + 4 * tol 1 1], [1], G, [obj - 64, 63, 0])
+        @test get_statuses(data, (0, 1, 1, 0), tau, kap) == (nothing, primal[2])
+        data = ([obj + 64, 0, -64], [1 -1 0], [1], G, zeros(3))
+        @test get_statuses(data, dual_point(1, 1), tau, kap) == dual
+
+        # the third column is the sum of the others, so -G x is 0 and not close to s
+        data = ([1, 1, 2], [1 1 2], [1], [-1 0 -1; 0 -1 -1; 0 0 0], zeros(3))
+        point = ([1, 1, -1], 0, 0, fill(tol / 8, 3))
+        @test get_statuses(data, point, tau, kap) == (nothing, nothing)
+
+        # zero vectors prove nothing
+        @test get_statuses(data, (0, 0, 0, 0), tau, kap) == (nothing, nothing)
+        # neither does a certificate that lies only on a zero row of G
+        data = ([1], zeros(0, 1), zeros(0), [0; -1;;], [0, 1])
+        @test get_statuses(data, (0, zeros(0), [1, 0], 0), tau, kap) == (nothing, nothing)
+
+        # no claim if a limit overflows and the residual or the objective value does not
+        v = 2 * (floatmax(T) / 5)
+        data = (ones(3), ones(1, 3), [1], v * G, zeros(3))
+        @test get_statuses(data, (0, 0, 1, 0), tau, kap) == (nothing, nothing)
+        data = (ones(3), ones(1, 3), [0], G, [v, v, -v])
+        @test get_statuses(data, (0, 1, 1, 0), tau, kap) == (nothing, nothing)
+        data = ([v, v, -v], [1 -1 0], [1], G, zeros(3))
+        @test get_statuses(data, dual_point(1, 1), tau, kap) == (nothing, nothing)
+
+        # the tests do not become stricter with the number of rows and columns
+        n = 100
+        v = [1; zeros(n - 2); -1]
+        data = (ones(n), ones(1, n), [0], -I(n), v)
+        @test get_statuses(data, (0, 1, 1, 0), tau, kap) == primal
+        data = (v, v', [1], -I(n), zeros(n))
+        @test get_statuses(data, (1, 0, 0, 1), tau, kap) == dual
+    end
+
+    @testset "not ill-posed with a linear operator, $T" for T in (Float32, Float64)
+        # minimize -x subject to eps(T) x + s = 0, where the size of G is not known
+        (c, h, cones) = (-ones(T, 1), zeros(T, 1), Cone{T}[Cones.Nonnegative{T}(1)])
+        G = LinearMaps.LinearMap(fill(eps(T), 1, 1))
+        syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
+        options = (; init_use_indirect = true, preprocess = false, rescale = false)
+        solver = Solvers.Solver{T}(; verbose = false, syssolver, options...)
+        model = Hypatia.Models.Model{T}(c, zeros(T, 0, 1), T[], G, h, cones)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test !contains(string(Solvers.get_status(solver)), "IllPosed")
+    end
+
     @testset "singular Hessian of a cone, $T" for T in all_reals
         # the barriers depend only on sums of some variables, and the entries of the Hessians at
         # the initial points are powers of 4, for which the factorizations have no rounding
