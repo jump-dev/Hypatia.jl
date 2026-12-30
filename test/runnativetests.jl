@@ -1817,6 +1817,31 @@ end
         @test Solvers.apply_lhs(solver.stepper, solver).vec ≈ rhs.vec
     end
 
+    @testset "factorizations for the dual form of QRChol, $T" for T in all_reals
+        # more than one block of reflectors, and reflectors that are the identity
+        M = T[cospi(T(i * j) / 7 + T(i) / 5) for i in 1:70, j in 1:40]
+        for F in (M, M[1:40, :], -Matrix{T}(I, 40, 40), [Matrix{T}(I, 40, 40); M])
+            Q = qr(F, ColumnNorm()).Q
+            Q_block = Solvers.block_reflectors(Q)
+            rhs = T[i - 2j for i in 1:size(F, 1), j in 1:3]
+            tol = 1000 * eps(T) * norm(rhs)
+            @test norm(Q_block * rhs - Q * rhs) <= tol
+            @test norm(Q_block' * rhs - Q' * rhs) <= tol
+        end
+
+        # singular, but positive definite after a relative change of the diagonal by rounding errors
+        mat = Symmetric(ones(T, 3, 3), :U)
+        for retry in (false, true)
+            fact = Hypatia.posdef_fact_copy!(zero(mat), mat, true, retry)
+            @test (fact isa Cholesky) == retry
+        end
+        # not positive semidefinite
+        mat = Symmetric(T[1 2; 2 1], :U)
+        fact = Hypatia.posdef_fact_copy!(zero(mat), mat, true, true)
+        @test !(fact isa Cholesky)
+        @test fact \ T[3, 3] ≈ ones(T, 2)
+    end
+
     @testset "QRChol with modified data, $T" for T in all_reals
         # the setup is only reused if no equalities were removed, and the result is the same
         A = T[1 1 1 1; 1 2 3 4]

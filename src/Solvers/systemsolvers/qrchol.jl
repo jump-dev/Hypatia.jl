@@ -191,7 +191,8 @@ function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T
     syssolver.is_dual =
         iszero(p) && !iszero(n) && something(syssolver.use_dual_form, q - n < n)
     if syssolver.is_dual
-        (syssolver.G_fact, syssolver.G_perm) = independent_qr(solver.AG_fact, n)
+        (G_fact, syssolver.G_perm) = independent_qr(solver.AG_fact, n)
+        syssolver.G_fact = IndependentQR{T}(block_reflectors(G_fact.Q), G_fact.R)
         U2 = zeros(T, q, q - n)
         U2[diagind(U2, -n)] .= 1
         syssolver.GQ2 = lmul!(syssolver.G_fact.Q, U2)
@@ -313,7 +314,7 @@ function update_lhs_fact(
 
     # TODO try equilibration, iterative refinement etc like posvx/sysvx
     solver.time_upfact += @elapsed syssolver.fact =
-        posdef_fact_copy!(syssolver.lhs_sub_fact, syssolver.lhs_sub)
+        posdef_fact_copy!(syssolver.lhs_sub_fact, syssolver.lhs_sub, true, is_dual)
 
     return issuccess(syssolver.fact)
 end
