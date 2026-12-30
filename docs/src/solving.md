@@ -52,15 +52,26 @@ Solvers.get_x(solver)
 `Solvers.has_result(solver)` is `true` if there is a solution or certificate for the current model, which may be inaccurate, depending on the status.
 Otherwise, for example after inconsistent equality constraints or after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
 
+The status `PrimalInfeasible` means that `z` and `y` prove that a model close to the rescaled and preprocessed one is infeasible.
+`DualInfeasible` means that `x` and `s` prove that the dual of a close model is infeasible, so the close model itself is infeasible or unbounded.
+Each entry of `A` and `G` changes by at most the option `tol_feas` times the smaller of the largest absolute values in its row and in its column of `[A; G]`.
+A row or column of zeros does not count, so only the other one limits its entries, and if both are zero, the largest absolute value in `A` and `G` does.
+Up to rounding errors, `c`, `b` and `h` do not change.
+The residuals of the proof must also be at most `tol_infeas` times the absolute value of its objective value.
+The near statuses `NearPrimalInfeasible` and `NearDualInfeasible` allow `near_factor` times as much.
+The given model may have a solution, for example if a small coefficient matters only because `b` or `h` is very large.
+If the solver keeps `A` or `G` as a linear operator, only the residuals relative to the objective value are tested.
+
 The status `PrimalIllPosed` means that `z` and `y` prove that a model close to the rescaled and preprocessed one has no strictly feasible point.
 Up to rounding errors in the data, each entry of `G` changes by at most the option `tol_illposed` times the largest absolute value in its row, so zero rows stay zero, and each entry of `h` by at most `tol_illposed` times the larger of that and its own absolute value.
 `DualIllPosed` means the same for the dual of a close model, with the proof `x` and `s`: `A` and `G` change relative to the largest absolute values in the columns of `[A; G]`, and each entry of `c` relative to the larger of that and its own absolute value.
 The near statuses `NearPrimalIllPosed` and `NearDualIllPosed` allow `near_factor` times as much.
 The close model may have no optimal solution, or different primal and dual optimal values, although the given model may have a solution.
 The result is this proof, with the rescaling and preprocessing undone, and not a solution, as for an infeasible model.
+If the data are near the limits of the number type, undoing the rescaling can round entries of the proof, even all of them, to zero.
 These statuses are not used if the solver keeps `A` or `G` as a linear operator.
 In MathOptInterface, the termination status is `OTHER_LIMIT`, and the dual or the primal status is `REDUCTION_CERTIFICATE`, or `NEARLY_REDUCTION_CERTIFICATE` for a near status.
-There, with `DualIllPosed`, the value of a constraint can include its constant, so check the proof with the values of the variables.
+There, with `DualIllPosed` or `NearDualIllPosed`, the value of a constraint can include its constant, so check the proof with the values of the variables.
 
 The status `NonfiniteData`, which is `INVALID_MODEL` in MathOptInterface, means that the data have entries that are `NaN`, infinite, or too large for the number type of the solver.
 

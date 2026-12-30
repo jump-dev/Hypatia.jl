@@ -146,8 +146,14 @@ does not change. The values used are printed above the iteration log.
   - `tol_abs_opt`: absolute tolerance for this difference, which is `abs_gap` in the
     iteration log; default `eps(T)^(1.5 p)`.
   - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
-  - `tol_infeas`: tolerance for detecting primal or dual infeasibility; default
-    `eps(T)^(1.5 p)`.
+  - `tol_infeas`: tolerance for the residuals of a certificate of primal or dual
+    infeasibility relative to the absolute value of its objective value; default
+    `eps(T)^(1.5 p)`. Up to rounding errors, the certificate must also be exact for a model
+    close to the rescaled and preprocessed one, in which each entry of `A` and `G` changes by
+    at most `tol_feas` times the smaller of the largest absolute values in its row and in its
+    column of `[A; G]`. If one of these is zero, only the other one counts, and if both are,
+    the largest absolute value in `A` and `G`. This second condition is not tested if the
+    solver keeps `A` or `G` as a linear operator.
   - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
     variable `tau` is at most this value (times `near_factor` when checking for
     near convergence); default `1e-2`.
@@ -855,29 +861,50 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
         end
     end
 
+    (; c, A, G, h) = solver.model
+    (; x, y, z, s) = solver.point
     yz_res = max(m.y_norm_res_t, m.z_norm_res_t)
 
-    # check primal or dual infeasibility
-    if tau <= near_factor * solver.tol_tau_infeas
-        tol = near_factor * solver.tol_infeas
+    # a certificate of primal or dual infeasibility has small residuals relative to its objective
+    # value. A value that overflows would allow any residual
+    tol = near_factor * solver.tol_infeas
+    is_tau_small = (tau <= near_factor * solver.tol_tau_infeas)
+    is_primal_infeas =
+        is_tau_small && dual_obj_t > eps(T) && m.x_norm_res_t <= tol * dual_obj_t < Inf
+    is_dual_infeas =
+        is_tau_small && primal_obj_t < -eps(T) && yz_res <= tol * -primal_obj_t < Inf
 
-        if (dual_obj_t > eps(T)) && (m.x_norm_res_t <= tol * dual_obj_t)
-            return (near ? NearPrimalInfeasible : PrimalInfeasible)
-        end
+    # ill-posedness is only checked if tau and kappa are both small, since otherwise the point can
+    # still become a solution or a certificate of infeasibility
+    tol = near_factor * solver.tol_illposed
+    check_illposed = (max(tau, solver.point.kap[]) <= tol)
+    (is_primal_infeas || is_dual_infeas || check_illposed) || return nothing
+    sizes = data_sizes(solver.model)
 
-        if (primal_obj_t < -eps(T)) && (yz_res <= tol * -primal_obj_t)
-            return (near ? NearDualInfeasible : DualInfeasible)
+    # such residuals only prove that every feasible x, or (y, z), is large, which is also true for
+    # some solvable models with large c, b or h. So the residuals must also become zero after a
+    # small change of A and G, and then the changed model or its dual is infeasible. A product with
+    # `*` can return its input, or a scalar if G has one row, so the residuals have own storage
+    tol_feas = near_factor * solver.tol_feas
+    if is_primal_infeas
+        if !isnothing(sizes)
+            res = mul!(similar(c), G', z)
+            mul!(res, A', y, true, true)
+            is_primal_infeas = is_zero_nearby(res, sizes..., vcat(y, z), tol_feas)
         end
+        is_primal_infeas && return (near ? NearPrimalInfeasible : PrimalInfeasible)
+    end
+    if is_dual_infeas
+        if !isnothing(sizes)
+            res = vcat(mul!(similar(y), A, x), mul!(copy(s), G, x, true, true))
+            is_dual_infeas = is_zero_nearby(res, reverse(sizes)..., x, tol_feas)
+        end
+        is_dual_infeas && return (near ? NearDualInfeasible : DualInfeasible)
     end
 
-    # check primal or dual ill-posedness if tau and kappa are both small, since otherwise the
-    # point can still become a solution or a certificate of infeasibility
-    tol = near_factor * solver.tol_illposed
-    sizes = (max(tau, solver.point.kap[]) <= tol ? data_sizes(solver.model) : nothing)
-    if !isnothing(sizes)
-        (; c, h) = solver.model
-        (; x, z, s) = solver.point
-        (x_sizes, z_sizes) = sizes
+    # check primal or dual ill-posedness
+    if check_illposed && !isnothing(sizes)
+        (x_sizes, z_sizes) = (sizes[1], sizes[2][(solver.model.p + 1):end])
         (abs_x, abs_z) = (abs.(x), abs.(z))
         # apart from underflow, the computed products below are exact after a relative change of
         # the entries of the data by rounding errors. A limit that overflows would allow any
