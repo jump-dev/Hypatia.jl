@@ -109,6 +109,11 @@ The solver uses [`is_feas`](@ref), [`grad`](@ref), and products and factorizatio
 Each `update` function stores its result in a field, sets the flag for it, and returns the result.
 The feasibility test comes first and the others are only used if it succeeds, so it can store values for them, such as `dist` here.
 
+The feasibility test compares the computed slack, here `dist`, with zero, and needs no tolerance.
+The solution of a model is often on the boundary of a cone, so a tolerance would keep the solver away from it.
+Rounding errors in the slack should be about as small as those from rounding the entries of the point, relative to the size of the point.
+The `dot` in this example is accurate enough for short vectors, but a cone for vectors with thousands of entries should use a compensated sum.
+
 ```@example newcone
 flip(s) = vcat(s[1], -s[2:end]) # J s
 
@@ -269,6 +274,7 @@ By default, [`hess_prod!`](@ref Hypatia.Cones.hess_prod!) multiplies by the expl
 If the factorization fails, both give `NaN`, and the solver rejects the point or stops; a method that uses its own factorization should do the same.
 Methods that use the structure of the cone can be faster and more accurate.
 If a cone has its own methods for both products, `Cones.use_sqrt_hess_oracles(::Int, ::NonnegBall) = false` makes the default system solver use them instead of a factorization of the explicit Hessian.
-[`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) returns true by default; a test of the dual point can reject it before the Hessian is computed.
+[`is_dual_feas`](@ref Hypatia.Cones.is_dual_feas) returns true by default; a test of the dual point, also without a tolerance, can reject it before the Hessian is computed.
+Plain sums are accurate enough for it, because the solver then tests how close the primal and dual points are to the central path, and no point outside the dual cone passes that test.
 A cone can allocate workspace for its oracles in a method of `Cones.setup_extra_data!`.
 See the [cones folder](https://github.com/jump-dev/Hypatia.jl/tree/master/src/Cones) for examples, such as [`DoublyNonnegativeTri`](@ref Hypatia.Cones.DoublyNonnegativeTri), which is also an intersection of two cones.

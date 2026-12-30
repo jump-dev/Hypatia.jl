@@ -52,14 +52,14 @@ function set_initial_point!(arr::AbstractVector, cone::EpiNormEucl{T}) where {T 
 end
 
 # TODO refac with dual feas check
-function update_feas(cone::EpiNormEucl{T}) where {T}
+function update_feas(cone::EpiNormEucl)
     @assert !cone.feas_updated
     u = cone.point[1]
 
-    if u > eps(T)
+    if u > 0
         @views w = cone.point[2:end]
-        cone.dist = (abs2(u) - sum(abs2, w)) / 2
-        cone.is_feas = (cone.dist > eps(T))
+        cone.dist = _add2_sum(w_i -> -abs2(w_i), abs2(u), w) / 2
+        cone.is_feas = (cone.dist > 0)
     else
         cone.is_feas = false
     end
@@ -68,9 +68,9 @@ function update_feas(cone::EpiNormEucl{T}) where {T}
     return cone.is_feas
 end
 
-function is_dual_feas(cone::EpiNormEucl{T}) where {T}
+function is_dual_feas(cone::EpiNormEucl)
     # not squared, since the dual point can be near zero
-    @views return (cone.dual_point[1] - norm(cone.dual_point[2:end]) > eps(T))
+    @views return (cone.dual_point[1] > norm(cone.dual_point[2:end]))
 end
 
 function update_grad(cone::EpiNormEucl)
@@ -133,7 +133,7 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
     @assert cone.is_feas
 
     @inbounds for j in 1:size(prod, 2)
-        @views pa = dot(cone.point, arr[:, j])
+        @views pa = _bsum(*, cone.point, arr[:, j])
         @. @views prod[:, j] = pa * cone.point
     end
     @. @views prod[1, :] -= cone.dist * arr[1, :]

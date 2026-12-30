@@ -107,14 +107,14 @@ end
 
 # the barrier is -Σ log(A B) + (d - 1) log u with A = u - |wᵢ| and B = u + |wᵢ|, formed as
 # halves Ah and Bh so that B cannot overflow
-function update_feas(cone::EpiNormInf{T}) where {T}
+function update_feas(cone::EpiNormInf)
     @assert !cone.feas_updated
     u = cone.point[1]
 
-    if isfinite(u) && u > eps(T)
+    if isfinite(u) && u > 0
         @views vec_copyto!(cone.w, cone.point[2:end])
         _set_halves!(cone, u)
-        cone.is_feas = (2 * minimum(cone.Ah) > eps(T))
+        cone.is_feas = (minimum(cone.Ah) > 0)
     else
         cone.is_feas = false
     end
@@ -168,7 +168,7 @@ end
 function is_dual_feas(cone::EpiNormInf{T}) where {T}
     dp = cone.dual_point
     u = dp[1]
-    if u > eps(T)
+    if u > 0
         # compensated, since near many binding entries the terms are large and nearly equal
         if cone.is_complex
             # with each modulus's low part, which rounding the moduli would lose
@@ -181,7 +181,7 @@ function is_dual_feas(cone::EpiNormInf{T}) where {T}
         else
             margin = _add2_sum(i -> -abs(dp[1 + i]), u, 1:(cone.d))
         end
-        return (margin > eps(T))
+        return (margin > 0)
     end
     return false
 end

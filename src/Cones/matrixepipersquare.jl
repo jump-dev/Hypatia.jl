@@ -110,11 +110,11 @@ function set_initial_point!(
     return arr
 end
 
-function update_feas(cone::MatrixEpiPerSquare{T}) where {T}
+function update_feas(cone::MatrixEpiPerSquare)
     @assert !cone.feas_updated
     v = cone.point[cone.v_idx]
 
-    if v > eps(T)
+    if v > 0
         @views svec_to_smat!(cone.Z.data, cone.point[cone.U_idxs], cone.rt2)
         @views W = vec_copyto!(cone.W, cone.point[cone.W_idxs])
         mul!(cone.Z.data, cone.W, cone.W', -1, 2 * v)
@@ -128,16 +128,16 @@ function update_feas(cone::MatrixEpiPerSquare{T}) where {T}
     return cone.is_feas
 end
 
-function is_dual_feas(cone::MatrixEpiPerSquare{T}) where {T}
+function is_dual_feas(cone::MatrixEpiPerSquare)
     v = cone.dual_point[cone.v_idx]
-    if v > eps(T)
+    if v > 0
         @views svec_to_smat!(cone.tempd1d1b, cone.dual_point[cone.U_idxs], cone.rt2)
         F = cholesky!(Hermitian(cone.tempd1d1b, :U), check = false)
         isposdef(F) || return false
         @views W = vec_copyto!(cone.tempd1d2, cone.dual_point[cone.W_idxs])
         LW = ldiv_tri!(F.U', W)
         trLW = sum(abs2, LW)
-        return (2 * v - trLW > eps(T))
+        return (2 * v - trLW > 0)
     end
     return false
 end

@@ -23,7 +23,7 @@ The negative logarithm function ``x \\to - \\log(x)``.
 """
 struct NegLogSSF <: SepSpectralFun end
 
-h_val(xs::Vector{T}, ::NegLogSSF) where {T <: Real} = -sum(log, xs)
+h_val(xs::Vector{T}, ::NegLogSSF) where {T <: Real} = -_add2_sum(log, zero(T), xs)
 
 h_conj_dom_pos(::NegLogSSF) = true
 
@@ -47,7 +47,9 @@ The negative entropy function ``x \\to x \\log(x)``.
 """
 struct NegEntropySSF <: SepSpectralFun end
 
-h_val(xs::Vector{T}, ::NegEntropySSF) where {T <: Real} = sum(x * log(x) for x in xs)
+function h_val(xs::Vector{T}, ::NegEntropySSF) where {T <: Real}
+    return _add2_sum(x -> x * log(x), zero(T), xs)
+end
 
 h_conj_dom_pos(::NegEntropySSF) = false
 
@@ -74,7 +76,7 @@ case of the negative power: `NegPower01SSF(0.5)`.
 """
 struct NegSqrtSSF <: SepSpectralFun end
 
-h_val(xs::Vector{T}, ::NegSqrtSSF) where {T <: Real} = -sum(sqrt, xs)
+h_val(xs::Vector{T}, ::NegSqrtSSF) where {T <: Real} = -_add2_sum(sqrt, zero(T), xs)
 
 h_conj_dom_pos(::NegSqrtSSF) = true
 
@@ -111,7 +113,7 @@ NegPower01SSF(p::R) where {R <: Real} = NegPower01SSF{R}(p)
 
 function h_val(xs::Vector{T}, h::NegPower01SSF) where {T <: Real}
     p = T(h.p)
-    return -sum(x^p for x in xs)
+    return -_add2_sum(x -> x^p, zero(T), xs)
 end
 
 h_conj_dom_pos(::NegPower01SSF) = true
@@ -166,7 +168,7 @@ Power12SSF(p::R) where {R <: Real} = Power12SSF{R}(p)
 
 function h_val(xs::Vector{T}, h::Power12SSF) where {T <: Real}
     p = T(h.p)
-    return sum(x^p for x in xs)
+    return _add2_sum(x -> x^p, zero(T), xs)
 end
 
 h_conj_dom_pos(::Power12SSF) = false
