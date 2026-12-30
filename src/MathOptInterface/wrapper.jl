@@ -329,7 +329,12 @@ function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
         return MOI.TIME_LIMIT
     elseif status == Solvers.NumericalFailure
         return MOI.NUMERICAL_ERROR
-    elseif status in (Solvers.IllPosed, Solvers.NearIllPosed)
+    elseif status in (
+        Solvers.PrimalIllPosed,
+        Solvers.DualIllPosed,
+        Solvers.NearPrimalIllPosed,
+        Solvers.NearDualIllPosed,
+    )
         return MOI.OTHER_LIMIT
     else
         @warn("Hypatia status $(opt.solver.status) not handled")
@@ -352,8 +357,10 @@ function MOI.get(opt::Optimizer, attr::MOI.PrimalStatus)
         return MOI.INFEASIBILITY_CERTIFICATE
     elseif status == Solvers.NearDualInfeasible
         return MOI.NEARLY_INFEASIBILITY_CERTIFICATE
-    elseif status in (Solvers.IllPosed, Solvers.NearIllPosed)
-        return MOI.OTHER_RESULT_STATUS
+    elseif status == Solvers.DualIllPosed
+        return MOI.REDUCTION_CERTIFICATE
+    elseif status == Solvers.NearDualIllPosed
+        return MOI.NEARLY_REDUCTION_CERTIFICATE
     else
         return MOI.UNKNOWN_RESULT_STATUS
     end
@@ -374,8 +381,10 @@ function MOI.get(opt::Optimizer, attr::MOI.DualStatus)
         return MOI.NEARLY_INFEASIBILITY_CERTIFICATE
     elseif status == Solvers.DualInfeasible
         return MOI.INFEASIBLE_POINT
-    elseif status in (Solvers.IllPosed, Solvers.NearIllPosed)
-        return MOI.OTHER_RESULT_STATUS
+    elseif status == Solvers.PrimalIllPosed
+        return MOI.REDUCTION_CERTIFICATE
+    elseif status == Solvers.NearPrimalIllPosed
+        return MOI.NEARLY_REDUCTION_CERTIFICATE
     else
         return MOI.UNKNOWN_RESULT_STATUS
     end

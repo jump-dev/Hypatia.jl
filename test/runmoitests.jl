@@ -397,6 +397,57 @@ end
         @test MOI.get(opt, MOI.BarrierIterations()) == 0
     end
 
+    @testset "statuses of ill-posed models" begin
+        # the primal result proves that the dual is ill-posed, and the reverse
+        opt = Hypatia.Optimizer(verbose = false)
+        MOI.copy_to(opt, lp_src()[1])
+        MOI.optimize!(opt)
+        unknown = MOI.UNKNOWN_RESULT_STATUS
+        for (status, primal_status, dual_status) in (
+            (Hypatia.Solvers.PrimalIllPosed, unknown, MOI.REDUCTION_CERTIFICATE),
+            (Hypatia.Solvers.DualIllPosed, MOI.REDUCTION_CERTIFICATE, unknown),
+            (Hypatia.Solvers.NearPrimalIllPosed, unknown, MOI.NEARLY_REDUCTION_CERTIFICATE),
+            (Hypatia.Solvers.NearDualIllPosed, MOI.NEARLY_REDUCTION_CERTIFICATE, unknown),
+        )
+            opt.solver.status = status
+            @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OTHER_LIMIT
+            @test MOI.get(opt, MOI.PrimalStatus()) == primal_status
+            @test MOI.get(opt, MOI.DualStatus()) == dual_status
+        end
+
+        # minimize x + 7 subject to [0 x 0; x y 0; 0 0 1 + x] positive semidefinite
+        model = MOI.instantiate(
+            MOI.OptimizerWithAttributes(Hypatia.Optimizer, MOI.Silent() => true),
+            with_bridge_type = Float64,
+        )
+        (x, y) = MOI.add_variables(model, 2)
+        terms = [
+            MOI.VectorAffineTerm(i, MOI.ScalarAffineTerm(1.0, v)) for
+            (i, v) in ((2, x), (3, y), (6, x))
+        ]
+        func = MOI.VectorAffineFunction(terms, [0.0, 0, 0, 0, 0, 1])
+        ci = MOI.add_constraint(model, func, MOI.PositiveSemidefiniteConeTriangle(3))
+        MOI.set(model, MOI.ObjectiveSense(), MOI.MIN_SENSE)
+        obj = 1.0 * x + 7.0
+        MOI.set(model, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        MOI.optimize!(model)
+        # neither the primal nor the dual has a strictly feasible point, so both claims are right
+        if MOI.get(model, MOI.RawStatusString()) == "PrimalIllPosed"
+            @test MOI.get(model, MOI.DualStatus()) == MOI.REDUCTION_CERTIFICATE
+            Z = MOI.get(model, MOI.ConstraintDual(), ci)
+            @test Z[1] > 0 && maximum(abs, Z[2:6]) < 1e-6 * Z[1]
+        else
+            @test MOI.get(model, MOI.RawStatusString()) == "DualIllPosed"
+            @test MOI.get(model, MOI.PrimalStatus()) == MOI.REDUCTION_CERTIFICATE
+            (x_val, y_val) = MOI.get.(model, MOI.VariablePrimal(), (x, y))
+            @test y_val > 0 && abs(x_val) < 1e-6 * y_val
+        end
+        # the result is a direction, so the objective values do not include the constant
+        @test MOI.get(model, MOI.ObjectiveValue()) ≈ MOI.get(model, MOI.VariablePrimal(), x)
+        @test MOI.get(model, MOI.DualObjectiveValue()) ≈
+              -MOI.get(model, MOI.ConstraintDual(), ci)[6]
+    end
+
     @testset "discarded iterate then modify and solve" begin
         (src, x, ci) = lp_src()
         opt = Hypatia.Optimizer()

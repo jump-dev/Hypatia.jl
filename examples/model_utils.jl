@@ -36,18 +36,27 @@ function certificate_violations(
     (c, A, b, G, h, obj_offset) =
         (model.c, model.A, model.b, model.G, model.h, model.obj_offset)
 
-    if status in (Solvers.PrimalInfeasible, Solvers.NearPrimalInfeasible)
+    if status in (
+        Solvers.PrimalInfeasible,
+        Solvers.NearPrimalInfeasible,
+        Solvers.PrimalIllPosed,
+        Solvers.NearPrimalIllPosed,
+    )
         x_res = G' * z + A' * y
         x_viol = relative_residual(x_res, c)
         y_viol = T(NaN)
         z_viol = T(NaN)
-    elseif status in (Solvers.DualInfeasible, Solvers.NearDualInfeasible)
+    elseif status in (
+        Solvers.DualInfeasible,
+        Solvers.NearDualInfeasible,
+        Solvers.DualIllPosed,
+        Solvers.NearDualIllPosed,
+    )
         y_res = A * x
         z_res = G * x + s
         y_viol = relative_residual(y_res, b)
         z_viol = relative_residual(z_res, h)
         x_viol = T(NaN)
-        # TODO elseif status == Solvers.IllPosed (primal vs dual ill-posed)
     else
         if status != Solvers.Optimal
             println(
