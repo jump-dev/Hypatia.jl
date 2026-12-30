@@ -1055,6 +1055,13 @@ end
                 is_primal = (status == Solvers.PrimalIllPosed)
                 v = (is_primal ? Solvers.get_z(solver) : Solvers.get_s(solver))
                 @test isposdef(Symmetric(Cones.svec_to_smat!(zeros(T, 3, 3), v, rt2)))
+
+                # the point one iteration earlier satisfies the relaxed conditions
+                iter_limit = Solvers.get_num_iters(solver) - 1
+                solver = get_solver(args...; options..., iter_limit, near_factor = 100)
+                near = (is_primal ? Solvers.NearPrimalIllPosed : Solvers.NearDualIllPosed)
+                @test Solvers.get_status(solver) == near
+                test_illposed(solver, 100 * solver.near_factor * solver.tol_illposed)
             end
         end
 
@@ -1181,6 +1188,15 @@ end
         # neither does a certificate that lies only on a zero row of G
         data = ([1], zeros(0, 1), zeros(0), [0; -1;;], [0, 1])
         @test get_statuses(data, (0, zeros(0), [1, 0], 0), tau, kap) == (nothing, nothing)
+
+        # no claim if a limit overflows and the residual or the objective value does not
+        v = 2 * (floatmax(T) / 5)
+        data = (ones(3), ones(1, 3), [1], v * G, zeros(3))
+        @test get_statuses(data, (0, 0, 1, 0), tau, kap) == (nothing, nothing)
+        data = (ones(3), ones(1, 3), [0], G, [v, v, -v])
+        @test get_statuses(data, (0, 1, 1, 0), tau, kap) == (nothing, nothing)
+        data = ([v, v, -v], [1 -1 0], [1], G, zeros(3))
+        @test get_statuses(data, dual_point(1, 1), tau, kap) == (nothing, nothing)
 
         # the tests do not become stricter with the number of rows and columns
         n = 100

@@ -49,15 +49,18 @@ function test_close_model(M, v, u, p, q, tol)
     return
 end
 
-# test that the point of a solver with a primal or dual ill-posed status proves it for the
-# rescaled and preprocessed model, and that the result is a direction for the original one
+# test that the point of a solver with a primal or dual ill-posed status, or a near one, proves it
+# for the rescaled and preprocessed model, and that the result is a direction for the original one
 function test_illposed(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
     (; model, point) = solver
     (c, A, b, G, h) = map(name -> big.(getproperty(model, name)), (:c, :A, :b, :G, :h))
     (x, y, z, s) = map(name -> big.(getproperty(point, name)), (:x, :y, :z, :s))
+    status = Solvers.get_status(solver)
+    is_near = status in (Solvers.NearPrimalIllPosed, Solvers.NearDualIllPosed)
+    model_tol = (is_near ? solver.near_factor : 1) * solver.tol_illposed
     # the solver computes the residuals with rounding errors
-    model_tol = solver.tol_illposed + 2 * (model.n + model.p + model.q) * eps(T)
-    if Solvers.get_status(solver) == Solvers.PrimalIllPosed
+    model_tol += 2 * (model.n + model.p + model.q) * eps(T)
+    if status in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
         test_close_model(Matrix(G), h, z, A' * y, dot(b, y), model_tol)
     else
         test_close_model([A; G]', c, x, [zero(b); s], 0, model_tol)
