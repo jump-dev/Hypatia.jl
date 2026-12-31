@@ -103,10 +103,10 @@ function set_initial_point!(arr::AbstractVector{T}, cone::DoublyNonnegativeTri{T
     return arr
 end
 
-function update_feas(cone::DoublyNonnegativeTri{T}) where {T}
+function update_feas(cone::DoublyNonnegativeTri)
     @assert !cone.feas_updated
 
-    if all(>(eps(T)), cone.point)
+    if all(>(0), cone.point)
         svec_to_smat!(cone.mat, cone.point, cone.rt2)
         cone.fact_mat = cholesky!(Symmetric(cone.mat, :U), check = false)
         cone.is_feas = isposdef(cone.fact_mat)

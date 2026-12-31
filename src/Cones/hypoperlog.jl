@@ -62,11 +62,11 @@ function update_feas(cone::HypoPerLog{T}) where {T <: Real}
     v = cone.point[2]
     @views w = cone.point[3:end]
 
-    if v > eps(T) && all(>(eps(T)), w)
+    if v > 0 && all(>(0), w)
         u = cone.point[1]
-        cone.ϕ = sum(log(wi / v) for wi in w)
+        cone.ϕ = _add2_sum(w_i -> log(w_i / v), zero(T), w)
         cone.ζ = v * cone.ϕ - u
-        cone.is_feas = (cone.ζ > eps(T))
+        cone.is_feas = (cone.ζ > 0)
     else
         cone.is_feas = false
     end
@@ -75,14 +75,14 @@ function update_feas(cone::HypoPerLog{T}) where {T <: Real}
     return cone.is_feas
 end
 
-function is_dual_feas(cone::HypoPerLog{T}) where {T <: Real}
+function is_dual_feas(cone::HypoPerLog)
     u = cone.dual_point[1]
     @views w = cone.dual_point[3:end]
 
-    if all(>(eps(T)), w) && u < -eps(T)
+    if all(>(0), w) && u < 0
         v = cone.dual_point[2]
         sumlog = sum(log(w_i / -u) for w_i in w)
-        return (v - u * (sumlog + length(w)) > eps(T))
+        return (v - u * (sumlog + length(w)) > 0)
     end
 
     return false

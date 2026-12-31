@@ -95,6 +95,13 @@ sep_spectral_funs = [
         test_chordal_extension()
     end
 
+    @testset "points near the boundary, $T" for T in (Float32, Float64)
+        Random.seed!(1)
+        test_near_boundary(T)
+        test_long_sums(T)
+        test_singular_dual(T)
+    end
+
     @testset "check_numerics" begin
         test_check_numerics()
     end

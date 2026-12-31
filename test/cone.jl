@@ -381,6 +381,231 @@ function test_oracle_range(
     return
 end
 
+# whether the line search accepts the points s and z at μ = 1
+function accepts(cone::Cones.Cone{T}, s::Vector{T}, z::Vector{T}) where {T <: Real}
+    (q, cones) = (length(s), Cones.Cone{T}[cone])
+    model = Hypatia.Models.Model{T}(
+        T[0],
+        zeros(T, 0, 1),
+        T[],
+        zeros(T, q, 1),
+        zeros(T, q),
+        cones,
+    )
+    cand = Hypatia.Solvers.Point(model)
+    cand.primal_views[1] .= s
+    cand.dual_views[1] .= z
+    searcher = Hypatia.Solvers.StepSearcher{T}(model)
+    return Hypatia.Solvers.check_cone_prox(cone, 1, cand, searcher, one(T), zero(T))[1]
+end
+
+function load_feas(cone::Cones.Cone, point::Vector)
+    Cones.load_point(cone, point)
+    Cones.reset_data(cone)
+    return Cones.is_feas(cone)
+end
+
+function load_dual_feas(cone::Cones.Cone, point::Vector)
+    Cones.load_dual_point(cone, point)
+    return Cones.is_dual_feas(cone)
+end
+
+# the cones, in the number type R, with data that is rounded to T
+function boundary_cones(T::Type{<:Real}, R::Type{<:Real})
+    (U, Ps) = rand_interp(1, 2, Float64)
+    Ps = [R.(T.(P)) for P in Ps]
+    α = R[1, 1, 2] / 4
+    seps = (
+        Cones.NegLogSSF(),
+        Cones.NegEntropySSF(),
+        Cones.NegSqrtSSF(),
+        Cones.NegPower01SSF(1 // 3),
+        Cones.Power12SSF(4 // 3),
+    )
+    arrow = ([1, 2, 2, 3, 3], [1, 1, 2, 2, 3])
+    return Cones.Cone{R}[
+        Cones.Nonnegative{R}(3),
+        Cones.PosSemidefTri{R, R}(10),
+        Cones.PosSemidefTri{R, Complex{R}}(9),
+        Cones.DoublyNonnegativeTri{R}(6),
+        Cones.PosSemidefTriSparse{Cones.PSDSparseDense, R, R}(3, arrow...),
+        Cones.PosSemidefTriSparse{Cones.PSDSparseChordal, R, R}(3, arrow...),
+        Cones.EpiNormInf{R, R}(4),
+        Cones.EpiNormInf{R, Complex{R}}(5),
+        Cones.EpiNormEucl{R}(4),
+        Cones.EpiPerSquare{R}(5),
+        Cones.EpiNormSpectral{R, R}(2, 3),
+        Cones.EpiNormSpectralTri{R, R}(7),
+        Cones.MatrixEpiPerSquare{R, R}(2, 3),
+        Cones.GeneralizedPower{R}(α, 2),
+        Cones.HypoPowerMean{R}(α),
+        Cones.HypoGeoMean{R}(4),
+        Cones.HypoRootdetTri{R, R}(7),
+        Cones.HypoPerLog{R}(5),
+        Cones.HypoPerLogdetTri{R, R}(8),
+        (Cones.EpiPerSepSpectral{Cones.VectorCSqr{R}, R}(h, 3) for h in seps)...,
+        (Cones.EpiPerSepSpectral{Cones.MatrixCSqr{R, R}, R}(h, 2) for h in seps)...,
+        Cones.EpiRelEntropy{R}(7),
+        Cones.EpiTrRelEntropyTri{R, R}(7),
+        Cones.WSOSInterpNonnegative{R, R}(U, Ps),
+        Cones.WSOSInterpPosSemidefTri{R}(2, U, Ps),
+        Cones.WSOSInterpEpiNormEucl{R}(3, U, Ps),
+        Cones.WSOSInterpEpiNormOne{R}(3, U, Ps),
+    ]
+end
+
+# near the boundary, the tests of the points agree with exact ones up to a few units of
+# rounding of the entries, for points of any size, and the line search accepts no dual point
+# that is outside by more
+function test_near_boundary(T::Type{<:Real})
+    # the last point from x along dir, which leaves the cone
+    function last_inside(f, x, dir)
+        (lo, hi) = (big(0.0), big(1.0))
+        while f(x + hi * dir)
+            hi *= 2
+        end
+        for _ in 1:80
+            mid = (lo + hi) / 2
+            f(x + mid * dir) ? (lo = mid) : (hi = mid)
+        end
+        return x + lo * dir
+    end
+    # each entry of x changed by n eps, inwards if n > 0
+    move(x, normal, n) = T.(x .* (1 .+ n * big(eps(T)) * sign.(x .* normal)))
+    max_scale = (T == Float32 ? 30 : 300)
+
+    for (cone, cone_big) in zip(boundary_cones(T, T), boundary_cones(T, BigFloat)), _ in 1:3
+        foreach(Cones.setup_data!, (cone, cone_big))
+        center = big.(Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone))
+        dir = big.(randn(length(center)))
+        load_feas(cone_big, center + 2^20 * dir) && (dir *= -1)
+        s = last_inside(x -> load_feas(cone_big, x), center, dir)
+        @assert load_feas(cone_big, s)
+        normal = -Cones.grad(cone_big)
+        # the logarithms in this cone are not relative, so their errors grow with the scale
+        n = (cone isa Cones.EpiTrRelEntropyTri ? 1000 : 8)
+        for k in (-max_scale, -20, 0, 20, max_scale), move_n in (-n, n)
+            x = move(s, normal, move_n)
+            @test load_feas(cone, T(2)^k * x) == load_feas(cone_big, big.(x))
+        end
+
+        # points near s and their images -∇F, which are near the boundary of the dual cone
+        for k in round.(Int, precision(T) .* (0.3, 0.6, 0.9))
+            sk = s + (center - s) / big(2)^k
+            @assert load_feas(cone_big, sk)
+            zk = -Cones.grad(cone_big)
+            scale = T(2)^rand(-20:20)
+            accepted = accepts(cone, scale * T.(sk), T.(zk) / scale)
+            # TODO near the boundary, a factorization of the explicit Hessian loses the small
+            # eigenvalues, so the proximity is inaccurate in cones without another inverse
+            has_fact = hasproperty(cone, :hess_fact_updated) && cone.hess_fact_updated
+            has_fact |= (cone isa Cones.WSOSInterpEpiNormOne) # factorizes blocks
+            k > 0.5 * precision(T) || @test accepted
+            has_fact && continue
+
+            outwards = -zk .* sign.(sk .* zk)
+            load_dual_feas(cone_big, zk + outwards) && continue # has no test
+            z = last_inside(x -> load_dual_feas(cone_big, x), zk, outwards)
+            x = move(z, sk, -8)
+            @test !accepts(cone, scale * T.(sk), x / scale)
+            # the sums of this test are not compensated
+            for l in (-max_scale, 0, max_scale), n in (-1000, 1000)
+                x = move(z, sk, n)
+                @test load_dual_feas(cone, T(2)^l * x) == load_dual_feas(cone_big, big.(x))
+            end
+        end
+    end
+    return
+end
+
+# the dual test does not throw for singular matrices, where the factorization can succeed
+# although a computed eigenvalue is not positive
+function test_singular_dual(T::Type{<:Real})
+    cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, T}, T}(Cones.NegLogSSF(), 2)
+    Cones.setup_data!(cone)
+    for _ in 1:100
+        (a, b) = rand(T, 2)
+        z = T[1, 10 ^ 4, a ^ 2, sqrt(T(2)) * a * b, b ^ 2]
+        @test load_dual_feas(cone, z) isa Bool
+    end
+    return
+end
+
+# points that are outside by a few eps, less than the rounding error of a long sum or a power
+function test_long_sums(T::Type{<:Real})
+    ϵ = eps(T)
+    # the norm of w is 1 + 128ϵ to first order
+    w = vcat(one(T), fill(sqrt(ϵ) / 2, 1024))
+    u = 1 + 124 * ϵ
+    # the powers divided by their sum 1 + 400ϵ
+    α = vcat(one(T), fill(25 * ϵ / 16, 256))
+    third = fill(T(1) / 3, 3000)
+    for (cone, s) in (
+        (Cones.EpiNormEucl{T}(3), T[5, 3, 4]),
+        (Cones.EpiNormEucl{T}(1026), vcat(u, w)),
+        (Cones.EpiPerSquare{T}(1027), vcat(u, u / 2, w)),
+        (Cones.GeneralizedPower{T}(T[0.5, 0.5], 1025), vcat(u, u, w)),
+        (Cones.HypoPowerMean{T}(α), vcat(1 + 1114 * ϵ, one(T), fill(T(16), 256))),
+        (Cones.GeneralizedPower{T}(α, 1), vcat(one(T), fill(T(16), 256), 1 + 1114 * ϵ)),
+        (
+            Cones.HypoGeoMean{T}(1026),
+            vcat(T(big(w[2])^(1024 // 1025) * (1 + 4 * big(ϵ))), w),
+        ),
+        (
+            Cones.HypoPerLog{T}(3002),
+            vcat(T(-3000 * log(big(3)) * (1 - 4 * big(ϵ))), one(T), third),
+        ),
+    )
+        Cones.setup_data!(cone)
+        @test !load_feas(cone, s)
+    end
+
+    # nearest to the boundary from each side, with sums of equal terms
+    for x in T[1 / 3, 1.7], n in (1000, 10^5)
+        w = fill(x, n)
+        seps = (Cones.NegLogSSF(), Cones.NegEntropySSF(), Cones.NegSqrtSSF())
+        for (C, s) in (
+            (R -> Cones.HypoPerLog{R}(2 + n), vcat(T(-9n), T(1.3), w)),
+            (R -> Cones.EpiRelEntropy{R}(1 + 2n), vcat(T(9n), fill(T(1.3), n), w)),
+            (
+                (R -> Cones.EpiPerSepSpectral{Cones.VectorCSqr{R}, R}(h, n)) =>
+                    vcat(T(9n), T(1.3), w) for h in seps
+            )...,
+        )
+            (cone, cone_big) = (C(T), C(BigFloat))
+            foreach(Cones.setup_data!, (cone, cone_big))
+            @test load_feas(cone_big, big.(s))
+            # the slack is the inverse of the first entry of the gradient
+            u = s[1] + inv(Cones.grad(cone_big)[1])
+            inwards = -sign(Cones.grad(cone_big)[1])
+            for m in (-4, 4)
+                s[1] = T(u + m * inwards * n * big(ϵ))
+                @test load_feas(cone, s) == (m > 0)
+            end
+        end
+    end
+
+    # the dual point (u, w) is outside, and s is the center for a point kϵ from it
+    for n in (1024, 10^5)
+        w = vcat(one(T), fill(sqrt(ϵ) / 2, n))
+        r = sqrt(sum(abs2, big.(w)))
+        z = vcat(T(r, RoundDown), w)
+        for k in 2 .^ (0:16)
+            t = r * (1 + k * big(ϵ))
+            s = T.(2 / (t^2 - r^2) * vcat(t, -w))
+            cone = Cones.EpiNormEucl{T}(n + 2)
+            Cones.setup_data!(cone)
+            @test !accepts(cone, s, z)
+            k < 128 || @test accepts(cone, s, T.(vcat(t, w)))
+            # the same points of the rotated cone
+            cone = Cones.EpiPerSquare{T}(n + 3)
+            Cones.setup_data!(cone)
+            @test !accepts(cone, vcat(s[1] / 2, s), vcat(z[1], z[1] / 2, w))
+        end
+    end
+    return
+end
+
 function perturb_scale!(point::Vector{T}, noise::T, scale::T) where {T <: Real}
     if !iszero(noise)
         @. point += 2 * noise * rand(T) - noise

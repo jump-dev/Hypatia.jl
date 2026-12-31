@@ -82,11 +82,14 @@ function update_feas(cone::GeneralizedPower{T}) where {T <: Real}
     @assert !cone.feas_updated
     @views u = cone.point[cone.u_idxs]
 
-    if all(>(eps(T)), u)
-        cone.z = exp(2 * sum(α_i * log(u_i) for (α_i, u_i) in zip(cone.α, u)))
-        @views cone.w2 = sum(abs2, cone.point[cone.w_idxs])
+    if all(>(0), u)
+        # relative to an entry, since exp multiplies the error of a large sum
+        u1 = u[1]
+        sumlog = _add2_sum(((α_i, u_i),) -> α_i * log(u_i / u1), zero(T), zip(cone.α, u))
+        cone.z = abs2(u1 * exp(sumlog))
+        @views cone.w2 = _add2_sum(abs2, zero(T), cone.point[cone.w_idxs])
         cone.zw = cone.z - cone.w2
-        cone.is_feas = (cone.zw > eps(T))
+        cone.is_feas = (cone.zw > 0)
     else
         cone.is_feas = false
     end
@@ -95,13 +98,13 @@ function update_feas(cone::GeneralizedPower{T}) where {T <: Real}
     return cone.is_feas
 end
 
-function is_dual_feas(cone::GeneralizedPower{T}) where {T <: Real}
+function is_dual_feas(cone::GeneralizedPower)
     @views u = cone.dual_point[cone.u_idxs]
 
-    if all(>(eps(T)), u)
+    if all(>(0), u)
         # not squared, since the dual point can be near zero
         p = exp(sum(α_i * log(u_i / α_i) for (α_i, u_i) in zip(cone.α, u)))
-        @views return (p - norm(cone.dual_point[cone.w_idxs]) > eps(T))
+        @views return (p > norm(cone.dual_point[cone.w_idxs]))
     end
 
     return false

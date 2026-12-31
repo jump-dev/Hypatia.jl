@@ -79,10 +79,13 @@ function update_feas(cone::HypoPowerMean{T}) where {T <: Real}
     u = cone.point[1]
     @views w = cone.point[2:end]
 
-    if all(>(eps(T)), w)
-        cone.ϕ = exp(sum(α_i * log(w_i) for (α_i, w_i) in zip(cone.α, w)))
+    if all(>(0), w)
+        # relative to an entry, since exp multiplies the error of a large sum
+        w1 = w[1]
+        sumlog = _add2_sum(((α_i, w_i),) -> α_i * log(w_i / w1), zero(T), zip(cone.α, w))
+        cone.ϕ = w1 * exp(sumlog)
         cone.ζ = cone.ϕ - u
-        cone.is_feas = (cone.ζ > eps(T))
+        cone.is_feas = (cone.ζ > 0)
     else
         cone.is_feas = false
     end
@@ -91,14 +94,14 @@ function update_feas(cone::HypoPowerMean{T}) where {T <: Real}
     return cone.is_feas
 end
 
-function is_dual_feas(cone::HypoPowerMean{T}) where {T <: Real}
+function is_dual_feas(cone::HypoPowerMean)
     u = cone.dual_point[1]
     @views w = cone.dual_point[2:end]
     α = cone.α
 
-    if u < -eps(T) && all(>(eps(T)), w)
+    if u < 0 && all(>(0), w)
         sumlog = sum(α_i * log(w_i / α_i) for (α_i, w_i) in zip(α, w))
-        return (exp(sumlog) + u > eps(T))
+        return (exp(sumlog) + u > 0)
     end
 
     return false

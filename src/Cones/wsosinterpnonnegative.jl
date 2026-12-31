@@ -114,9 +114,9 @@ function update_feas(cone::WSOSInterpNonnegative)
     return cone.is_feas
 end
 
-function is_dual_feas(cone::WSOSInterpNonnegative{T}) where {T}
+function is_dual_feas(cone::WSOSInterpNonnegative)
     # condition is necessary but not sufficient for dual feasibility
-    return all(>(eps(T)), cone.dual_point)
+    return all(>(0), cone.dual_point)
 end
 
 function update_grad(cone::WSOSInterpNonnegative)
