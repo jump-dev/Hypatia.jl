@@ -585,6 +585,18 @@ function test_long_sums(T::Type{<:Real})
         end
     end
 
+    # products whose first entries are sums of equal terms: at the vector of ones the slack is
+    # 1, and for d = (0, 0, a) these entries are -n a and n a / 3
+    n = 10^6
+    cone = Cones.EpiRelEntropy{T}(1 + 2n)
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, ones(T, 1 + 2n))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    d = vcat(zeros(T, 1 + n), fill(T(1) / 3, n))
+    @test Cones.sqrt_hess_prod!(similar(d), d, cone)[1] ≈ -n * d[end] rtol = 4ϵ
+    @test Cones.inv_hess_prod!(similar(d), d, cone)[1] ≈ n * d[end] / 3 rtol = 4ϵ
+
     # the dual point (u, w) is outside, and s is the center for a point kϵ from it
     for n in (1024, 10^5)
         w = vcat(one(T), fill(sqrt(ϵ) / 2, n))
