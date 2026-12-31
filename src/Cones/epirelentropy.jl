@@ -306,19 +306,6 @@ function relent_diff_scales(cone::EpiRelEntropy)
     return @. cone.temp2 = sqrt(w / 2 + z / 4) / sqrt(z / 2)
 end
 
-# init + Σ terms with Neumaier's compensation: the first entries of the products below sum
-# pair terms that cancel the u term and each other, which any plain summation order can
-# leave with no correct digits
-function relent_compensated_sum(init::T, terms::AbstractVector{T}) where {T <: Real}
-    s = init
-    c = zero(T)
-    @inbounds for t in terms
-        (s, err) = _two_sum(s, t)
-        c += err
-    end
-    return s + c
-end
-
 # solving S' x = arr[:, j] gives x₁ = y = z arr[1, j], and pair l then needs
 # a = v (arr_v - σ y) and b = w (arr_w - τ y), whose sum and difference give its entries
 function relent_pair_rhs(cone::EpiRelEntropy, arr::AbstractVecOrMat, j::Int, l::Int, y)
@@ -331,8 +318,9 @@ end
 
 # z' / z along dir = (du, dv, dw), for the slack z = u - Σ wᵢ log(wᵢ / vᵢ) and
 # z' = du + Σ ((wᵢ dvᵢ / vᵢ - dwᵢ) - log(wᵢ / vᵢ) dwᵢ); the inner difference is exactly zero for
-# a radial pair (dv, dw) = (v, w), the sum is compensated since its terms cancel near the
-# boundary, and halves cannot overflow
+# a radial pair (dv, dw) = (v, w), the sum is compensated since near the boundary its terms
+# cancel du and each other, which can leave a plain sum with no correct digits, and halves
+# cannot overflow
 function relent_rel_slack_dir(cone::EpiRelEntropy{T}, dir::AbstractVector) where {T <: Real}
     pair_terms = cone.temp1
     @inbounds for (l, i, k) in zip(1:(cone.w_dim), cone.v_idxs, cone.w_idxs)
@@ -340,7 +328,7 @@ function relent_rel_slack_dir(cone::EpiRelEntropy{T}, dir::AbstractVector) where
         pair_terms[l] =
             (cone.point[k] * (dir[i] / cone.point[i] / 2) - dw2) - cone.lwv[l] * dw2
     end
-    return 2 * (relent_compensated_sum(T(dir[1] / 2), pair_terms) / cone.z)
+    return 2 * (_add2_sum(identity, T(dir[1] / 2), pair_terms) / cone.z)
 end
 
 function sqrt_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
@@ -382,7 +370,7 @@ end
 # S⁻¹ S⁻ᵀ: each pair keeps its sum and its difference shrinks by z / (z + 2w); the weights
 # w / (z + 2w) and z / (z + 2w) avoid cancelling a pure difference or a small w, and the
 # first entry takes z (σ' prod_v + τ' prod_w) as Σ w zd (a - b) - log(w / v) prod_w,
-# which has no factor 1 / z
+# which has no factor 1 / z; this sum is compensated for the reason in relent_rel_slack_dir
 function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiRelEntropy)
     @assert cone.grad_updated
     z = cone.z
@@ -400,7 +388,7 @@ function inv_hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Epi
             wzd = w * zd
             pair_terms[l] = cone.lwv[l] * prod[k, j] - (wzd * a - wzd * b)
         end
-        prod[1, j] = relent_compensated_sum(z * y, pair_terms)
+        prod[1, j] = _add2_sum(identity, z * y, pair_terms)
     end
     return prod
 end
