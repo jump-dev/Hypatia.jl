@@ -1001,6 +1001,36 @@ end
         end
     end
 
+    @testset "directions that allow no step, $T" for T in all_reals
+        # minimize the norm of x subject to sum(x) = 6
+        cones = Cone{T}[Cones.EpiNormEucl{T}(4)]
+        (c, A, G) = (T[1, 0, 0, 0], T[0 1 1 1], -one(T) * I)
+        model = Hypatia.Models.Model{T}(c, A, T[6], G, zeros(T, 4), cones)
+        # tau is negative after a step with a spoiled direction, which the refinement cannot
+        # repair. The first direction of an iteration is the one for centering without adjustment,
+        # which allows a step only if it is not spoiled
+        for (num_good, num_iters) in ((1, 1), (0, 0))
+            num_solves = 0
+            function spoil!(sol, is_refinement)
+                is_refinement && return fill!(sol.vec, 0)
+                num_solves += 1
+                num_solves > num_good && (sol.tau[] = -abs2(inv(eps(T))))
+                return sol
+            end
+            syssolver =
+                InaccurateSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}(), spoil!)
+            stepper = Solvers.CombinedStepper{T}()
+            options = (; verbose = false, stepper, syssolver)
+            solver = Solvers.Solver{T}(; options...)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.NumericalFailure
+            @test Solvers.get_num_iters(solver) == num_iters
+            @test stepper.cent_only && stepper.unadj_only
+            @test all(isfinite, Solvers.get_x(solver))
+        end
+    end
+
     @testset "failed factorization of the linear system, $T" for T in all_reals
         # minimize the norm of x subject to sum(x) = 6
         cones = Cone{T}[Cones.EpiNormEucl{T}(4)]
