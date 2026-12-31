@@ -700,13 +700,110 @@ end
         end
 
         @testset "singular sparse matrix after the shift" begin
-            for (cache, shift) in (
-                (Hypatia.UMFPACKNonSymCache{Float64}(), sqrt(eps())),
-                (Hypatia.CHOLMODSymCache{Float64}(), 1e-4),
+            cache = Hypatia.UMFPACKNonSymCache{Float64}()
+            @test !Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [0, -sqrt(eps())]))
+            @test Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [1, -sqrt(eps())]))
+        end
+
+        @testset "wrong pivots of a quasidefinite sparse matrix" begin
+            # for many independent models with 4 variables and 6 inequalities. The rows of the
+            # inequalities of a model are parallel, so in every order of elimination all pivots
+            # after its first one would be as small as the shift or the Hessian entries hess
+            G = blockdiag(
+                [sparse([inv(i) * sqrt(j + k) for i in 1:6, j in 1:4]) for k in 1:40]...,
             )
-                @test !Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [0, -shift]))
-                @test Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [1, -shift]))
+            (q, n) = size(G)
+            (x, y, z) = (1:n, n .+ (1:1), (n + 1) .+ (1:q))
+            shift = sqrt(eps())
+            matrix(hess) = [
+                shift*I spzeros(n, 1 + q) # only the lower triangle
+                sparse([1], [1], [1.0], 1, n) -shift*I spzeros(1, q)
+                G spzeros(q, 1) -hess*I
+            ]
+            function has_right_signs(fact)
+                pivots = invpermute!(diag(fact), fact.p)
+                return all(>(0), pivots[x]) && all(<(0), pivots[[y; z]])
             end
+
+            A = matrix(1e-10)
+            fact = ldlt(Symmetric(A, :L), check = false)
+            @test !issuccess(fact) || !has_right_signs(fact)
+
+            cache = Hypatia.CHOLMODSymCache{Float64}()
+            @test Hypatia.update_fact(cache, A, x, y)
+            @test has_right_signs(cache.cholmod)
+            larger_shift = cache.shift
+            @test shift < larger_shift < 1
+
+            # the larger shift stays until it is reset, and is not needed for larger Hessians
+            A = matrix(1.0)
+            b = ones(size(A, 1))
+            for shift_k in (larger_shift, shift)
+                @test Hypatia.update_fact(cache, A, x, y)
+                @test cache.shift == shift_k
+                sol = Hypatia.inv_prod(cache, zero(b), A, b)
+                res = b - Symmetric(A, :L) * sol
+                @test res[x] ≈ (shift_k - shift) * sol[x] atol = 1e-6
+                @test res[y] ≈ (shift - shift_k) * sol[y] atol = 1e-6
+                @test norm(res[z]) < 1e-6
+                Hypatia.reset_shift(cache)
+            end
+
+            # after a failure, no matrix is factorized until the shift is reset
+            A_nan = copy(A)
+            A_nan.nzval[end] = NaN
+            @test !Hypatia.update_fact(cache, A_nan, x, y)
+            @test !Hypatia.update_fact(cache, A, x, y)
+            Hypatia.reset_shift(cache)
+            @test Hypatia.update_fact(cache, A, x, y)
+            @test cache.shift == shift
+
+            # a Hessian that is indefinite because of rounding
+            (x, y, z) = (1:1, 2:1, 2:3)
+            A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; 1+eps() 1])]
+            fact = ldlt(Symmetric(A, :L), check = false)
+            @test issuccess(fact) && !has_right_signs(fact)
+            cache = Hypatia.CHOLMODSymCache{Float64}()
+            @test Hypatia.update_fact(cache, A, x, y)
+            @test has_right_signs(cache.cholmod)
+        end
+
+        @testset "limits of the pivots" begin
+            # the pivots are in the order z, x, y
+            is_right(pivots) = Hypatia.has_right_pivots(pivots, [3, 1, 2], 1:1, 2:2, 0.5)
+            @test is_right([-1e-100, 0.25, -0.25])
+            for wrong in
+                ([0, 1, -1], [1, 1, -1], [-1, 0.24, -1], [-1, -1, -1], [-1, 1, -0.24])
+                @test !is_right(Float64.(wrong))
+            end
+            for i in 1:3
+                pivots = [-1.0, 1, -1]
+                pivots[i] = NaN
+                @test !is_right(pivots)
+            end
+        end
+
+        @testset "a modified model starts with the smallest shift" begin
+            T = Float64
+            model = Hypatia.Models.Model{T}(
+                T[-1, -2],
+                zeros(T, 0, 2),
+                T[],
+                sparse(T[1 1; 3 1; -1 0; 0 -1]),
+                T[4, 6, 0, 0],
+                Cone{T}[Cones.Nonnegative{T}(4)],
+            )
+            syssolver = Solvers.SymIndefSparseSystemSolver{T}()
+            solver = Solvers.Solver{T}(; verbose = false, syssolver)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            x = Solvers.get_x(solver)
+            syssolver.block_solver.fact_cache.shift = 0.1
+            Solvers.modify_c(solver, model.c)
+            @test solver.reuse_setup
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_x(solver) == x
         end
     end
 
