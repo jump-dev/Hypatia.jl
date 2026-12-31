@@ -531,7 +531,7 @@ function test_singular_dual(T::Type{<:Real})
     return
 end
 
-# a point whose matrix W / v overflows is not feasible
+# a point whose matrix W / v overflows is rejected, also if it is feasible in exact arithmetic
 function test_perspective_overflow(T::Type{<:Real})
     for R in (T, Complex{T})
         cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, R}, T}(Cones.NegLogSSF(), 2)
