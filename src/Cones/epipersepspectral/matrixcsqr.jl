@@ -145,6 +145,8 @@ function is_dual_feas(cone::EpiPerSepSpectral{<:MatrixCSqr})
     svec_to_smat!(uiw, w, cache.rt2)
     uiw ./= u
     uiw_λ = eigvals!(Hermitian(uiw, :U))
+    # these can be nonpositive by rounding although the factorization succeeded
+    h_conj_dom_pos(cone.h) && !all(>(0), uiw_λ) && return false
     return (cone.dual_point[2] - u * h_conj(uiw_λ, cone.h) > 0)
 end
 

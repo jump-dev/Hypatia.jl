@@ -518,6 +518,19 @@ function test_near_boundary(T::Type{<:Real})
     return
 end
 
+# the dual test does not throw for singular matrices, where the factorization can succeed
+# although a computed eigenvalue is not positive
+function test_singular_dual(T::Type{<:Real})
+    cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, T}, T}(Cones.NegLogSSF(), 2)
+    Cones.setup_data!(cone)
+    for _ in 1:100
+        (a, b) = rand(T, 2)
+        z = T[1, 10 ^ 4, a ^ 2, sqrt(T(2)) * a * b, b ^ 2]
+        @test load_dual_feas(cone, z) isa Bool
+    end
+    return
+end
+
 # points that are outside by a few eps, less than the rounding error of a long sum or a power
 function test_long_sums(T::Type{<:Real})
     ϵ = eps(T)
