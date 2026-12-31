@@ -323,7 +323,11 @@ function set_block!(lhs::SparseMatrixCSC, block::ConeBlock, cone::Cones.Cone)
     return
 end
 
-factorize_lhs(solver::Sparse, ::BlockSystem) = update_fact(solver.fact_cache, solver.lhs)
+function factorize_lhs(solver::Sparse, system::BlockSystem)
+    system.is_symmetric || return update_fact(solver.fact_cache, solver.lhs)
+    (x, y) = first.(system.diag_signs)
+    return update_fact(solver.fact_cache, solver.lhs, x, y)
+end
 
 function solve_blocks(solver::Sparse, sol::Vector, rhs::Vector)
     inv_prod(solver.fact_cache, sol, solver.lhs, rhs)
@@ -431,6 +435,9 @@ function solver_name(::BlockSystemSolver{T, E, S}) where {T, E, S}
 end
 
 free_memory(syssolver::BlockSystemSolver) = free_memory(syssolver.block_solver)
+function reset_shift(syssolver::SymIndefSparseSystemSolver)
+    return reset_shift(syssolver.block_solver.fact_cache)
+end
 
 function load(syssolver::BlockSystemSolver{T}, solver::Solver{T}) where {T <: Real}
     system = syssolver.system = block_system(syssolver.elim, solver.model)
