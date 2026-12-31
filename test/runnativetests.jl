@@ -62,6 +62,26 @@ function Solvers.solve_system(s::InaccurateSystemSolver, solver::Solvers.Solver,
     return sol
 end
 
+# cache for a sparse symmetric system with only the methods that the HSL and Pardiso extensions
+# have, whose tests need licenses
+mutable struct BunchKaufmanCache{T <: Real} <: Hypatia.SparseSymCache{T}
+    analyzed::Bool
+    fact::BunchKaufman{T}
+    BunchKaufmanCache{T}() where {T <: Real} = new{T}(false)
+end
+
+Hypatia.int_type(::BunchKaufmanCache) = Int
+Hypatia.free_memory(::BunchKaufmanCache) = nothing
+
+function Hypatia.update_fact(cache::BunchKaufmanCache, A::SparseMatrixCSC)
+    cache.fact = bunchkaufman(Symmetric(Matrix(A), :L), check = false)
+    return issuccess(cache.fact)
+end
+
+function Hypatia.inv_prod(cache::BunchKaufmanCache, x::Vector, ::SparseMatrixCSC, b::Vector)
+    return ldiv!(x, cache.fact, b)
+end
+
 # stepper with a given function for the step
 struct StubStepper{T <: Real} <: Solvers.Stepper{T}
     step::Function
@@ -683,6 +703,21 @@ end
         Solvers.solve(solver)
         @test Solvers.get_status(solver) == Solvers.Optimal
         @test Solvers.get_primal_obj(solver) ≈ 1 atol = 1e-7
+    end
+
+    @testset "sparse symmetric factorization of the user, $T" for T in (Float32, Float64)
+        # min -x - 2y : x + y <= 4, 3x + y <= 6, x >= 0, y >= 0
+        cones = Cone{T}[Cones.Nonnegative{T}(4)]
+        G = sparse(T[1 1; 3 1; -1 0; 0 -1])
+        model =
+            Hypatia.Models.Model{T}(T[-1, -2], zeros(T, 0, 2), T[], G, T[4, 6, 0, 0], cones)
+        fact_cache = BunchKaufmanCache{T}()
+        syssolver = Solvers.SymIndefSparseSystemSolver{T}(; fact_cache)
+        solver = Solvers.Solver{T}(; verbose = false, syssolver)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ -8 rtol = sqrt(eps(T))
     end
 
     if Hypatia.USE_GPL_LIBS
