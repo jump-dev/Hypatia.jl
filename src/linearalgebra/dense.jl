@@ -70,7 +70,7 @@ ldiv_tri!(U::LinearAlgebra.AbstractTriangular, B::AbstractVecOrMat) = ldiv!(U, B
 # helpers for updating symmetric/Hermitian eigendecomposition
 
 # divide and conquer (syevd) is much faster than the QR iteration (syev) for large matrices, but
-# the LAPACK of Julia 1.10 computes a too small workspace for Float32 matrices of side >= 2895
+# the LAPACK of Julia 1.10 computes a too small workspace for some large Float32 matrices
 const lapack_eigen! = (VERSION < v"1.11" ? LAPACK.syev! : LAPACK.syevd!)
 
 update_eigen!(X::Matrix{<:BlasFloat}) = lapack_eigen!('V', 'U', X)[1]
