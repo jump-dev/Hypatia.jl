@@ -79,6 +79,7 @@ end
 
 include("blocks.jl")
 include("qrchol.jl")
+include("choice.jl")
 
 # whether the solver uses the dual form of qrchol.jl, which solves for x, z, and s together
 uses_dual_form(::SystemSolver) = false

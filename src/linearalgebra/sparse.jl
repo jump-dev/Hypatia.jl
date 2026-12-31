@@ -30,6 +30,7 @@ diag_min(::SparseSymCache{Float64}) = sqrt(eps())
 # sparse cache interface, also implemented by the HSL and Pardiso extensions
 function int_type end
 function update_fact end # returns whether the factorization succeeded
+function fact_ops end # only for the default symmetric cache
 function inv_prod end
 function free_memory end
 
@@ -179,6 +180,16 @@ symmetric
         return x
     end
 
+    # number of operations of the factorization, which a symbolic analysis finds without doing it
+    function fact_ops(
+        ::CHOLMODSymCache{Float64},
+        A::SparseMatrixCSC{Float64, SparseArraysInt},
+    )
+        SparseArrays.CHOLMOD.symbolic(SparseArrays.CHOLMOD.Sparse(Symmetric(A, :L)))
+        # sum of the squared numbers of nonzeros in the columns of the factor
+        return SparseArrays.CHOLMOD.getcommon(SparseArraysInt)[].fl
+    end
+
     # default to CHOLMOD
     SparseSymCache{Float64}() = CHOLMODSymCache{Float64}()
 
@@ -186,5 +197,13 @@ symmetric
 helpers
 =#
 
-    free_memory(::Union{UMFPACKNonSymCache{Float64}, CHOLMODSymCache{Float64}}) = nothing
+    const SuiteSparseCache = Union{UMFPACKNonSymCache{Float64}, CHOLMODSymCache{Float64}}
+
+    free_memory(::SuiteSparseCache) = nothing
+
+    # a factorization has pointers to memory that is freed with it, so a copy of the cache gets its own
+    # factorization when it needs one
+    function Base.deepcopy_internal(cache::SuiteSparseCache, copies::IdDict)
+        return get!(() -> typeof(cache)(), copies, cache)
+    end
 end # @static if USE_GPL_LIBS
