@@ -106,7 +106,7 @@ function solve_subsystem3(
     return sol
 end
 
-# the dual form needs the inverse of the matrix of the primal form
+# the dual form weights the cones with the inverses of the matrices of the primal form
 function block_hess_prod!(
     prod_k::AbstractVecOrMat{T},
     arr_k::AbstractVecOrMat{T},
@@ -188,8 +188,10 @@ function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T
     (n, p, q) = (model.n, model.p, model.q)
     cone_idxs = model.cone_idxs
 
-    syssolver.is_dual =
-        iszero(p) && !iszero(n) && something(syssolver.use_dual_form, q - n < n)
+    # the dual form needs the QR factorization of G. That of the setup also has the rows of equalities
+    # that were not eliminated before it, even if all of them were removed after it as dependent
+    has_G_fact = !iszero(n) && size(solver.AG_fact.Q, 1) == q
+    syssolver.is_dual = has_G_fact && something(syssolver.use_dual_form, q - n < n)
     if syssolver.is_dual
         (G_fact, syssolver.G_perm) = independent_qr(solver.AG_fact, n)
         syssolver.G_fact = IndependentQR{T}(block_reflectors(G_fact.Q), G_fact.R)
@@ -344,7 +346,8 @@ function solve_dual_form(
     if !isempty(U2)
         v = ldiv!(syssolver.fact, U2' * (-rhs.z - s))
         # change s by a product with v. If we computed it from the new z, then the rounding error of
-        # z would be multiplied by large Hessians or their inverses
+        # z would be multiplied by large Hessians or their inverses. If s for v = 0 is much larger than
+        # the final s, then digits cancel, which the refinement of the directions corrects
         mul!(syssolver.Gx, U2, v)
         z .-= syssolver.Gx
         for (k, cone_k) in enumerate(model.cones)

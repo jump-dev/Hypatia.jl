@@ -1733,7 +1733,7 @@ end
             b = Matrix(A) * test_rand(n)
             model = Hypatia.Models.Model{T}(c, A, b, G, test_rand(q), cones)
             syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form)
-            options = (; default_options..., opts..., syssolver, iter_limit = 2)
+            options = (; default_options..., opts..., syssolver, iter_limit = 0)
             solver = Solvers.Solver{T}(; options...)
             Solvers.load(solver, model)
             Solvers.solve(solver)
@@ -1748,11 +1748,23 @@ end
             dir = solver.stepper.dir
             fill!(dir.vec, NaN)
             Solvers.solve_system(syssolver, solver, dir, rhs)
-            # rounding errors are multiplied by the Hessians or their inverses
-            hess = [Matrix(Cones.hess(cone)) for cone in solver.model.cones]
-            scale = maximum(H -> max(1, norm(H), norm(inv(H))), hess)
-            res = Solvers.apply_lhs(solver.stepper, solver).vec - rhs.vec
-            @test norm(res) <= 10 * eps(T) * scale * norm(dir.vec)
+            # the residual of each block of equations is small compared to its terms; the Hessians at the
+            # initial point and their inverses are of size about 1
+            res = Solvers.apply_lhs(solver.stepper, solver)
+            (; A, b, c, G, h) = solver.model
+            (x, y, z, tau, s, kap) = norm.((dir.x, dir.y, dir.z, dir.tau, dir.s, dir.kap))
+            sizes = (
+                x = norm(A) * y + norm(G) * z + norm(c) * tau,
+                y = norm(A) * x + norm(b) * tau,
+                z = norm(G) * x + norm(h) * tau + s,
+                tau = norm(c) * x + norm(b) * y + norm(h) * z + kap,
+                s = z + s,
+                kap = tau + kap,
+            )
+            for (block, block_size) in pairs(sizes)
+                res_norm = norm(getproperty(res, block) - getproperty(rhs, block))
+                @test res_norm <= 50 * eps(T) * block_size
+            end
         end
 
         cones = Cone{T}[
@@ -1794,29 +1806,69 @@ end
             test_direction(type(add(A)), type(add(G)), cones, use_dual_form; opts...)
         end
 
+        # the dual form at a point where the Hessian has large or small entries
+        function get_direction(c, G, point, rhs, refine)
+            (q, n) = size(G)
+            cone = Cones.Nonnegative{T}(q)
+            model = Hypatia.Models.Model{T}(
+                c,
+                zeros(T, 0, n),
+                T[],
+                G,
+                zeros(T, q),
+                Cone{T}[cone],
+            )
+            syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form = true)
+            options = (; default_options..., syssolver, rescale = false, iter_limit = 0)
+            solver = Solvers.Solver{T}(; options...)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            Cones.load_point(cone, point)
+            Cones.reset_data(cone)
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            (solver.mu, solver.point.tau[], solver.res_norm_cutoff) = (1, 1, 10 * eps(T))
+            @test Solvers.update_lhs(syssolver, solver)
+            stepper = solver.stepper
+            stepper.rhs.vec .= rhs
+            if refine
+                @test Solvers.get_directions(stepper, solver)
+            else
+                Solvers.solve_system(syssolver, solver, stepper.dir, stepper.rhs)
+            end
+            @test Solvers.apply_lhs(stepper, solver).vec ≈ rhs
+            return stepper.dir
+        end
+        large = T(2)^(div(precision(T), 2) + 1)
         # z is rounded to 1, for which the equation of the cone gives s = 0 instead of -1
-        point = T(2)^(div(precision(T), 2) + 1)
-        cone = Cones.Nonnegative{T}(1)
-        c = [1 / abs2(point)]
-        model =
-            Hypatia.Models.Model{T}(c, zeros(T, 0, 1), T[], T[-1;;], T[0], Cone{T}[cone])
-        syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form = true)
-        options = (; default_options..., syssolver, rescale = false, iter_limit = 0)
-        solver = Solvers.Solver{T}(; options...)
-        Solvers.load(solver, model)
-        Solvers.solve(solver)
-        Cones.load_point(cone, [point])
-        Cones.reset_data(cone)
-        @test Cones.is_feas(cone)
-        Cones.grad(cone)
-        (solver.mu, solver.point.tau[]) = (1, 1)
-        @test Solvers.update_lhs(syssolver, solver)
-        rhs = Solvers.Point(solver.model)
-        rhs.vec .= T[-1, 0, 1, 1, 0]
-        dir = solver.stepper.dir
-        Solvers.solve_system(syssolver, solver, dir, rhs)
-        @test dir.s ≈ [-1]
-        @test Solvers.apply_lhs(solver.stepper, solver).vec ≈ rhs.vec
+        rounded =
+            get_direction([1 / abs2(large)], T[-1;;], [large], T[-1, 0, 1, 1, 0], false)
+        @test rounded.s ≈ [-1]
+        # s for v = 0 is abs2(large), but the final s is 1, so the digits of s cancel before the refinement
+        unit = T[0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+        refined = get_direction(zeros(T, 2), T[1 0; 0 1; 1 0], [large, 1, 1], unit, true)
+        @test refined.x ≈ [-1, 0]
+        @test refined.s ≈ [1, 0, 1]
+    end
+
+    @testset "form of QRChol for a model with equalities, $T" for T in all_reals
+        # without the reduction, the setup does not have the QR factorization of G, which the dual form
+        # needs, even if all equalities are removed because they are dependent
+        for G in (T[-1;;], T[-1 0; 0 -1; -1 -1]), num_eq in (0, 1), reduce in (false, true)
+            (q, n) = size(G)
+            h = [zeros(T, q - 1); -one(T)]
+            cones = Cone{T}[Cones.Nonnegative{T}(q)]
+            (A, b) = (zeros(T, num_eq, n), zeros(T, num_eq))
+            model = Hypatia.Models.Model{T}(ones(T, n), A, b, G, h, cones)
+            syssolver = Solvers.QRCholDenseSystemSolver{T}()
+            solver = Solvers.Solver{T}(; default_options..., syssolver, reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1 atol = sqrt(sqrt(eps(T)))
+            is_dual = reduce || iszero(num_eq)
+            @test size(syssolver.lhs_sub, 1) == (is_dual ? q - n : n)
+        end
     end
 
     @testset "factorizations for the dual form of QRChol, $T" for T in all_reals

@@ -198,8 +198,8 @@ does not change. The values used are printed above the iteration log.
     solver for the search directions; the `QRChol` system solvers require
     `preprocess`. The default one factorizes the smaller of two matrices, for the
     primal or the dual form of the linear system, unless its keyword argument
-    `use_dual_form` is `true` or `false`. It always uses the primal form if equality
-    constraints are left in the model because of `reduce = false`.
+    `use_dual_form` is `true` or `false`. It always uses the primal form for a model
+    with equality constraints and `reduce = false`.
   - `use_dense_model::Union{Bool, Nothing} = nothing`: convert the constraint
     matrices or linear operators `A` and `G` to dense matrices before
     preprocessing; when `nothing`, this is done if `syssolver` is a
