@@ -258,8 +258,7 @@ function load(solver::Sparse{T}, system::BlockSystem{T}) where {T <: Real}
         if mat isa UniformScaling
             append!.(triplets, (rows, cols, fill(sgn * T(mat.λ), length(rows))))
         else
-            mat_b = convert(SparseMatrixCSC{T, Int}, sparse(mat)) # a copy
-            (I_b, J_b, V_b) = findnz(dropzeros!(mat_b))
+            (I_b, J_b, V_b) = findnz(sparse(mat))
             I_b .+= first(rows) - 1
             J_b .+= first(cols) - 1
             V_b .*= sgn

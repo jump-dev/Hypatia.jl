@@ -107,8 +107,6 @@ function max_abs(M::AbstractMatrix, dims::Int, minval::T) where {T <: Real}
     return vec(maximum!(abs_float, r, M; init = false))
 end
 
-max_abs(M::Diagonal, ::Int, minval::Real) = max.(abs_float.(M.diag), minval)
-
 # float first since abs(typemin(Int)) is negative
 abs_float(x::Real) = abs(float(x))
 
@@ -230,20 +228,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 
     # direct method
     use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
-    AG = if iszero(model.p)
-        # A is empty
-        if issparse(G)
-            G
-        elseif G isa Diagonal && use_sparse_fact
-            sparse(G)
-        elseif G isa Matrix{T}
-            copy(G)
-        else
-            Matrix(G)
-        end
-    else
-        vcat(A, G)
-    end
+    AG = (iszero(model.p) ? copy(G) : vcat(A, G))
     AG_fact =
         solver.AG_fact = if issparse(AG)
             if !use_sparse_fact
