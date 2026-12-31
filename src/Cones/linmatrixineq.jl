@@ -229,13 +229,8 @@ end
 
 function update_hess(cone::LinMatrixIneq)
     isdefined(cone, :hess) || alloc_hess!(cone)
-    if cone.hess_fact_updated
-        # K' K = R' R, and R has fewer rows than K
-        outer_prod!(cone.hess_fact.factors, cone.hess.data, true, false)
-    else
-        cone.hess_aux_updated || update_hess_aux(cone)
-        outer_prod!(cone.K, cone.hess.data, true, false)
-    end
+    cone.hess_aux_updated || update_hess_aux(cone)
+    outer_prod!(cone.K, cone.hess.data, true, false)
     cone.hess_updated = true
     return cone.hess
 end
