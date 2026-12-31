@@ -106,6 +106,7 @@ function test_oracles(
     @test inv_hess * dual_point ≈ point atol = tol rtol = tol
     @test Cones.inv_hess_prod!(prod_vec, dual_point, cone) ≈ point atol = tol rtol = tol
     @test hess * inv_hess ≈ I atol = tol rtol = tol
+    Cones.has_hess_terms(cone) && test_split_hess(cone, tol)
 
     # perturb and scale the initial point
     perturb_scale!(point, noise, scale)
@@ -131,6 +132,8 @@ function test_oracles(
     hess = Matrix(Cones.hess(cone))
     inv_hess = Matrix(Cones.inv_hess(cone))
     @test hess * inv_hess ≈ I atol = tol rtol = tol
+
+    Cones.has_hess_terms(cone) && test_split_hess(cone, tol)
 
     @test hess * point ≈ -grad atol = tol rtol = tol
     @test Cones.hess_prod!(prod_vec, point, cone) ≈ -grad atol = tol rtol = tol
@@ -179,6 +182,20 @@ function test_oracles(
         @test dot(dder3, point) ≈ dot(dir, hess * dir) atol = tol rtol = tol
     end
 
+    return
+end
+
+# the Hessian and its inverse as a diagonal and two terms, and the condition for a quasidefinite
+# matrix with these terms as added rows
+function test_split_hess(cone::Cones.Cone{T}, tol::Real) where {T <: Real}
+    (E, u, v) = [zeros(T, Cones.dimension(cone)) for _ in 1:3]
+    for use_inv in (false, true)
+        Cones.split_hess!(E, u, v, cone, use_inv)
+        mat = (use_inv ? Cones.inv_hess : Cones.hess)(cone)
+        @test Diagonal(E) + u * u' - v * v' ≈ mat atol = tol rtol = tol
+        @test all(>(0), E)
+        @test sum(abs2.(v) ./ E) < 1
+    end
     return
 end
 
@@ -520,6 +537,68 @@ end
 
 # the dual test does not throw for singular matrices, where the factorization can succeed
 # although a computed eigenvalue is not positive
+# at a relative distance t to the boundary, the terms of the Hessian have relative errors of about
+# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 here
+function test_split_near_boundary(T::Type{<:Real})
+    t = sqrt(eps(T))
+    α = T[1, 1, 2, 4] / 8
+    u = T[3, 1, 2, 5] / 4
+    w = T[2, -1, 3, 1, -2] / 4
+    logmean = dot(α, log.(u))
+    for (cone, cone_big, point) in (
+        (Cones.EpiNormEucl{T}(6), Cones.EpiNormEucl{BigFloat}(6), [(1 + t) * norm(w); w]),
+        (
+            Cones.EpiPerSquare{T}(7),
+            Cones.EpiPerSquare{BigFloat}(7),
+            [3; (1 + t) * sum(abs2, w) / 6; w],
+        ),
+        (
+            Cones.GeneralizedPower{T}(α, 5),
+            Cones.GeneralizedPower{BigFloat}(big.(α), 5),
+            [u; (1 - t) * exp(logmean) / norm(w) * w],
+        ),
+        (
+            Cones.HypoPowerMean{T}(α),
+            Cones.HypoPowerMean{BigFloat}(big.(α)),
+            [(1 - t) * exp(logmean); u],
+        ),
+        (
+            Cones.HypoGeoMean{T}(5),
+            Cones.HypoGeoMean{BigFloat}(5),
+            [(1 - t) * exp(sum(log, u) / 4); u],
+        ),
+        (
+            Cones.HypoPerLog{T}(6),
+            Cones.HypoPerLog{BigFloat}(6),
+            [(1 + t) * 2 * sum(log, u / 2); 2; u], # the sum is negative
+        ),
+    )
+        point = T.(point)
+        for (c, x) in ((cone, point), (cone_big, big.(point)))
+            Cones.setup_data!(c)
+            @test load_feas(c, x)
+            Cones.grad(c)
+        end
+        (E, u_term, v_term) = [zeros(T, length(point)) for _ in 1:3]
+        for (use_inv, oracle) in ((false, Cones.hess), (true, Cones.inv_hess))
+            Cones.split_hess!(E, u_term, v_term, cone, use_inv)
+            mat = Symmetric(Matrix(oracle(cone_big)))
+            terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
+            L = cholesky(mat).L
+            @test norm(L \ (terms - mat) / L') < 100 * eps(T) / t
+        end
+    end
+
+    # far from the boundary the terms are close to zero, and rounding can put their eigenvalues on
+    # the wrong side of 1
+    cone = Cones.HypoPowerMean{T}(T.(1:6) / 21)
+    Cones.setup_data!(cone)
+    @test load_feas(cone, [-inv(eps(T)); ones(T, 6)])
+    Cones.grad(cone)
+    test_split_hess(cone, 1000 * eps(T))
+    return
+end
+
 function test_singular_dual(T::Type{<:Real})
     cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, T}, T}(Cones.NegLogSSF(), 2)
     Cones.setup_data!(cone)

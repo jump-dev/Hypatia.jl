@@ -134,6 +134,20 @@ function update_hess(cone::HypoGeoMean)
     return cone.hess
 end
 
+has_hess_terms(::HypoGeoMean) = true
+
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::HypoGeoMean,
+)
+    @assert cone.grad_updated
+    @views @. x2[2:end] = cone.di / cone.point[2:end]
+    s1 = inv(1 + cone.η)
+    return mean_hess_terms!(E, x1, x2, cone, s1, cone.di * s1)
+end
+
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},

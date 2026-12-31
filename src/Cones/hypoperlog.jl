@@ -142,6 +142,39 @@ function update_hess(cone::HypoPerLog)
     return cone.hess
 end
 
+has_hess_terms(::HypoPerLog) = true
+
+# E[1] = ζ⁻² / e and E[2] = f * v⁻² have to satisfy f = e + ζ⁻¹ v (2 ϕ - d) for two terms. With
+# this e we have f >= 1 + ζ⁻¹ v d, so E > 0
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::HypoPerLog,
+)
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    (ζ, ϕ) = (cone.ζ, cone.ϕ)
+    vζi = v / ζ
+    e = 1 + 2 * vζi * (d + abs(ϕ))
+    f = e + vζi * (2 * ϕ - d)
+
+    E[1] = inv(e) / ζ / ζ
+    E[2] = f / v / v
+    @views @. E[3:end] = -cone.grad[3:end] / w
+    x1 .= 0
+    x1[1] = inv(ζ)
+    x1[2] = e / v
+    x2[1] = 0
+    x2[2] = (ϕ - d + 2 * (d + abs(ϕ))) / v
+    @views @. x2[3:end] = inv(w)
+
+    det_ratio = e / f * (1 + d * vζi / (1 + vζi))
+    return (1 - inv(e), -vζi, abs2(vζi), det_ratio)
+end
+
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
     v = cone.point[2]
     @views w = cone.point[3:end]

@@ -34,9 +34,10 @@ function fact_ops end # only for the default symmetric cache
 function inv_prod end
 function free_memory end
 
-# only CHOLMOD, which does not pivot, uses the rows x and y with shifted diagonals and can increase
-# the shift during a solve. reset_shift is called before each solve
-update_fact(cache::SparseSymCache, A, x, y) = update_fact(cache, A)
+# only CHOLMOD, which does not pivot, uses the rows x and y with shifted diagonals and the rows u
+# with diagonal 1, and can change the diagonals during a solve. reset_shift is called before each
+# solve
+update_fact(cache::SparseSymCache, A, x, y, u) = update_fact(cache, A)
 reset_shift(::SparseSymCache) = nothing
 
 @static if USE_GPL_LIBS
@@ -91,47 +92,57 @@ symmetric
 
     #=
     CHOLMOD does not pivot, which is safe for a quasidefinite matrix. Here its positive definite
-    block is the shift of x, and its negative definite block has minus the shift of y and minus the
-    (inverse) Hessians of the cones. In exact arithmetic, for every order of elimination, each pivot
-    has the sign of its block, and those of x and y are at least as large as the shift. If a computed
-    pivot is not like this, it consists of rounding errors, even if CHOLMOD reports success, so the
-    matrix is factorized again with
-    - a larger shift. Eliminating a row whose pivot is as small as the shift causes rounding errors
-      of the size eps / shift in other pivots, which can also be as small as the shift. The first
-      shift sqrt(eps) is at the limit. The second is about cbrt(eps), where the relative errors of the
-      pivots, eps / shift^2, are as small as the shift. Iterative refinement solves the equations
-      without the shift. It must be below 1, which is about the size of the data after rescaling.
-    - diagonals of the Hessians larger by a few rounding errors, because rounding can make the
-      Hessian at a point near the boundary of a cone indefinite.
-    The larger shift is kept for the rest of the solve, because a pivot that consists of rounding
-    errors can have the right sign by chance.
+    block has the shift of x and the diagonal 1 of the rows u, and its negative definite block has
+    minus the shift of y and the other rows, which are those of the cones. In exact arithmetic, for
+    every order of elimination, each pivot has the sign of its block, and those of x, y and u are at
+    least as large as their diagonals. If a computed pivot is not like this, it consists of rounding
+    errors, even if CHOLMOD reports success, so the matrix is factorized again. The first wrong pivot
+    can make later ones wrong, so it decides what changes. If it is
+    - in a row of a cone: the diagonals of these rows get larger by a few rounding errors, because
+      rounding can make the Hessian at a point near the boundary of a cone indefinite. A larger
+      shift of x and y cannot repair that.
+    - in x or y, or if the first change was not enough: the shift gets larger. Eliminating a row
+      whose pivot is as small as the shift causes rounding errors of the size eps / shift in other
+      pivots, which can also be as small as the shift. The first shift sqrt(eps) is at the limit.
+      The second is about cbrt(eps), where the relative errors of the pivots, eps / shift^2, are as
+      small as the shift. Iterative refinement solves the equations without the shift. It must be
+      below 1, which is about the size of the data after rescaling, so there are at most 5
+      factorizations.
+    The changes are kept for the rest of the solve, because a pivot that consists of rounding errors
+    can have the right sign by chance.
     =#
 
     # only works with Float64
     mutable struct CHOLMODSymCache{Float64} <: SparseSymCache{Float64}
         analyzed::Bool
         shift::Float64
+        is_changed::Bool # whether the diagonals of A are changed before the factorization
         cholmod::SparseArrays.CHOLMOD.Factor
         function CHOLMODSymCache{Float64}()
             cache = new{Float64}()
             cache.analyzed = false
-            cache.shift = diag_min(cache)
+            reset_shift(cache)
             return cache
         end
     end
     int_type(::CHOLMODSymCache) = SparseArraysInt
-    reset_shift(cache::CHOLMODSymCache) = (cache.shift = diag_min(cache))
+
+    function reset_shift(cache::CHOLMODSymCache)
+        cache.shift = diag_min(cache)
+        cache.is_changed = false
+        return
+    end
 
     function update_fact(
         cache::CHOLMODSymCache{Float64},
         A::SparseMatrixCSC{Float64, SparseArraysInt},
         x::UnitRange{Int},
         y::UnitRange{Int},
+        u::UnitRange{Int},
     )
         while cache.shift < 1
-            is_larger = (cache.shift > diag_min(cache))
-            A_shift = (is_larger ? larger_shift(A, x, y, cache.shift) : A)
-            A_symm = Symmetric(A_shift, :L)
+            A_new = (cache.is_changed ? change_diag(A, x, y, cache.shift) : A)
+            A_symm = Symmetric(A_new, :L)
             if !cache.analyzed
                 cache.cholmod = SparseArrays.CHOLMOD.ldlt(A_symm, check = false)
                 cache.analyzed = true
@@ -139,16 +150,19 @@ symmetric
                 ldlt!(cache.cholmod, A_symm, check = false)
             end
 
+            # after a failure the pivots are zero
             fact = cache.cholmod
-            if issuccess(fact) && has_right_pivots(diag(fact), fact.p, x, y, cache.shift)
-                return true
+            j = first_wrong_row(diag(fact), fact.p, x, y, u, cache.shift)
+            isnothing(j) && return issuccess(fact)
+            if j in x || j in y || cache.is_changed
+                cache.shift *= 400
             end
-            cache.shift *= 400
+            cache.is_changed = true
         end
         return false
     end
 
-    function larger_shift(A::SparseMatrixCSC, x::UnitRange, y::UnitRange, shift::Float64)
+    function change_diag(A::SparseMatrixCSC, x::UnitRange, y::UnitRange, shift::Float64)
         A = copy(A)
         for j in axes(A, 2)
             k = A.colptr[j] # the diagonal is first, since A is a lower triangle
@@ -157,17 +171,27 @@ symmetric
         return A
     end
 
-    # half of the shift leaves room for rounding errors
-    function has_right_pivots(
+    # the row of the first wrong pivot in the order of elimination, or nothing. Half of the smallest
+    # size leaves room for rounding errors
+    function first_wrong_row(
         pivots::Vector{Float64},
         perm::Vector,
         x::UnitRange,
         y::UnitRange,
+        u::UnitRange,
         shift::Float64,
     )
-        return all(zip(pivots, perm)) do (pivot, j)
-            return j in x ? pivot >= shift / 2 : j in y ? pivot <= -shift / 2 : pivot < 0
+        for (pivot, j) in zip(pivots, perm)
+            is_right = if j in x
+                pivot >= shift / 2
+            elseif j in y
+                pivot <= -shift / 2
+            else
+                j in u ? pivot >= 0.5 : pivot < 0
+            end
+            is_right || return j
         end
+        return nothing
     end
 
     function inv_prod(

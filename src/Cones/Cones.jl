@@ -551,6 +551,67 @@ hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 inv_hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
 inv_hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 
+# whether the cone has a method of hess_terms!
+has_hess_terms(::Cone) = false
+
+# for a cone whose Hessian is H = Diagonal(E) + X * K * X' with E > 0, X = [x1 x2], and a
+# symmetric 2x2 matrix K, where H - Diagonal(E) is zero or has one positive and one negative
+# eigenvalue: set E, x1 and x2, and return (K[1, 1], K[1, 2], K[2, 2], det(H) / prod(E))
+function hess_terms! end
+
+# set E, u and v so that Diagonal(E) + u * u' - v * v' is H or inv(H), and
+# Diagonal(E) - v * v' is positive definite. In the inner product of inv(Diagonal(E)), H has the
+# eigenvalues l1 >= 1 >= l2 > 0 besides 1, and the terms are the parts for l1 and l2. Near the
+# boundary of the cone l2 is tiny, so it is found from the determinant l1 * l2 of H / Diagonal(E)
+function split_hess!(
+    E::AbstractVector{T},
+    u::AbstractVector{T},
+    v::AbstractVector{T},
+    cone::Cone{T},
+    use_inv::Bool,
+) where {T <: Real}
+    (x1, x2) = (u, v)
+    (k11, k12, k22, det_ratio) = hess_terms!(E, x1, x2, cone)
+
+    # make x1 and x2 orthonormal, by [x1 x2] = [x1 x2] * [r11 r12; 0 r22]
+    inner(a, b) = sum(i -> a[i] * b[i] / E[i], eachindex(E))
+    r11 = sqrt(inner(x1, x1))
+    x1 ./= r11
+    r12 = inner(x1, x2)
+    @. x2 -= r12 * x1
+    r22 = sqrt(inner(x2, x2))
+    iszero(r22) || (x2 ./= r22)
+
+    # the eigenvalues of I + [a b; b c], and the rotation of x1 and x2 to the eigenvectors
+    a = r11 * (r11 * k11 + r12 * k12) + r12 * (r11 * k12 + r12 * k22)
+    b = (r11 * k12 + r12 * k22) * r22
+    c = r22 * k22 * r22
+    l1 = 1 + (a + c) / 2 + hypot((a - c) / 2, b)
+    l2 = det_ratio / l1
+    (sn, cs) = sincos(atan(2 * b, a - c) / 2)
+
+    # rounding can put an eigenvalue that is 1 on the wrong side of it
+    root(x) = sqrt(max(x, zero(T)))
+    (scal1, scal2) =
+        (use_inv ? (root(1 - inv(l1)), root(inv(l2) - 1)) : (root(l1 - 1), root(1 - l2)))
+    @inbounds for i in eachindex(E)
+        y1 = scal1 * (cs * x1[i] + sn * x2[i])
+        y2 = scal2 * (cs * x2[i] - sn * x1[i])
+        if use_inv
+            (E[i], u[i], v[i]) = (inv(E[i]), y2 / E[i], y1 / E[i])
+        else
+            (u[i], v[i]) = (y1, y2)
+        end
+    end
+    return
+end
+
+# K and the determinant for the barrier -log(z - w2) - ..., where z depends on the variables of
+# x1, w2 is the squared norm of the other variables w, x2 is w, and zw = z - w2
+function norm_hess_terms(z::T, w2::T, zw::T) where {T <: Real}
+    return (4 * (z / zw) * (w2 / zw), -4 * (z / zw) / zw, 4 / zw / zw)
+end
+
 # check numerics of some oracles used in proximity check TODO tune
 function check_numerics(
     cone::Cone{T},

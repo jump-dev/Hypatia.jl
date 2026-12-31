@@ -66,10 +66,13 @@ end
 # the number of operations of SymIndefSparse. Each entry (i, j) of the lower triangle of the matrix is
 # also in the factor, in column i or j. So if N entries have their rows and columns among d indices,
 # then the sum over these columns is at least N² / d. We use this for the whole matrix, and for the
-# block of each cone. If that is full, the sum is at least 1² + 2² + ... + d²
+# block of each cone, with its added rows if it is split. If the block is full, the sum is at least
+# 1² + 2² + ... + d²
 function min_factor_ops(model::Models.Model)
     (; n, p, q, A, G, cones) = model
+    cone_dims = map(cone -> Cones.dimension(cone) + 2 * is_split(cone), cones)
     num_cone_nz = map(cones) do cone
+        is_split(cone) && return 3.0 * Cones.dimension(cone) + 2
         use_hess = Cones.use_dual_barrier(cone)
         nz_idxs =
             (use_hess ? Cones.hess_nz_idxs_col_tril : Cones.inv_hess_nz_idxs_col_tril)
@@ -78,6 +81,6 @@ function min_factor_ops(model::Models.Model)
     num_all_nz =
         n + p + count(!iszero, A) + count(!iszero, G) + sum(num_cone_nz; init = 0.0)
     min_ops(N, d) = (2N == d * (d + 1) ? N * (2d + 1) / 3 : N^2 / d)
-    cones_ops = sum(min_ops.(num_cone_nz, Cones.dimension.(cones)); init = 0.0)
-    return max(num_all_nz^2 / (n + p + q), cones_ops)
+    cones_ops = sum(min_ops.(num_cone_nz, cone_dims); init = 0.0)
+    return max(num_all_nz^2 / (n + p + sum(cone_dims; init = 0)), cones_ops)
 end

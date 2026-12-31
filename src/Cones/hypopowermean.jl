@@ -153,6 +153,48 @@ function update_hess(cone::HypoPowerMean)
     return cone.hess
 end
 
+has_hess_terms(::HypoPowerMean) = true
+
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::HypoPowerMean,
+)
+    α = cone.α
+    @views @. x2[2:end] = α / cone.point[2:end]
+    ζiϕ = cone.ϕ / cone.ζ
+    s1 = sum(α_i -> α_i / (1 + ζiϕ * α_i), α)
+    s2 = sum(α_i -> abs2(α_i) / (1 + ζiϕ * α_i), α)
+    return mean_hess_terms!(E, x1, x2, cone, s1, s2)
+end
+
+# for a mean with weights α, given x2 in the entries of w and the sums s1 of α / (1 + ϕ / ζ * α)
+# and s2 of α² / (1 + ϕ / ζ * α). Any E[1] below ζ⁻² leaves two terms of different signs. This one
+# is the geometric mean of the largest and smallest pivot that the row of u can have, so the terms
+# are accurate for both H and inv(H)
+function mean_hess_terms!(
+    E::AbstractVector{T},
+    x1::AbstractVector{T},
+    x2::AbstractVector{T},
+    cone::Cone{T},
+    s1::T,
+    s2::T,
+) where {T <: Real}
+    @assert cone.grad_updated
+    ζ = cone.ζ
+    ζiϕ = cone.ϕ / ζ
+    e = sqrt(s1 / (s1 + abs2(ζiϕ) * s2))
+
+    E[1] = e / ζ / ζ
+    @views @. E[2:end] = -cone.grad[2:end] / cone.point[2:end]
+    x1 .= 0
+    x1[1] = inv(ζ)
+    x2[1] = 0
+
+    return (1 - e, -ζiϕ, ζiϕ * (ζiϕ - 1), s1 / e)
+end
+
 function hess_prod!(
     prod::AbstractVecOrMat{T},
     arr::AbstractVecOrMat{T},
