@@ -115,11 +115,14 @@ function update_feas(cone::EpiPerSepSpectral{<:MatrixCSqr})
         if isposdef(w_chol)
             svec_to_smat!(w, cone.w_view, cache.rt2)
             w ./= v
-            viw_λ = cache.viw_λ = update_eigen!(viw_X)
-            if all(>(0), viw_λ)
-                cache.ϕ = h_val(viw_λ, cone.h)
-                cache.ζ = cone.point[1] - v * cache.ϕ
-                cone.is_feas = (cache.ζ > 0)
+            # the division can overflow, but the eigendecomposition needs finite entries
+            if @views all(j -> all(isfinite, w[1:j, j]), axes(w, 2))
+                viw_λ = cache.viw_λ = update_eigen!(viw_X)
+                if all(>(0), viw_λ)
+                    cache.ϕ = h_val(viw_λ, cone.h)
+                    cache.ζ = cone.point[1] - v * cache.ϕ
+                    cone.is_feas = (cache.ζ > 0)
+                end
             end
         end
     end

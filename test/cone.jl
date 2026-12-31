@@ -531,6 +531,19 @@ function test_singular_dual(T::Type{<:Real})
     return
 end
 
+# a point whose matrix W / v overflows is not feasible
+function test_perspective_overflow(T::Type{<:Real})
+    for R in (T, Complex{T})
+        cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, R}, T}(Cones.NegLogSSF(), 2)
+        Cones.setup_data!(cone)
+        point = Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+        point[2] = floatmin(T)
+        point[3:end] *= floatmax(T) / 4
+        @test !load_feas(cone, point)
+    end
+    return
+end
+
 # points that are outside by a few eps, less than the rounding error of a long sum or a power
 function test_long_sums(T::Type{<:Real})
     ϵ = eps(T)

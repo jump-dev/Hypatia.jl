@@ -100,6 +100,7 @@ sep_spectral_funs = [
         test_near_boundary(T)
         test_long_sums(T)
         test_singular_dual(T)
+        test_perspective_overflow(T)
     end
 
     @testset "check_numerics" begin
