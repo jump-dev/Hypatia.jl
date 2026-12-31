@@ -37,6 +37,7 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     hess_updated::Bool
     inv_hess_updated::Bool
     hess_fact_updated::Bool
+    hess_aux_updated::Bool
     is_feas::Bool
     hess::Symmetric{T, Matrix{T}}
     inv_hess::Symmetric{T, Matrix{T}}
@@ -49,6 +50,8 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     # factorization of S = Σᵢ xᵢ Aᵢ = L Lᴴ; densefact is stored in mat2, until dder3
     densefact::Cholesky{R, Matrix{R}}
     sparsefact::SparseCholFactor{R}
+    # L⁻ᴴ for dense Aᵢ, because products with it are faster than solves with L
+    inv_U::UpperTriangular{R, Matrix{R}}
     # column i has the entries of the scaled matrix L⁻¹ Aᵢ L⁻ᴴ, so that the Hessian is K' K
     K::Matrix{T}
     # for sparse data, the linear indices of the entries in K
@@ -87,6 +90,17 @@ mutable struct LinMatrixIneq{T <: Real, R <: RealOrComplex{T}} <: Cone{T}
     end
 end
 
+function reset_data(cone::LinMatrixIneq)
+    return (
+        cone.feas_updated =
+            cone.grad_updated =
+                cone.hess_updated =
+                    cone.inv_hess_updated =
+                        cone.hess_fact_updated =
+                            cone.hess_aux_updated = cone.use_hess_prod_slow_updated = false
+    )
+end
+
 get_nu(cone::LinMatrixIneq) = cone.side
 
 function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
@@ -96,6 +110,7 @@ function setup_extra_data!(cone::LinMatrixIneq{T, R}) where {T, R}
     else
         cone.mat = zeros(R, cone.side, cone.side)
         cone.mat2 = zeros(R, cone.side, cone.side)
+        cone.inv_U = UpperTriangular(zeros(R, cone.side, cone.side))
         cone.K = zeros(T, svec_length(R, cone.side), cone.dim)
         cone.scaled_dir = zeros(T, size(cone.K, 1))
         for (K_i, A_i) in zip(eachcol(cone.K), cone.denseAs)
@@ -120,10 +135,7 @@ function update_feas(cone::LinMatrixIneq)
         cone.sparsefact = cholesky(Hermitian(S); shift = false, check = false)
         cone.is_feas = isposdef(cone.sparsefact)
     else
-        S = fill!(cone.mat2, 0)
-        for (xᵢ, Aᵢ) in zip(cone.point, cone.denseAs)
-            axpy!(xᵢ, Aᵢ, S)
-        end
+        S = weighted_sum!(cone.mat2, cone.point, cone)
         cone.densefact = cholesky!(Hermitian(S); check = false)
         cone.is_feas = isposdef(cone.densefact)
     end
@@ -132,26 +144,47 @@ function update_feas(cone::LinMatrixIneq)
     return cone.is_feas
 end
 
-function update_grad(cone::LinMatrixIneq{T, R}) where {T, R}
+# mat = Σᵢ wᵢ Aᵢ for dense Aᵢ
+function weighted_sum!(mat::Matrix, w::AbstractVector, cone::LinMatrixIneq)
+    fill!(mat, 0)
+    for (wᵢ, Aᵢ) in zip(w, cone.denseAs)
+        axpy!(wᵢ, Aᵢ, mat)
+    end
+    return mat
+end
+
+# mat = L⁻¹ mat L⁻ᴴ for dense Aᵢ
+scale_mat!(mat::Matrix, cone::LinMatrixIneq) = rmul!(lmul!(cone.inv_U', mat), cone.inv_U)
+
+function update_grad(cone::LinMatrixIneq)
     @assert cone.is_feas
 
     if cone.is_sparse
+        # S⁻¹ is dense, so use the traces of the sparse scaled matrices, which K needs too
         L = cone.sparsefact.PtL
         mats = [sparse(Hermitian(L \ (L \ A_i)', :U)) for A_i in cone.sparseAs]
         @. cone.grad = -real(tr(mats))
         pack_sparse!(cone, mats)
+        cone.hess_aux_updated = true
     else
-        U = cone.densefact.U
-        mat = cone.mat
-        @inbounds for (i, A_i) in enumerate(cone.denseAs)
-            rdiv!(ldiv!(U', copyto!(mat, A_i)), U)
-            cone.grad[i] = -real(tr(mat))
-            @views smat_to_svec!(cone.K[:, i], mat, sqrt(T(2)))
-        end
+        ldiv!(cone.densefact.U, copyto!(cone.inv_U.data, I))
+        Si = mul!(cone.mat, cone.inv_U, cone.inv_U')
+        map!(A_i -> -real(dot(Si, A_i)), cone.grad, cone.denseAs)
     end
 
     cone.grad_updated = true
     return cone.grad
+end
+
+# for dense data, set K, apart from the gradient because trial points far from the central path
+# need only the gradient and u'Hu
+function update_hess_aux(cone::LinMatrixIneq{T}) where {T}
+    @assert cone.grad_updated
+    for (K_i, A_i) in zip(eachcol(cone.K), cone.denseAs)
+        smat_to_svec!(K_i, scale_mat!(copyto!(cone.mat, A_i), cone), sqrt(T(2)))
+    end
+    cone.hess_aux_updated = true
+    return
 end
 
 # set K to the entries stored in some of the sparse matrices, from both triangles
@@ -195,9 +228,14 @@ function square_packed!(vec::Vector{T}, cone::LinMatrixIneq{T, R}) where {T, R}
 end
 
 function update_hess(cone::LinMatrixIneq)
-    @assert cone.grad_updated
     isdefined(cone, :hess) || alloc_hess!(cone)
-    outer_prod!(cone.K, cone.hess.data, true, false)
+    if cone.hess_fact_updated
+        # K' K = R' R, and R has fewer rows than K
+        outer_prod!(cone.hess_fact.factors, cone.hess.data, true, false)
+    else
+        cone.hess_aux_updated || update_hess_aux(cone)
+        outer_prod!(cone.K, cone.hess.data, true, false)
+    end
     cone.hess_updated = true
     return cone.hess
 end
@@ -209,7 +247,7 @@ function update_hess_fact(cone::LinMatrixIneq)
     cone.hess_fact_updated && return issuccess(cone.hess_fact)
     # entries of a sparse K can underflow, so it can still have too few rows
     if cone.is_independent && size(cone.K, 1) >= cone.dim
-        @assert cone.grad_updated
+        cone.hess_aux_updated || update_hess_aux(cone)
         if !isdefined(cone, :K_qr) || size(cone.K_qr) != size(cone.K)
             cone.K_qr = zero(cone.K)
         end
@@ -236,8 +274,15 @@ function hess_prod_slow!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::Li
     return prod
 end
 
-function dder3(cone::LinMatrixIneq, dir::AbstractVector)
+function hess_quad(cone::LinMatrixIneq, dir::AbstractVector)
     @assert cone.grad_updated
+    # the gradient for sparse data sets K
+    cone.is_sparse && return sum(abs2, mul!(cone.scaled_dir, cone.K, dir))
+    return sum(abs2, scale_mat!(weighted_sum!(cone.mat, dir, cone), cone))
+end
+
+function dder3(cone::LinMatrixIneq, dir::AbstractVector)
+    cone.hess_aux_updated || update_hess_aux(cone)
     mul!(cone.scaled_dir, cone.K, dir)
     square_packed!(cone.scaled_dir, cone)
     return mul!(cone.dder3, cone.K', cone.scaled_dir)

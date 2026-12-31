@@ -177,6 +177,7 @@ function test_oracles(
         dir = perturb_scale!(zeros(T, dim), noise, one(T))
         dder3 = Cones.dder3(cone, dir)
         @test dot(dder3, point) ≈ dot(dir, hess * dir) atol = tol rtol = tol
+        @test Cones.hess_quad(cone, dir) ≈ dot(dir, hess * dir) atol = tol rtol = tol
     end
 
     return
@@ -1352,23 +1353,36 @@ function test_oracles(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
         end
     end
 
+    # for dense Aᵢ, the oracles of a trial point do not scale each of the Aᵢ
+    (ds, n) = (20, 10)
+    cone = C(rand_herms(ds, n, R))
+    Cones.setup_data!(cone)
+    Cones.load_point(cone, Cones.set_initial_point!(zeros(T, n), cone))
+    @test Cones.is_feas(cone)
+    Cones.grad(cone)
+    dir = randn(T, n)
+    dir_quad = Cones.hess_quad(cone, dir)
+    @test !cone.hess_aux_updated
+    tol = 1e3 * eps(T)
+    @test dot(Cones.dder3(cone, dir), cone.point) ≈ dir_quad rtol = tol
+    hess = copy(Cones.hess(cone))
+    @test dot(dir, hess, dir) ≈ dir_quad rtol = tol
+    # the Hessian from the factorization, if there is one
+    Cones.update_hess_fact(cone)
+    @test Cones.update_hess(cone) ≈ hess rtol = tol
+
     # weighted sums of the n dense Aᵢ allocate one matrix, not one per term
     if R <: LinearAlgebra.BlasFloat
-        (ds, n) = (20, 10)
         max_bytes = 4 * sizeof(R) * ds^2
-        cone = C(rand_herms(ds, n, R))
-        Cones.setup_data!(cone)
-        Cones.load_point(cone, Cones.set_initial_point!(zeros(T, n), cone))
-        Cones.update_feas(cone)
         Cones.reset_data(cone)
         @test @allocated(Cones.update_feas(cone)) < max_bytes
-        Cones.update_grad(cone)
+        @test @allocated(Cones.update_grad(cone)) < max_bytes
+        @test @allocated(Cones.hess_quad(cone, dir)) < max_bytes
         Cones.update_hess(cone)
         cone.use_hess_prod_slow_updated = cone.use_hess_prod_slow = true
         (arr, prod) = (randn(T, n, 1), zeros(T, n, 1))
         Cones.hess_prod_slow!(prod, arr, cone)
         @test @allocated(Cones.hess_prod_slow!(prod, arr, cone)) < max_bytes
-        dir = arr[:, 1]
         Cones.dder3(cone, dir)
         @test @allocated(Cones.dder3(cone, dir)) < max_bytes
     end
