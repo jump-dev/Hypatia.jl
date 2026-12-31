@@ -49,12 +49,17 @@ function test_close_model(M, v, u, p, q, tol)
     return
 end
 
-# test that the point of a solver with a primal or dual ill-posed status, or a near one, proves it
-# for the rescaled and preprocessed model, and that the result is a direction for the original one
+# test that the result of a solver with a primal or dual ill-posed status, or a near one, proves it
+# for the rescaled model, and that it is a direction for the original one
 function test_illposed(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
-    (; model, point) = solver
+    model = solver.full_model
     (c, A, b, G, h) = map(name -> big.(getproperty(model, name)), (:c, :A, :b, :G, :h))
-    (x, y, z, s) = map(name -> big.(getproperty(point, name)), (:x, :y, :z, :s))
+    (c_scale, b_scale, h_scale) =
+        solver.used_rescaling ? (solver.c_scale, solver.b_scale, solver.h_scale) : (1, 1, 1)
+    x = big.(Solvers.get_x(solver)) .* c_scale
+    y = big.(Solvers.get_y(solver)) .* b_scale
+    z = big.(Solvers.get_z(solver)) .* h_scale
+    s = big.(Solvers.get_s(solver)) ./ h_scale
     status = Solvers.get_status(solver)
     is_near = status in (Solvers.NearPrimalIllPosed, Solvers.NearDualIllPosed)
     model_tol = (is_near ? solver.near_factor : 1) * solver.tol_illposed
@@ -223,7 +228,7 @@ function inconsistent1(T; options...)
     cones = Cone{T}[Cones.Nonnegative{T}(q)]
 
     r = build_solve_check(c, A, b, G, h, cones, test_tol(T); options...)
-    @test r.status == Solvers.PrimalInconsistent
+    @test r.status == Solvers.PrimalInfeasible
 end
 
 function inconsistent2(T; options...)
@@ -242,7 +247,7 @@ function inconsistent2(T; options...)
     cones = Cone{T}[Cones.Nonnegative{T}(q)]
 
     r = build_solve_check(c, A, b, G, h, cones, test_tol(T); options...)
-    @test r.status == Solvers.DualInconsistent
+    @test r.status == Solvers.DualInfeasible
 end
 
 function primalinfeas1(T; options...)
@@ -3231,7 +3236,7 @@ function modify4(T; options...)
         already_loaded = true,
         options...,
     )
-    @test r.status == Solvers.PrimalInconsistent
+    @test r.status == Solvers.PrimalInfeasible
 
     b = T[2, 2]
     Solvers.modify_b(solver, b)
@@ -3282,7 +3287,7 @@ function modify5(T; options...)
         already_loaded = true,
         options...,
     )
-    @test r.status == Solvers.DualInconsistent
+    @test r.status == Solvers.DualInfeasible
 
     c = T[2, 1, 2]
     Solvers.modify_c(solver, c)

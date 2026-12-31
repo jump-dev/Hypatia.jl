@@ -47,8 +47,6 @@ include("point.jl")
     Modified
     SolveCalled
     NonfiniteData
-    PrimalInconsistent
-    DualInconsistent
     Optimal
     PrimalInfeasible
     DualInfeasible
@@ -141,17 +139,17 @@ change. The values used are printed above the iteration log.
   - `tol_rel_opt`: tolerance for the largest difference between the primal and dual
     objective values `p` and `d` of the solution, without the offset, and its values for a
     nearby model, relative to `max(1, min(|p|, |d|))`; default `eps(T)^p`. The nearby model
-    is the rescaled and preprocessed model with `c`, `b` and `h` changed by the residuals,
-    so that the solution is feasible. `Optimal` requires this tolerance or `tol_abs_opt`,
-    and then `p` and `d` are as close to the optimal value of the nearby model.
+    is the rescaled model with `c`, `b` and `h` changed by the residuals, so that the
+    solution is feasible. `Optimal` requires this tolerance or `tol_abs_opt`, and then `p`
+    and `d` are as close to the optimal value of the nearby model.
   - `tol_abs_opt`: absolute tolerance for this difference, which is `abs_gap` in the
     iteration log; default `eps(T)^(1.5 p)`.
   - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
   - `tol_infeas`: tolerance for the residuals of a certificate of primal or dual
     infeasibility relative to the absolute value of its objective value; default
     `eps(T)^(1.5 p)`. Up to rounding errors, the certificate must also be exact for a model
-    close to the rescaled and preprocessed one, in which each entry of `A` and `G` changes by
-    at most `tol_feas` times the smaller of the largest absolute values in its row and in its
+    close to the rescaled one, in which each entry of `A` and `G` changes by at most
+    `tol_feas` times the smaller of the largest absolute values in its row and in its
     column of `[A; G]`. If one of these is zero, only the other one counts, and if both are,
     the largest absolute value in `A` and `G`. This second condition is not tested if the
     solver keeps `A` or `G` as a linear operator.
@@ -159,8 +157,8 @@ change. The values used are printed above the iteration log.
     variable `tau` is at most this value (times `near_factor` when checking for
     near convergence); default `1e-2`.
   - `tol_illposed`: with `PrimalIllPosed`, the result proves that a model close to the
-    rescaled and preprocessed one has no strictly feasible point; with `DualIllPosed`, that
-    the dual of such a model has none. Up to rounding errors in the data, each entry of `G`
+    rescaled one has no strictly feasible point; with `DualIllPosed`, that the dual of such
+    a model has none. Up to rounding errors in the data, each entry of `G`
     changes by at most this value times the largest absolute value in its row, so a zero row
     stays zero, and `h` by at most this value times the larger of that and its own absolute
     value. For `DualIllPosed`, the same holds for the columns of `A` and `G`, and `c`. The
@@ -178,7 +176,9 @@ change. The values used are printed above the iteration log.
     the solve stops early because of slow progress, a limit, or a numerical
     failure.
   - `preprocess::Bool = true`: remove dependent primal and dual equality
-    constraints and detect inconsistent ones before solving.
+    constraints before solving. Every solution or certificate must still pass the
+    tests for all constraints of the rescaled model, also for the removed ones and
+    those that `reduce` eliminates.
   - `reduce::Union{Bool, Nothing} = nothing`: eliminate the primal equality
     constraints from the model during preprocessing, which makes `G` dense;
     requires `preprocess`; when `nothing`, this is done if `syssolver` is a
@@ -190,9 +190,6 @@ change. The values used are printed above the iteration log.
     factorizations to find the initial point; requires `preprocess = false`.
   - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
     the QR factorizations used in preprocessing and finding the initial point.
-  - `tol_inconsistent::Real = init_tol_qr`: tolerance for detecting inconsistent
-    equality constraints, on the residual of each dependent one relative to the
-    magnitude of its entry of `b` or `c` if that exceeds 1.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::Union{Nothing, SystemSolver{T}} = nothing`: linear system solver for
@@ -230,7 +227,6 @@ mutable struct Solver{T <: Real}
     rescale::Bool
     init_use_indirect::Bool
     init_tol_qr::T
-    tol_inconsistent::T
     stepper::Stepper{T}
     syssolver::Union{Nothing, SystemSolver{T}}
     use_dense_model::BoolOrNothing
@@ -254,6 +250,8 @@ mutable struct Solver{T <: Real}
     # loaded model, read during setup, which shares its cones with `model`
     orig_model::Models.Model{T}
 
+    # rescaled model with all constraints, for which the result is tested
+    full_model::Models.Model{T}
     # model to solve, after rescaling and preprocessing, and its preprocessing data
     model::Models.Model{T}
     # values used for the options that can be `nothing`, kept until the next full setup
@@ -270,7 +268,7 @@ mutable struct Solver{T <: Real}
     mu::T
     measures::Union{Nothing, Measures{T}} # nothing if the solve stopped in the setup
 
-    # result (solution) point of the model before rescaling and preprocessing
+    # result point, of `full_model` when it is tested and then of the loaded model
     result::Point{T}
     has_result::Bool # result is a solution or certificate for the current model
     primal_obj::T
@@ -311,7 +309,6 @@ mutable struct Solver{T <: Real}
         rescale::Bool = true,
         init_use_indirect::Bool = false,
         init_tol_qr::Real = 1000 * eps(T),
-        tol_inconsistent::Real = init_tol_qr,
         stepper::Stepper{T} = CombinedStepper{T}(),
         syssolver::Union{Nothing, SystemSolver{T}} = nothing,
         reduce::BoolOrNothing = nothing,
@@ -363,7 +360,6 @@ mutable struct Solver{T <: Real}
         solver.rescale = rescale
         solver.init_use_indirect = init_use_indirect
         solver.init_tol_qr = init_tol_qr
-        solver.tol_inconsistent = tol_inconsistent
         solver.stepper = stepper
         solver.syssolver = syssolver
         solver.use_dense_model = use_dense_model
@@ -419,7 +415,6 @@ function check_options(solver::Solver{T}) where {T <: Real}
         :tol_illposed,
         :tol_slow,
         :init_tol_qr,
-        :tol_inconsistent,
     )
         tol = getfield(solver, name)
         tol >= 0 || throw(ArgumentError("`$name` is $tol but must be nonnegative"))
@@ -604,6 +599,10 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
         (model.A, model.G) = convert.(Matrix{T}, (model.A, model.G))
     end
 
+    # the preprocessing replaces the data of `model` but does not change these arrays
+    (; c, A, b, G, h, cones, obj_offset) = model
+    solver.full_model = Models.Model{T}(c, A, b, G, h, cones; obj_offset)
+
     # do not keep data from an earlier setup
     solver.Ap_fact = solver.AG_fact = solver.reduction = nothing
     setup_point(solver, true)
@@ -621,7 +620,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     # TODO support the others
     (; syssolver, reduce) = solver.config
     can_update = syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
-    # nor does it check removed equalities again, whose consistency depends on b or c
+    # nor does it look for a contradiction in the removed equalities, which depends on b or c
     (n, p) = (length(solver.result.x), length(solver.result.y))
     reduce && (n -= p)
     kept_all = (length(solver.x_keep_idxs) == n && length(solver.y_keep_idxs) == p)
@@ -630,19 +629,20 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
 end
 
 function setup_modified(solver::Solver{T}) where {T <: Real}
-    orig_model = solver.orig_model
-    model = solver.model
+    (; orig_model, full_model, model) = solver
 
-    model.obj_offset = orig_model.obj_offset
-    model.c = copy(orig_model.c)
-    model.b = copy(orig_model.b)
-    model.h = copy(orig_model.h)
+    full_model.obj_offset = orig_model.obj_offset
+    full_model.c = copy(orig_model.c)
+    full_model.b = copy(orig_model.b)
+    full_model.h = copy(orig_model.h)
     if solver.used_rescaling
         # rescale using scalings computed during first load
-        model.c ./= solver.c_scale
-        model.b ./= solver.b_scale
-        model.h ./= solver.h_scale
+        full_model.c ./= solver.c_scale
+        full_model.b ./= solver.b_scale
+        full_model.h ./= solver.h_scale
     end
+    model.obj_offset = full_model.obj_offset
+    (model.c, model.b, model.h) = (full_model.c, full_model.b, full_model.h)
     check_finite(solver) || return
 
     setup_point(solver, false)
@@ -668,19 +668,19 @@ function setup_point(solver::Solver{T}, is_loaded::Bool) where {T <: Real}
     # an operator, for which the initial x is found from the preprocessed A and b
     if solver.config.reduce || !isa(solver.model.G, AbstractMatrix)
         is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
-        solver.status == PrimalInconsistent && return
+        solver.status == SolveCalled || return
         init_y = update_primal_eq(solver, init_z)
 
         is_loaded && (solver.time_initx = @elapsed handle_dual_eq(solver))
-        solver.status == DualInconsistent && return
+        solver.status == SolveCalled || return
         init_x = update_dual_eq(solver, init_s)
     else
         is_loaded && (solver.time_initx = @elapsed handle_dual_eq(solver))
-        solver.status == DualInconsistent && return
+        solver.status == SolveCalled || return
         init_x = update_dual_eq(solver, init_s)
 
         is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
-        solver.status == PrimalInconsistent && return
+        solver.status == SolveCalled || return
         init_y = update_primal_eq(solver, init_z)
     end
 
@@ -742,8 +742,7 @@ end
 # return the status
 function run_iterations(solver::Solver{T}) where {T <: Real}
     (; model, stepper, point) = solver
-    # the residuals are relative to the magnitudes of c, b and h
-    feas_scales = map(v -> inv(1 + norm(v, Inf)), (model.c, model.b, model.h))
+    feas_scales = get_feas_scales(model)
     prev = nothing
     num_slow = 0 # consecutive slow iterations
 
@@ -786,10 +785,30 @@ function calc_mu(solver::Solver{T}) where {T <: Real}
     return solver.mu
 end
 
+# the residuals are relative to the magnitudes of c, b and h
+function get_feas_scales(model::Models.Model)
+    return map(v -> inv(1 + norm(v, Inf)), (model.c, model.b, model.h))
+end
+
 # update the residuals and measures of the current iterate
 function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <: Real}
-    (; model, point, x_residual, y_residual, z_residual) = solver
-    (x_scale, y_scale, z_scale) = feas_scales
+    (; model, point, x_residual, y_residual, z_residual, mu) = solver
+    residuals = (x_residual, y_residual, z_residual)
+    measures = calc_measures(model, point, residuals, feas_scales, mu)
+    # tau_residual = c'*x + b'*y + h'*z + kap
+    solver.tau_residual = measures.primal_obj_t - measures.dual_obj_t + point.kap[]
+    solver.measures = measures
+    return measures
+end
+
+# measures of a point of a model, also setting the residuals
+function calc_measures(
+    model::Models.Model{T},
+    point::Point{T},
+    (x_residual, y_residual, z_residual)::NTuple{3, Vector{T}},
+    (x_scale, y_scale, z_scale)::NTuple{3, T},
+    mu::T,
+) where {T <: Real}
     tau = point.tau[]
 
     # x_residual = -A'*y - G'*z - c*tau
@@ -813,10 +832,8 @@ function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <:
     @. z_residual -= model.h * tau
     z_norm_res = norm(z_residual, Inf) / tau
 
-    # tau_residual = c'*x + b'*y + h'*z + kap
     primal_obj_t = dot(model.c, point.x)
     dual_obj_t = -dot(model.b, point.y) - dot(model.h, point.z)
-    solver.tau_residual = primal_obj_t - dual_obj_t + point.kap[]
 
     # the solution is feasible for the nearby model with c + x_residual / tau,
     # b + y_residual / tau and h + z_residual / tau, and its objectives there differ by
@@ -827,23 +844,21 @@ function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <:
     (min_obj_t, max_obj_t) =
         extrema((primal_obj_t, dual_obj_t, nearby_primal_obj_t, nearby_dual_obj_t))
 
-    measures = Measures{T}(;
-        solver.mu,
+    return Measures{T}(;
+        mu,
         primal_obj_t,
         dual_obj_t,
         gap_t = max_obj_t - min_obj_t,
         x_norm_res_t,
         y_norm_res_t,
         z_norm_res_t,
-        tau_feas = abs(solver.tau_residual),
+        tau_feas = abs(primal_obj_t - dual_obj_t + point.kap[]),
         primal_obj = primal_obj_t / tau + model.obj_offset,
         dual_obj = dual_obj_t / tau + model.obj_offset,
         x_feas = x_norm_res * x_scale,
         y_feas = y_norm_res * y_scale,
         z_feas = z_norm_res * z_scale,
     )
-    solver.measures = measures
-    return measures
 end
 
 # largest relative decrease from one iterate to the next, including in mu since the residuals
@@ -859,33 +874,57 @@ function improvement(prev::Measures{T}, curr::Measures{T}) where {T <: Real}
 end
 
 # largest gap_t that meets the convergence criteria
-function max_gap_t(solver::Solver)
-    (; primal_obj_t, dual_obj_t) = solver.measures
-    tau = solver.point.tau[]
+function max_gap_t(solver::Solver, measures::Measures, tau::Real)
+    (; primal_obj_t, dual_obj_t) = measures
     max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
     return max(solver.tol_abs_opt * tau, solver.tol_rel_opt * max_tau_obj)
 end
 
 # status of the current iterate if it meets the convergence criteria, with relaxed tolerances
-# if near, or nothing if it does not
-function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: Real}
+# if near, or nothing if it does not. The point that is returned, for which nothing is removed or
+# eliminated by the preprocessing, must meet them too
+function convergence_status(solver::Solver; near::Bool = false)
+    (; model, full_model, point, measures) = solver
+    status = point_status(solver, model, point, measures, near)
+    isnothing(status) && return nothing
+    undo_preprocessing(solver, !in(status, certificate_statuses))
+    (model.n, model.p) == (full_model.n, full_model.p) && return status
+    return result_status(solver, near)
+end
+
+# status of the result for the rescaled model with all constraints, or nothing
+function result_status(solver::Solver{T}, near::Bool) where {T <: Real}
+    (; full_model, result) = solver
+    residuals = zero.((full_model.c, full_model.b, full_model.h))
+    feas_scales = get_feas_scales(full_model)
+    measures = calc_measures(full_model, result, residuals, feas_scales, zero(T))
+    return point_status(solver, full_model, result, measures, near)
+end
+
+# status of a point of a model if it meets the convergence criteria, or nothing
+function point_status(
+    solver::Solver{T},
+    model::Models.Model{T},
+    point::Point{T},
+    m::Measures{T},
+    near::Bool,
+) where {T <: Real}
     near_factor = (near ? solver.near_factor : one(T))
-    m = solver.measures
     (; primal_obj_t, dual_obj_t) = m
-    tau = solver.point.tau[]
+    (tau, kap) = (point.tau[], point.kap[])
 
     # check optimality
     if max(m.x_feas, m.y_feas, m.z_feas) <= near_factor * solver.tol_feas
         # both objectives are within gap_t / tau of the optimal value of the nearby model; this
         # is tested without dividing by tau, which could overflow, and only for finite values
         is_finite = all(isfinite, (m.primal_obj, m.dual_obj, m.gap_t))
-        if is_finite && m.gap_t <= near_factor * max_gap_t(solver)
+        if is_finite && m.gap_t <= near_factor * max_gap_t(solver, m, tau)
             return (near ? NearOptimal : Optimal)
         end
     end
 
-    (; c, A, G, h) = solver.model
-    (; x, y, z, s) = solver.point
+    (; c, A, G, h) = model
+    (; x, y, z, s) = point
     yz_res = max(m.y_norm_res_t, m.z_norm_res_t)
 
     # a certificate of primal or dual infeasibility has small residuals relative to its objective
@@ -900,9 +939,9 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
     # ill-posedness is only checked if tau and kappa are both small, since otherwise the point can
     # still become a solution or a certificate of infeasibility
     tol = near_factor * solver.tol_illposed
-    check_illposed = (max(tau, solver.point.kap[]) <= tol)
+    check_illposed = (max(tau, kap) <= tol)
     (is_primal_infeas || is_dual_infeas || check_illposed) || return nothing
-    sizes = data_sizes(solver.model)
+    sizes = data_sizes(model)
 
     # such residuals only prove that every feasible x, or (y, z), is large, which is also true for
     # some solvable models with large c, b or h. So the residuals must also become zero after a
@@ -927,7 +966,7 @@ function convergence_status(solver::Solver{T}; near::Bool = false) where {T <: R
 
     # check primal or dual ill-posedness
     if check_illposed && !isnothing(sizes)
-        (x_sizes, z_sizes) = (sizes[1], sizes[2][(solver.model.p + 1):end])
+        (x_sizes, z_sizes) = (sizes[1], sizes[2][(model.p + 1):end])
         (abs_x, abs_z) = (abs.(x), abs.(z))
         # apart from underflow, the computed products below are exact after a relative change of
         # the entries of the data by rounding errors. A limit that overflows would allow any

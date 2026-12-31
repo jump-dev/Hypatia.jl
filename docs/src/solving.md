@@ -50,9 +50,13 @@ Solvers.get_x(solver)
 ```
 
 `Solvers.has_result(solver)` is `true` if there is a solution or certificate for the current model, which may be inaccurate, depending on the status.
-Otherwise, for example after inconsistent equality constraints or after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
+Otherwise, for example after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
 
-The status `PrimalInfeasible` means that `z` and `y` prove that a model close to the rescaled and preprocessed one is infeasible.
+Every solution or certificate passes the tests for its status on the rescaled model with all constraints, including the dependent ones that the preprocessing removes and those that the option `reduce` eliminates.
+The preprocessing can already find a certificate from contradictory equality constraints, after 0 iterations.
+The iterations do not correct rounding errors in the eliminated constraints, so if the solver stops early or with a near status, the option `reduce = false` can help.
+
+The status `PrimalInfeasible` means that `z` and `y` prove that a model close to the rescaled one is infeasible.
 `DualInfeasible` means that `x` and `s` prove that the dual of a close model is infeasible, so the close model itself is infeasible or unbounded.
 Each entry of `A` and `G` changes by at most the option `tol_feas` times the smaller of the largest absolute values in its row and in its column of `[A; G]`.
 A row or column of zeros does not count, so only the other one limits its entries, and if both are zero, the largest absolute value in `A` and `G` does.
@@ -62,7 +66,7 @@ The near statuses `NearPrimalInfeasible` and `NearDualInfeasible` allow `near_fa
 The given model may have a solution, for example if a small coefficient matters only because `b` or `h` is very large.
 If the solver keeps `A` or `G` as a linear operator, only the residuals relative to the objective value are tested.
 
-The status `PrimalIllPosed` means that `z` and `y` prove that a model close to the rescaled and preprocessed one has no strictly feasible point.
+The status `PrimalIllPosed` means that `z` and `y` prove that a model close to the rescaled one has no strictly feasible point.
 Up to rounding errors in the data, each entry of `G` changes by at most the option `tol_illposed` times the largest absolute value in its row, so zero rows stay zero, and each entry of `h` by at most `tol_illposed` times the larger of that and its own absolute value.
 `DualIllPosed` means the same for the dual of a close model, with the proof `x` and `s`: `A` and `G` change relative to the largest absolute values in the columns of `[A; G]`, and each entry of `c` relative to the larger of that and its own absolute value.
 The near statuses `NearPrimalIllPosed` and `NearDualIllPosed` allow `near_factor` times as much.
