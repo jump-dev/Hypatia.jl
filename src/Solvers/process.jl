@@ -19,8 +19,8 @@ end
 
 Base.size(Q::RowPermutedQ) = size(Q.Q)
 
-function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVector)
-    x[Q.prow] = lmul!(Q.Q, copy(x))
+function LinearAlgebra.lmul!(Q::RowPermutedQ, x::AbstractVecOrMat)
+    x[Q.prow, :] = lmul!(Q.Q, copy(x))
     return x
 end
 
@@ -38,6 +38,23 @@ mul_G_Q(G::AbstractMatrix, Q::RowPermutedQ) = G[:, Q.prow] * Q.Q
 
 # Q factor and column permutation of a pivoted QR factorization
 get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
+
+# Q as products I - V W V' of 32 reflectors I - tau v v', where inv(W) is upper triangular with the
+# diagonal 1 / tau and the other entries of V'V. LAPACK would compute each W again in each product
+block_reflectors(Q) = Q
+function block_reflectors(
+    Q::LinearAlgebra.QRPackedQ{T, Matrix{T}},
+) where {T <: LinearAlgebra.BlasReal}
+    W = zeros(T, min(32, length(Q.τ)), length(Q.τ))
+    for idxs in Iterators.partition(eachindex(Q.τ), 32)
+        V = tril!(Q.factors[idxs[1]:end, idxs])
+        V[diagind(V)] .= 1
+        W[eachindex(idxs), idxs] =
+            inv(UpperTriangular(triu!(V' * V, 1) + Diagonal(inv.(Q.τ[idxs]))))
+    end
+    return LinearAlgebra.QRCompactWYQ(Q.factors, W)
+end
+
 @static if USE_GPL_LIBS
     function get_Q_piv(qr_fact::SparseArrays.SPQR.QRSparse)
         return (RowPermutedQ(qr_fact.Q, qr_fact.prow), qr_fact.pcol)
@@ -56,6 +73,7 @@ function independent_qr(qr_fact::Factorization{T}, rank::Integer) where {T <: Re
     R = UpperTriangular(qr_fact.R[1:rank, 1:rank])
     return (IndependentQR{T}(Q, R), col_piv[1:rank])
 end
+independent_qr(F::IndependentQR, rank::Integer) = (F, 1:rank)
 
 # least squares solution
 function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}

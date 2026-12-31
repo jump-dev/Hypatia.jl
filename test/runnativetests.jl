@@ -1709,6 +1709,223 @@ end
         end
     end
 
+    @testset "primal and dual form of QRChol" begin
+        println("\nstarting tests of the forms of QRChol")
+        for (inst_names, real_types) in
+            ((inst_minimal, all_reals), (inst_cones_few, [Float64])),
+            inst_name in inst_names,
+            T in real_types,
+            use_dual_form in (false, true)
+
+            syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form)
+            options = (; default_options..., default_tol_relax = 10, syssolver)
+            test_instance_solver(inst_name, T, options, "use_dual_form = $use_dual_form")
+        end
+    end
+
+    @testset "directions of QRChol, $T" for T in all_reals
+        test_rand(k) = T[cospi(T(i^2) / 7 + T(i) / 5) for i in 1:k]
+        # the direction for a right-hand side solves the full system, in either form
+        function test_direction(A, G, cones, use_dual_form; opts...)
+            (p, (q, n)) = (size(A, 1), size(G))
+            # some equalities can be dependent, but they are all consistent
+            c = -Matrix(A)' * test_rand(p) - Matrix(G)' * test_rand(q)
+            b = Matrix(A) * test_rand(n)
+            model = Hypatia.Models.Model{T}(c, A, b, G, test_rand(q), cones)
+            syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form)
+            options = (; default_options..., opts..., syssolver, iter_limit = 0)
+            solver = Solvers.Solver{T}(; options...)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            # the numbers of variables of the two forms, after the reduction
+            dim_primal = rank(Matrix([A; G])) - rank(Matrix(A))
+            dim_dual = q - dim_primal
+            is_dual = dim_primal > 0 && something(use_dual_form, dim_dual < dim_primal)
+            @test size(syssolver.lhs_sub, 1) == (is_dual ? dim_dual : dim_primal)
+            @test Solvers.update_lhs(syssolver, solver)
+            rhs = Solvers.Point(solver.model)
+            rhs.vec .= test_rand(length(rhs.vec))
+            dir = solver.stepper.dir
+            fill!(dir.vec, NaN)
+            Solvers.solve_system(syssolver, solver, dir, rhs)
+            # the residual of each block of equations is small compared to its terms; the Hessians at the
+            # initial point and their inverses are of size about 1
+            res = Solvers.apply_lhs(solver.stepper, solver)
+            (; A, b, c, G, h) = solver.model
+            (x, y, z, tau, s, kap) = norm.((dir.x, dir.y, dir.z, dir.tau, dir.s, dir.kap))
+            sizes = (
+                x = norm(A) * y + norm(G) * z + norm(c) * tau,
+                y = norm(A) * x + norm(b) * tau,
+                z = norm(G) * x + norm(h) * tau + s,
+                tau = norm(c) * x + norm(b) * y + norm(h) * z + kap,
+                s = z + s,
+                kap = tau + kap,
+            )
+            for (block, block_size) in pairs(sizes)
+                res_norm = norm(getproperty(res, block) - getproperty(rhs, block))
+                @test res_norm <= 50 * eps(T) * block_size
+            end
+        end
+
+        cones = Cone{T}[
+            Cones.Nonnegative{T}(3),
+            Cones.EpiNormInf{T, T}(4, use_dual = true),
+            Cones.EpiRelEntropy{T}(5),
+            Cones.EpiRelEntropy{T}(5, use_dual = true),
+            Cones.PosSemidefTri{T, T}(6),
+            Cones.HypoPerLog{T}(4, use_dual = true),
+            # a cone with an explicit Hessian
+            Cones.LinMatrixIneq{T, T}([Matrix{T}(I, 2, 2), T[1 0; 0 -1], T[0 1; 1 0]]),
+        ]
+        q = sum(Cones.dimension, cones)
+        half = div(q, 2)
+        test_matrix(m, n) =
+            T[3 * (i == j) + cospi(T(i * j) / 7 + T(i) / 5) for i in 1:m, j in 1:n]
+        for (n, p) in
+            ((0, 0), (5, 0), (5, 2), (5, 5), (half, 0), (half + 1, 0), (q, 0), (q + 4, 4)),
+            use_dual_form in (nothing, false, true)
+
+            M = test_matrix(p + q, n)
+            test_direction(M[1:p, :], M[(p + 1):end, :], cones, use_dual_form)
+        end
+
+        # types of A and G, with dependent and zero rows and columns
+        cones = Cone{T}[Cones.Nonnegative{T}(4), Cones.EpiNormEucl{T}(5)]
+        M = test_matrix(12, 5)
+        M[6, :] .= 0
+        (A, G) = (M[1:3, :], M[4:12, :])
+        A_dep = [A; A[1:1, :] - A[2:2, :]; zeros(T, 1, 5)]
+        add_cols(M) = [M M[:, 1] + M[:, 2] zero(M[:, 1])]
+        for A in (A[1:0, :], A_dep),
+            add in (identity, add_cols),
+            type in (Matrix, sparse, M -> permutedims(M)'),
+            use_dual_form in (false, true),
+            rescale in (false, true)
+
+            opts = (; rescale, use_dense_model = false)
+            test_direction(type(add(A)), type(add(G)), cones, use_dual_form; opts...)
+        end
+
+        # the dual form at a point where the Hessian has large or small entries
+        function get_direction(c, G, point, rhs, refine)
+            (q, n) = size(G)
+            cone = Cones.Nonnegative{T}(q)
+            model = Hypatia.Models.Model{T}(
+                c,
+                zeros(T, 0, n),
+                T[],
+                G,
+                zeros(T, q),
+                Cone{T}[cone],
+            )
+            syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form = true)
+            options = (; default_options..., syssolver, rescale = false, iter_limit = 0)
+            solver = Solvers.Solver{T}(; options...)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            Cones.load_point(cone, point)
+            Cones.reset_data(cone)
+            @test Cones.is_feas(cone)
+            Cones.grad(cone)
+            (solver.mu, solver.point.tau[], solver.res_norm_cutoff) = (1, 1, 10 * eps(T))
+            @test Solvers.update_lhs(syssolver, solver)
+            stepper = solver.stepper
+            stepper.rhs.vec .= rhs
+            if refine
+                @test Solvers.get_directions(stepper, solver)
+            else
+                Solvers.solve_system(syssolver, solver, stepper.dir, stepper.rhs)
+            end
+            @test Solvers.apply_lhs(stepper, solver).vec ≈ rhs
+            return stepper.dir
+        end
+        large = T(2)^(div(precision(T), 2) + 1)
+        # z is rounded to 1, for which the equation of the cone gives s = 0 instead of -1
+        rounded =
+            get_direction([1 / abs2(large)], T[-1;;], [large], T[-1, 0, 1, 1, 0], false)
+        @test rounded.s ≈ [-1]
+        # s for v = 0 is abs2(large), but the final s is 1, so the digits of s cancel before the refinement
+        unit = T[0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+        refined = get_direction(zeros(T, 2), T[1 0; 0 1; 1 0], [large, 1, 1], unit, true)
+        @test refined.x ≈ [-1, 0]
+        @test refined.s ≈ [1, 0, 1]
+    end
+
+    @testset "form of QRChol for a model with equalities, $T" for T in all_reals
+        # without the reduction, the setup does not have the QR factorization of G, which the dual form
+        # needs, even if all equalities are removed because they are dependent
+        for G in (T[-1;;], T[-1 0; 0 -1; -1 -1]), num_eq in (0, 1), reduce in (false, true)
+            (q, n) = size(G)
+            h = [zeros(T, q - 1); -one(T)]
+            cones = Cone{T}[Cones.Nonnegative{T}(q)]
+            (A, b) = (zeros(T, num_eq, n), zeros(T, num_eq))
+            model = Hypatia.Models.Model{T}(ones(T, n), A, b, G, h, cones)
+            syssolver = Solvers.QRCholDenseSystemSolver{T}()
+            solver = Solvers.Solver{T}(; default_options..., syssolver, reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_primal_obj(solver) ≈ 1 atol = sqrt(sqrt(eps(T)))
+            is_dual = reduce || iszero(num_eq)
+            @test size(syssolver.lhs_sub, 1) == (is_dual ? q - n : n)
+        end
+    end
+
+    @testset "factorizations for the dual form of QRChol, $T" for T in all_reals
+        # more than one block of reflectors, and reflectors that are the identity
+        M = T[cospi(T(i * j) / 7 + T(i) / 5) for i in 1:70, j in 1:40]
+        for F in (M, M[1:40, :], -Matrix{T}(I, 40, 40), [Matrix{T}(I, 40, 40); M])
+            Q = qr(F, ColumnNorm()).Q
+            Q_block = Solvers.block_reflectors(Q)
+            rhs = T[i - 2j for i in 1:size(F, 1), j in 1:3]
+            tol = 1000 * eps(T) * norm(rhs)
+            @test norm(Q_block * rhs - Q * rhs) <= tol
+            @test norm(Q_block' * rhs - Q' * rhs) <= tol
+        end
+
+        # singular, but positive definite after a relative change of the diagonal by rounding errors
+        mat = Symmetric(ones(T, 3, 3), :U)
+        for retry in (false, true)
+            fact = Hypatia.posdef_fact_copy!(zero(mat), mat, true, retry)
+            @test (fact isa Cholesky) == retry
+        end
+        # not positive semidefinite
+        mat = Symmetric(T[1 2; 2 1], :U)
+        fact = Hypatia.posdef_fact_copy!(zero(mat), mat, true, true)
+        @test !(fact isa Cholesky)
+        @test fact \ T[3, 3] ≈ ones(T, 2)
+    end
+
+    @testset "QRChol with modified data, $T" for T in all_reals
+        # the setup is only reused if no equalities were removed, and the result is the same
+        A = T[1 1 1 1; 1 2 3 4]
+        (c, b, h) = (T[3, 1, 4, 1], A * ones(T, 4), zeros(T, 4))
+        (c_new, b_new, h_new) = (T[1, 5, 1, 5], A * T[1, 2, 2, 1], T[1, 0, 2, 0] / 8)
+        for use_dual_form in (false, true), E in (T[1 0; 0 1], T[1 0; 0 1; 1 1])
+            function get_solver(c, b, h)
+                cones = Cone{T}[Cones.Nonnegative{T}(4)]
+                model = Hypatia.Models.Model{T}(c, E * A, E * b, -one(T) * I, h, cones)
+                syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form)
+                options = (; default_options..., syssolver, rescale = false)
+                solver = Solvers.Solver{T}(; options...)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                return solver
+            end
+            solver = get_solver(c, b, h)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test solver.reuse_setup == (size(E, 1) == 2)
+            Solvers.modify_c(solver, c_new)
+            Solvers.modify_b(solver, E * b_new)
+            Solvers.modify_h(solver, h_new)
+            Solvers.solve(solver)
+            fresh = get_solver(c_new, b_new, h_new)
+            @test Solvers.get_status(solver) == Solvers.get_status(fresh) == Solvers.Optimal
+            @test Solvers.get_num_iters(solver) == Solvers.get_num_iters(fresh)
+            @test Solvers.get_x(solver) ≈ Solvers.get_x(fresh)
+        end
+    end
+
     @testset "elimination with use_inv_hess = false" begin
         T = Float64
         dense(use_inv_hess) = Solvers.NaiveElimDenseSystemSolver{T}(; use_inv_hess)

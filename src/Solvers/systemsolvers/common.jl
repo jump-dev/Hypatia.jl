@@ -80,6 +80,9 @@ end
 include("blocks.jl")
 include("qrchol.jl")
 
+# whether the solver uses the dual form of qrchol.jl, which solves for x, z, and s together
+uses_dual_form(::SystemSolver) = false
+
 # reduce to 4x4 subsystem
 function solve_system(
     syssolver::Union{
@@ -97,9 +100,11 @@ function solve_system(
     tau = sol.tau[]
 
     # lift to get s and kap
-    # s = -G*x + h*tau - zrhs
-    @. sol.s = model.h * tau - rhs.z
-    mul!(sol.s, model.G, sol.x, -1, true)
+    if !uses_dual_form(syssolver)
+        # s = -G*x + h*tau - zrhs
+        @. sol.s = model.h * tau - rhs.z
+        mul!(sol.s, model.G, sol.x, -1, true)
+    end
 
     # kap = -mu/taubar^2*tau + kaprhs
     taubar = solver.point.tau[]
@@ -119,13 +124,16 @@ function solve_subsystem4(
     rhs_sub = syssolver.rhs_sub
     sol_sub = syssolver.sol_sub
 
-    @. rhs_sub.x = rhs.x
-    @. rhs_sub.y = -rhs.y
-    for (k, cone_k) in enumerate(model.cones)
-        setup_rhs3_k(syssolver, cone_k, k, rhs, sol, rhs_sub)
+    if uses_dual_form(syssolver)
+        solve_dual_form(syssolver, solver, sol_sub, rhs)
+    else
+        @. rhs_sub.x = rhs.x
+        @. rhs_sub.y = -rhs.y
+        for (k, cone_k) in enumerate(model.cones)
+            setup_rhs3_k(syssolver, cone_k, k, rhs, sol, rhs_sub)
+        end
+        solve_subsystem3(syssolver, solver, sol_sub, rhs_sub)
     end
-
-    solve_subsystem3(syssolver, solver, sol_sub, rhs_sub)
 
     # lift to get tau
     sol_const = syssolver.sol_const
