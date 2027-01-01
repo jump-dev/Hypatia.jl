@@ -190,7 +190,8 @@ change. The values used are printed above the iteration log.
     constraints from the model during preprocessing, which makes `G` dense;
     requires `preprocess`; when `nothing`, this is done if `syssolver` is a
     `QRChol` system solver.
-  - `rescale::Bool = true`: rescale the rows and columns of the model data. A solve
+  - `rescale::Bool = true`: rescale the rows and columns of the model data, and choose
+    `tau` of the initial point, from estimates of the sizes of the variables. A solve
     after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
     change them by many orders of magnitude, load the changed model instead.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
@@ -300,6 +301,7 @@ mutable struct Solver{T <: Real}
     b_scale::Vector{T}
     c_scale::Vector{T}
     h_scale::Vector{T}
+    init_tau::T # tau of the initial point, for the scaled data
 
     function Solver{T}(;
         verbose::Bool = true,
@@ -596,6 +598,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
         )
     solver.result = Point(model)
     Models.convert_matrices!(model, solver.config.use_dense_model) # only matrices are rescaled
+    solver.init_tau = 1
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_entries!(model)
     check_finite(solver) || return
@@ -702,8 +705,8 @@ end
 
 function initialize_point(solver::Solver{T}) where {T <: Real}
     point = solver.point
-    point.tau[] = one(T)
-    point.kap[] = one(T)
+    point.tau[] = solver.init_tau
+    point.kap[] = inv(solver.init_tau)
 
     calc_mu(solver)
     if isnan(solver.mu) || abs(one(T) - solver.mu) > sqrt(eps(T))

@@ -177,7 +177,66 @@ function is_zero_nearby(
     end
 end
 
-# rescale the rows and columns of the conic data to get an equivalent conic problem
+# call f(i, j, a) for the entries a of [A; G], except zeros that a SparseMatrixCSC does not store
+function foreach_entry(f::F, A::AbstractMatrix, G::AbstractMatrix) where {F}
+    foreach_entry(f, A, 0)
+    return foreach_entry(f, G, size(A, 1))
+end
+
+function foreach_entry(f::F, M::AbstractMatrix, offset::Int) where {F}
+    for j in axes(M, 2), i in axes(M, 1)
+        f(offset + i, j, M[i, j])
+    end
+end
+
+function foreach_entry(f::F, M::SparseMatrixCSC, offset::Int) where {F}
+    (rows, vals) = (rowvals(M), nonzeros(M))
+    for j in axes(M, 2), k in nzrange(M, j)
+        f(offset + rows[k], j, vals[k])
+    end
+end
+
+# Estimate the sizes of the unknowns of linear equations. Each equation has up to three parts:
+# for A x = b and G x + s = h, the terms with x, the term with s, and the right side, and for
+# A'y + G'z = -c, the terms with y, the terms with z, and the right side. The parts of an
+# equation should be equally large, and so should the terms of a part.
+#
+# foreach_term(f) calls f(i, part, j, a) for each term in equation i, where a >= 0 is the
+# absolute value of the coefficient of unknown j. The last unknown is the factor of the right
+# sides. Each part has weight 1, which its nonzero terms share equally. We find u and v for which
+# the sums of u[i] a v[j] over each equation and over each unknown are the sums of the weights w.
+# They exist and the products u[i] a v[j] are unique, since u and v minimize the sum of
+# u[i] a v[j] - w log(u[i] v[j]), which is convex in log(u[i] v[j]) and tends to infinity with
+# its absolute value.
+#
+# The sizes are v divided by its last entry. They change exactly as the units of the unknowns do,
+# if the equations connect the unknowns with a nonzero right side. We alternate between u and v
+# until no size changes by more than 10%. An unknown in no equation has size 0
+function find_sizes(foreach_term, num_eqs::Int, num_unknowns::Int, T::Type{<:Real})
+    nums = zeros(T, num_eqs, 3)
+    foreach_term((i, part, j, a) -> nums[i, part] += !iszero(a))
+    u_sums = vec(sum(sign, nums; dims = 2))
+    v_sums = zeros(T, num_unknowns)
+    foreach_term((i, part, j, a) -> iszero(a) || (v_sums[j] += inv(nums[i, part])))
+
+    ratio(sum, prod) = (prod > 0 ? sum / prod : zero(T))
+    (u, v) = (zeros(T, num_eqs), ones(T, num_unknowns))
+    for _ in 1:100
+        u .= 0
+        foreach_term((i, part, j, a) -> u[i] += a * v[j])
+        u .= ratio.(u_sums, u)
+        v_prev = copy(v)
+        v .= 0
+        foreach_term((i, part, j, a) -> v[j] += a * u[i])
+        v .= ratio.(v_sums, v)
+        v[end] > 0 && (v ./= v[end])
+        all(@. abs(v - v_prev) <= v_prev / 10) && break
+    end
+    return v
+end
+
+# rescale the rows and columns of the conic data to get an equivalent conic problem, and choose
+# tau of the initial point, both from estimates of the sizes of the unknowns
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
     (A, G) = (solver.model.A, solver.model.G)
@@ -190,37 +249,71 @@ end
 # separate method so that A and G have concrete types
 function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
     model = solver.model
-    (c, b, h) = (model.c, model.b, model.h)
+    (; c, b, h, n, p, q) = model
+    # entries of A and G can have a wider type
+    R = promote_type(T, float(eltype(A)), float(eltype(G)))
 
-    minval = sqrt(eps(T))
-    maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    A_cols = max_abs(A, 1, minval)
-    A_rows = max_abs(A, 2, minval)
-    G_cols = max_abs(G, 1, minval)
-    G_rows = max_abs(G, 2, minval)
-
-    @inbounds solver.c_scale =
-        c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
-    @inbounds solver.b_scale =
-        b_scale = T[sqrt(max(abs(b[i]), A_rows[i])) for i in eachindex(b)]
-
-    h_scale = solver.h_scale = ones(T, model.q)
-    for (k, cone) in enumerate(model.cones)
-        idxs = model.cone_idxs[k]
-        if cone isa Cones.Nonnegative
-            for i in idxs
-                @inbounds h_scale[i] = sqrt(max(abs(h[i]), G_rows[i]))
-            end
-        else
-            # TODO store single scale value only?
-            @inbounds @views h_scale[idxs] .=
-                sqrt(max(maxabsmin(h[idxs]), maxabsmin(G_rows[idxs])))
-        end
+    # groups of rows of [A; G] with a common scale: each equality, each cone, and each row of a
+    # nonnegative cone. nus has the barrier parameters, and 0 for an equality
+    (groups, nus) = (collect(1:p), zeros(R, p))
+    for cone in model.cones
+        dim = Cones.dimension(cone)
+        is_split = cone isa Cones.Nonnegative
+        append!(groups, length(nus) .+ (is_split ? (1:dim) : fill(1, dim)))
+        append!(nus, is_split ? ones(R, dim) : R[Cones.get_nu(cone)])
     end
+    num_groups = length(nus)
+    rhs = abs.(R[b; h])
 
-    # if a scale is not finite, keep the data unchanged, since a division by it would turn
-    # entries that are too large for T into zeros, which the check of the data does not find
-    all(scale -> all(isfinite, scale), (c_scale, b_scale, h_scale)) || return false
+    function foreach_primal_term(f::F) where {F}
+        foreach_entry((i, j, a) -> f(i, 1, j, abs_float(a)), A, G)
+        foreach(i -> f(i, 2, n + groups[i], one(R)), (p + 1):(p + q))
+        return foreach(i -> f(i, 3, n + num_groups + 1, rhs[i]), 1:(p + q))
+    end
+    sizes = find_sizes(foreach_primal_term, p + q, n + num_groups + 1, R)
+    (x, s) = (sizes[1:n], sizes[(n + 1):(end - 1)])
+
+    function foreach_dual_term(f::F) where {F}
+        foreach_entry((i, j, a) -> f(j, (i <= p ? 1 : 2), groups[i], abs_float(a)), A, G)
+        return foreach(j -> f(j, 3, num_groups + 1, R(abs(c[j]))), 1:n)
+    end
+    yz = find_sizes(foreach_dual_term, n, num_groups + 1, R)[1:(end - 1)]
+
+    # mu is the mean of the product of the sizes of s and z, over the cones in the dual equations
+    ks = findall(@. nus > 0 && yz > 0)
+    mu = exp(dot(nus[ks], log.(s[ks]) + log.(yz[ks])) / max(sum(nus[ks]), one(R)))
+    tau = inv(sqrt(mu))
+    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free, and
+    # we make mu one
+    if iszero(c) || (iszero(b) && iszero(h))
+        foreach(v -> v ./= mu, (iszero(c) ? (yz,) : (x, s)))
+        mu = tau = one(R)
+    end
+    z = @. ifelse(yz > 0, yz, mu / s)
+    h_scale = sqrt.(s ./ z)[groups[(p + 1):end]]
+
+    # the scales of x and y mainly matter for rounding errors. With x in units of its size, the
+    # largest entry of each row of A becomes one, and then that of each column of [A; G]
+    or_one(v) = (v > 0 ? v : one(v))
+    row_max = zeros(R, p)
+    foreach_entry((i, j, a) -> row_max[i] = max(row_max[i], abs_float(a) * x[j]), A, 0)
+    b_scale = tau * or_one.(row_max)
+    row_scale = vcat(b_scale, h_scale)
+    col_max = zero(x)
+    foreach_entry(
+        (i, j, a) -> col_max[j] = max(col_max[j], abs_float(a) / row_scale[i]),
+        A,
+        G,
+    )
+    c_scale = or_one.(col_max)
+
+    # if a scale is zero or not finite in T, keep the data unchanged, since a division by it
+    # could turn entries into zeros, which the check of the data does not find
+    (c_scale, b_scale, h_scale, tau) = (T.(c_scale), T.(b_scale), T.(h_scale), T(tau))
+    all(v -> 0 < v < Inf, Iterators.flatten((c_scale, b_scale, h_scale, tau))) ||
+        return false
+    (solver.c_scale, solver.b_scale, solver.h_scale) = (c_scale, b_scale, h_scale)
+    solver.init_tau = tau
 
     c_diag = Diagonal(c_scale)
     model.c = c_diag \ c
@@ -305,14 +398,15 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 end
 
 # update data for b, c, h from dual equality preprocessing/reduction
-# and return initial x as least squares solution to Ax = b, Gx = h - s
+# and return initial x as least squares solution to Ax = b tau, Gx = h tau - s
 function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     model = solver.model
 
     model.c = model.c[solver.x_keep_idxs]
     iszero(model.n) && return zeros(T, 0)
 
-    rhs_x = vcat(model.b, model.h - init_s)
+    tau = solver.init_tau
+    rhs_x = vcat(tau * model.b, tau * model.h - init_s)
 
     if solver.init_use_indirect ||
        !isa(model.A, AbstractMatrix) ||
@@ -407,7 +501,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 end
 
 # update data for b, c, h from primal equality preprocessing/reduction
-# and return initial y as least squares solution to A'y = -c - G'z
+# and return initial y as least squares solution to A'y = -c tau - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
     model = solver.model
     isempty(model.b) && return zeros(T, 0) # model.p may already be zero
@@ -416,7 +510,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
-        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
+        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -solver.init_tau)
         if solver.init_use_indirect
             # use indirect method TODO pick lsqr or lsmr
             return IterativeSolvers.lsqr(model.A', rhs_y)
