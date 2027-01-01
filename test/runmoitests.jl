@@ -456,12 +456,12 @@ end
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.ResultCount()) == 1
 
-        # postprocessing discards an iterate with nonpositive tau
+        # an iterate with tau = 0 gives no result
         Hypatia.Solvers.setup_solver(opt.solver)
         @test MOI.get(opt, MOI.ResultCount()) == 0
-        opt.solver.point.tau[] = -1
-        Hypatia.Solvers.postprocess(opt.solver)
+        opt.solver.point.tau[] = 0
         opt.solver.status = Hypatia.Solvers.NumericalFailure
+        Hypatia.Solvers.postprocess(opt.solver)
         @test MOI.get(opt, MOI.ResultCount()) == 0
         @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
 

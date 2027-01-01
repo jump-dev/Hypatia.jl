@@ -293,7 +293,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         result.vec .= 0
         result.x[(end - n + 1):end] = x
         isnothing(solver.reduction) || lmul!(solver.Ap_fact.Q, result.x)
-        save_certificate(solver) && return
+        save_certificate(solver, DualInfeasible) && return
     end
 
     # modify model to remove/reorder some primal variables x
@@ -377,7 +377,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         if !isnothing(y)
             solver.result.vec .= 0
             solver.result.y .= y
-            save_certificate(solver) && return
+            save_certificate(solver, PrimalInfeasible) && return
         end
     end
 
@@ -464,19 +464,17 @@ function get_rank_est(qr_fact::QRPivoted, init_tol_qr::Real)
     return rank_est
 end
 
-# if the result, which was set from a contradiction in the equalities, is a certificate, save it
-# with its status and return true
-function save_certificate(solver::Solver)
-    status = result_status(solver, false)
-    isnothing(status) && return false
+# if the result, which was set from a contradiction in the equalities, proves the status, save
+# both and return true
+function save_certificate(solver::Solver, status::Status)
+    is_proved(solver, status) || return false
     solver.status = status
-    save_result(solver)
+    postprocess(solver)
     return true
 end
 
 # set the result to the current iterate for the rescaled model with all constraints. A solution is
-# divided by tau, but a certificate is not and has tau = 0. The division comes last, so that an
-# eliminated part has other rounding errors at the next iterate if the result fails the tests
+# divided by tau, but a certificate is not and has tau = 0
 function undo_preprocessing(solver::Solver{T}, is_solution::Bool) where {T <: Real}
     (; point, result, reduction, Ap_fact, x_keep_idxs, y_keep_idxs) = solver
     tau = (is_solution ? point.tau[] : zero(T))
@@ -508,19 +506,12 @@ function undo_preprocessing(solver::Solver{T}, is_solution::Bool) where {T <: Re
     return
 end
 
-# save the result after the iterations
-function postprocess(solver::Solver)
-    point = solver.point
-    (point.tau[] <= 0 || any(isnan, point.vec)) && return # there is no result
-    # any other status has set the result
-    solver.status in check_near_statuses && undo_preprocessing(solver, true)
-    save_result(solver)
-    return
-end
-
-# undo the rescaling of the result and set its objective values
-function save_result(solver::Solver{T}) where {T <: Real}
+# set the result to the last iterate if it proves no status, undo the rescaling of the result and
+# set its objective values
+function postprocess(solver::Solver{T}) where {T <: Real}
     (; result, full_model) = solver
+    is_unproved = in(solver.status, check_near_statuses)
+    is_unproved && undo_preprocessing(solver, true)
     (; c, b, h) = full_model
     offset = (solver.status in certificate_statuses ? zero(T) : full_model.obj_offset)
     primal_obj = dot(c, result.x) + offset
@@ -533,9 +524,9 @@ function save_result(solver::Solver{T}) where {T <: Real}
         result.x ./= solver.c_scale
     end
 
-    # the values can overflow here, and then they do not prove the status
-    if !in(solver.status, check_near_statuses) && !all(isfinite, result.vec)
-        solver.status = NumericalFailure
+    # if values overflow, for example because tau is zero, there is no result and no proof
+    if !all(isfinite, result.vec)
+        is_unproved || (solver.status = NumericalFailure)
         return
     end
 

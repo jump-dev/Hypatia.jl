@@ -49,17 +49,37 @@ function test_close_model(M, v, u, p, q, tol)
     return
 end
 
+# result of a solver for the rescaled model
+function rescaled_result(solver::Solvers.Solver)
+    (x, y, z, s) =
+        map(f -> f(solver), (Solvers.get_x, Solvers.get_y, Solvers.get_z, Solvers.get_s))
+    solver.used_rescaling || return (x, y, z, s)
+    (; c_scale, b_scale, h_scale) = solver
+    return (x .* c_scale, y .* b_scale, z .* h_scale, s ./ h_scale)
+end
+
+# test that the result of a solver is optimal for the rescaled model with all constraints, with
+# tolerances that are larger by a factor
+function test_optimal(solver::Solvers.Solver, factor::Real)
+    (; c, A, b, G, h) = solver.full_model
+    (x, y, z, s) = rescaled_result(solver)
+    (res_x, res_y, res_z) = (A' * y + G' * z + c, A * x - b, G * x + s - h)
+    for (res, v) in ((res_x, c), (res_y, b), (res_z, h))
+        @test norm(res, Inf) <= factor * solver.tol_feas * (1 + norm(v, Inf))
+    end
+    (p_obj, d_obj) = (dot(c, x), -dot(b, y) - dot(h, z))
+    nearby_objs = (p_obj - dot(x, res_x), d_obj - dot(y, res_y) - dot(z, res_z))
+    (min_obj, max_obj) = extrema((p_obj, d_obj, nearby_objs...))
+    tol_rel = solver.tol_rel_opt * max(1, min(abs(p_obj), abs(d_obj)))
+    @test max_obj - min_obj <= factor * max(solver.tol_abs_opt, tol_rel)
+end
+
 # test that the result of a solver with a primal or dual ill-posed status, or a near one, proves it
 # for the rescaled model, and that it is a direction for the original one
 function test_illposed(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
     model = solver.full_model
     (c, A, b, G, h) = map(name -> big.(getproperty(model, name)), (:c, :A, :b, :G, :h))
-    (c_scale, b_scale, h_scale) =
-        solver.used_rescaling ? (solver.c_scale, solver.b_scale, solver.h_scale) : (1, 1, 1)
-    x = big.(Solvers.get_x(solver)) .* c_scale
-    y = big.(Solvers.get_y(solver)) .* b_scale
-    z = big.(Solvers.get_z(solver)) .* h_scale
-    s = big.(Solvers.get_s(solver)) ./ h_scale
+    (x, y, z, s) = map(v -> big.(v), rescaled_result(solver))
     status = Solvers.get_status(solver)
     is_near = status in (Solvers.NearPrimalIllPosed, Solvers.NearDualIllPosed)
     model_tol = (is_near ? solver.near_factor : 1) * solver.tol_illposed
