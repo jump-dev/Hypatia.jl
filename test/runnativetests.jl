@@ -1884,9 +1884,9 @@ end
         # an objective value that overflows proves nothing
         v = floatmax(T)
         data = (ones(3), ones(1, 3), [0], G, [-v, -v, 0])
-        @test get_statuses(data, (0, 1, 1, 0), 0, 1) == (nothing, nothing)
+        @test get_statuses(data, (0, 1, 1, 0), eps(T), 1) == (nothing, nothing)
         data = ([-v, 0, -v], [1 -1 0], [1], G, zeros(3))
-        @test get_statuses(data, dual_point(1, 1), 0, 1) == (nothing, nothing)
+        @test get_statuses(data, dual_point(1, 1), eps(T), 1) == (nothing, nothing)
     end
 
     @testset "not ill-posed with a linear operator, $T" for T in (Float32, Float64)
