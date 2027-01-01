@@ -285,9 +285,6 @@ function variable_sizes(
     return (xs[1:n], xs[(n + 1):end], yz[G_idxs])
 end
 
-# the quotient of the scales is the size of the terms of an equation with entry v[i]
-rescale_vector(v, scale, data_scale) = v ./ (scale ./ data_scale)
-
 # rescale the rows and columns of the conic data, and c, b and h by a common factor, to get an
 # equivalent conic problem, from estimates of the sizes of the unknowns
 function rescale_data(solver::Solver{T}) where {T <: Real}
@@ -307,34 +304,27 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
     R = promote_type(T, float(eltype(A)), float(eltype(G)))
     (x, s, z) = variable_sizes(model, A, G, R(max_change))
 
-    # geometric means over the cones in the dual equations, which have a size of z. The weights are
-    # the barrier parameters, divided equally between the rows of a cone
+    # mu is the geometric mean of the products of the sizes of s and z, over the cones in the
+    # dual equations. Its weights are the barrier parameters, divided equally between the rows
     nus = zeros(R, model.q)
     for (cone, idxs) in zip(model.cones, model.cone_idxs)
         nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
     end
     ks = findall(>(0), z)
-    sum_nus = max(sum(nus[ks]), one(R))
-    (s_mean, z_mean) = map(v -> exp(dot(nus[ks], log.(v[ks])) / sum_nus), (s, z))
-
-    # without c, or without b and h, the data do not fix a common factor of the sizes of (y, z) or
-    # (x, s). It only changes data_scale, so the unit of an objective that is zero, and we choose
-    # equal means of s and z. If the data fix neither, both change evenly to make mu one
-    (s_factor, z_factor) = (one(R), one(R))
-    (no_c, no_bh) = (iszero(c), iszero(b) && iszero(h))
-    if no_c && no_bh
-        s_factor = z_factor = inv(sqrt(s_mean) * sqrt(z_mean))
-    elseif no_c
-        z_factor = s_mean / z_mean
-    elseif no_bh
-        s_factor = z_mean / s_mean
-    end
-    foreach(v -> v .*= s_factor, (x, s))
-    z .*= z_factor
-
+    log_mu = dot(nus[ks], log.(s[ks]) + log.(z[ks])) / max(sum(nus[ks]), one(R))
     # the start is the central point with mu = 1. So we multiply c, b and h by the number for which
-    # mu, the mean of s times that of z, is one. It multiplies the solutions too
-    data_scale = inv(sqrt(s_mean * s_factor) * sqrt(z_mean * z_factor))
+    # mu is one. It multiplies the solutions too
+    data_scale = exp(-log_mu / 2)
+    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free. It
+    # leaves the scaled data as they are, and decides when the gap test passes. We choose it to make
+    # mu one, without a factor of c, b and h. If both are free, they change evenly
+    (no_c, no_bh) = (iszero(c), iszero(b) && iszero(h))
+    if no_c || no_bh
+        factor = (no_c && no_bh ? data_scale : data_scale^2)
+        no_c && (z .*= factor)
+        no_bh && foreach(v -> v .*= factor, (x, s))
+        data_scale = one(R)
+    end
 
     to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
     # a cone in no dual equation gets mu / s as the size of z, and then sqrt(s / z) is s / sqrt(mu)
@@ -350,12 +340,12 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
     rmul!(new_A, Diagonal(inv.(c_scale)))
     rmul!(new_G, Diagonal(inv.(c_scale)))
     data_scale = T(data_scale)
-    new_c = rescale_vector(c, c_scale, data_scale)
-    new_b = rescale_vector(b, b_scale, data_scale)
-    new_h = rescale_vector(h, h_scale, data_scale)
+    new_c = c ./ (c_scale ./ data_scale)
+    new_b = b ./ (b_scale ./ data_scale)
+    new_h = h ./ (h_scale ./ data_scale)
 
     # keep the data unchanged if the factor of the objective or its inverse would be not finite, or
-    # if an entry would be zero where the data are not, or its square not finite. The square is
+    # if an entry would be zero that is not zero in T now, or its square not finite. The square is
     # a margin for the initial point, which solves linear systems with A and G
     entries(M) = (M isa SparseMatrixCSC ? nonzeros(M) : M)
     is_kept((old, new)) = isfinite(T(new)^2) && (iszero(T(old)) || !iszero(T(new)))
@@ -658,7 +648,8 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     dual_obj = (-dot(b, result.y) - dot(h, result.z)) / solver.data_scale^2 + offset
 
     if solver.used_rescaling
-        result.vec ./= solver.data_scale
+        foreach(v -> v ./= solver.data_scale, (result.x, result.y, result.z, result.s))
+        result.kap[] /= solver.data_scale^2
         result.s .*= solver.h_scale
         result.z ./= solver.h_scale
         result.y ./= solver.b_scale

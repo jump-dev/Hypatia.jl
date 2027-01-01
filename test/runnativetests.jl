@@ -194,26 +194,28 @@ end
 
         # minimize h'x with x - h in the cones, where the sizes of s and z are h. The barrier
         # parameters are 1 and 2, so mu is the cube root of 1 * 16 * 16. Without c, or without h,
-        # one of the sizes is not fixed by the data, and the means of both are equal
+        # one of the sizes is not fixed by the data, and mu is one, so the mean scale of the cones is
+        # the mean size of s, or the inverse of that of z
         h = T[1, 4, 4, 4]
         G = -Matrix{T}(I, 4, 4)
         cones = Cone{T}[Cones.Nonnegative{T}(1), Cones.EpiNormEucl{T}(3)]
         mean = cbrt(T(16))
-        for (c0, h0) in ((h, -h), (zero(h), -h), (h, zero(h)))
+        for (c0, h0, data_scale, h_mean) in
+            ((h, -h, inv(mean), 1), (zero(h), -h, 1, mean), (h, zero(h), 1, inv(mean)))
             solver = Solvers.Solver{T}(verbose = false)
             solver.model = Hypatia.Models.Model{T}(c0, no_A(4)..., G, h0, cones)
             A = solver.model.A
             @test Solvers.rescale_data(solver, A, G, max_change = 10 * eps(T))
-            @test solver.data_scale ≈ inv(mean) rtol = 1e-6
-            @test solver.h_scale[1] * solver.h_scale[2]^2 ≈ 1 rtol = 1e-6
+            @test solver.data_scale ≈ data_scale rtol = 1e-6
+            @test cbrt(solver.h_scale[1] * solver.h_scale[2]^2) ≈ h_mean rtol = 1e-6
             iszero(c0) || iszero(h0) || @test solver.h_scale ≈ ones(4) rtol = 1e-6
         end
-        # 5x = s = 2 without c, and 5z = 3 without h
-        for (c0, h0, data_scale) in ((0, -2, T(1 // 2)), (3, 0, T(5 // 3)))
+        # 5x = s = 2 and z = 1 / 2 without c, and 5z = 3 and s = 5 / 3 without h
+        for (c0, h0, h_scale) in ((0, -2, T(2)), (3, 0, T(5 // 3)))
             solver = rescale([c0], no_A(1)..., fill(-T(5), 1, 1), [h0], nonneg(1))
-            @test solver.h_scale ≈ [1]
-            @test solver.c_scale ≈ [5]
-            @test solver.data_scale ≈ data_scale
+            @test solver.h_scale ≈ [h_scale]
+            @test solver.c_scale ≈ [5 / h_scale]
+            @test solver.data_scale ≈ 1
             @test solver.model.c ≈ [sign(c0)]
             @test solver.model.h ≈ [sign(h0)]
         end
@@ -259,17 +261,12 @@ end
 
         # other units of the variables, equalities, cones and rows of the nonnegative cone, of b
         # and h together, and of c. The scaled data stay the same, up to the tolerance for the
-        # sizes, and 1 / data_scale changes by a factor d: the square root of the unit of the
-        # objective or, without c, or without b and h, the factor of the mean size of s or z. The
-        # mean z_mean of z_unit has the weights 1, 1, 2 and 2 of the rows and cones
+        # sizes, and 1 / data_scale changes by the square root d of the unit of the objective.
+        # Without c, or without b and h, data_scale is one
         (x_unit, y_unit) = (Diagonal(T[1, 32, 1 // 8, 2]), Diagonal(T[1 // 4, 16]))
         z_unit = Diagonal(T[8, 1 // 16, 4, 4, 4, 1 // 2, 1 // 2, 1 // 2])
-        (rhs_unit, obj_unit, z_mean) = (T(1 // 4), T(64), T(2)^(1 // 6))
-        for (c0, b0, h0, d) in (
-            (c, b, h, T(4)),
-            (zero(c), b, h, rhs_unit * z_mean),
-            (c, zero(b), zero(h), obj_unit / z_mean),
-        )
+        (rhs_unit, obj_unit) = (T(1 // 4), T(64))
+        for (c0, b0, h0, d) in ((c, b, h, 4), (zero(c), b, h, 1), (c, zero(b), zero(h), 1))
             old = rescale(c0, A, b0, G, h0, cones)
             new = rescale(
                 obj_unit * x_unit * c0,
@@ -332,13 +329,11 @@ end
         (x_unit, y_unit, group_units) = (units(n), units(p), units(5).diag)
         z_unit = Diagonal(group_units[groups])
         (obj_unit, rhs_unit) = T.((50, 2))
-        # the mean with the barrier parameters as weights
-        z_mean = prod(group_units .^ [1, 1, 1, 2, 3])^(1 // 8)
         tol = cbrt(eps(T))
         for (c0, b0, h0, d) in (
             (c, b, h, sqrt(obj_unit * rhs_unit)),
-            (zero(c), b, h, rhs_unit * z_mean),
-            (c, zero(b), zero(h), obj_unit / z_mean),
+            (zero(c), b, h, 1),
+            (c, zero(b), zero(h), 1),
         )
             (model1, scale1) = get_scaled(c0, A, b0, G, h0, cones)
             (model2, scale2) = get_scaled(
@@ -431,6 +426,21 @@ end
             @test r.x ≈ [8, 8] * b_unit rtol = tol
             # the objective of the last iterate, for the reduced model
             @test solver.measures.primal_obj ≈ r.primal_obj rtol = tol
+            # tau and kappa of the solution, in the original units. kappa tau and the products of
+            # s and z are about as large on average near the central path
+            (; tau, kap) = solver.result
+            @test tau[] == 1
+            @test 1 // 5 < kap[] / (dot(r.s, r.z) / 2) < 5
+
+            # the tolerance for the gap is for the original objective
+            gap = solver.measures.gap_t / solver.point.tau[] / solver.data_scale^2
+            (solver.tol_rel_opt, solver.iter_limit) = (0, Solvers.get_num_iters(solver))
+            for (factor, is_optimal) in ((2, true), (1 // 2, false))
+                solver.tol_abs_opt = factor * gap
+                Solvers.modify_c(solver, c1)
+                Solvers.solve(solver)
+                @test (Solvers.get_status(solver) == Solvers.Optimal) == is_optimal
+            end
         end
     end
 
