@@ -34,6 +34,10 @@ function block_nz_idxs(cone::Cones.Cone, j::Int)
     return nz_idxs(cone, j)
 end
 
+function num_block_nz(cone::Cones.Cone)
+    return sum(j -> length(block_nz_idxs(cone, j)), 1:Cones.dimension(cone); init = 0)
+end
+
 #=
 ways to store and solve the system, with methods for
 - load: allocate and set the blocks of A and G
@@ -109,8 +113,7 @@ end
 
 # whether the block of a cone takes fewer entries with the two added rows
 function is_split(cone::Cones.Cone)
-    dim = Cones.dimension(cone)
-    return Cones.has_hess_terms(cone) && 3 * dim + 2 < div(dim * (dim + 1), 2)
+    return Cones.has_hess_terms(cone) && 3 * Cones.dimension(cone) + 2 < num_block_nz(cone)
 end
 
 function load(solver::Sparse{T}, model::Models.Model{T}) where {T <: Real}
