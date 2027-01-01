@@ -293,7 +293,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         result.vec .= 0
         result.x[(end - n + 1):end] = x
         isnothing(solver.reduction) || lmul!(solver.Ap_fact.Q, result.x)
-        save_certificate(solver, DualInfeasible) && return
+        save_certificate(solver) && return
     end
 
     # modify model to remove/reorder some primal variables x
@@ -377,7 +377,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
         if !isnothing(y)
             solver.result.vec .= 0
             solver.result.y .= y
-            save_certificate(solver, PrimalInfeasible) && return
+            save_certificate(solver) && return
         end
     end
 
@@ -464,10 +464,11 @@ function get_rank_est(qr_fact::QRPivoted, init_tol_qr::Real)
     return rank_est
 end
 
-# if the result, which was set from a contradiction in the equalities, proves the status, save
-# both and return true
-function save_certificate(solver::Solver, status::Status)
-    is_proved(solver, status) || return false
+# if the result, which was set from a contradiction in the equalities, is a certificate, save it
+# with its status and return true
+function save_certificate(solver::Solver)
+    status = result_status(solver, false)
+    isnothing(status) && return false
     solver.status = status
     postprocess(solver)
     return true

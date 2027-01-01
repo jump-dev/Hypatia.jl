@@ -64,18 +64,17 @@ include("point.jl")
     UnknownStatus
 end
 
-# statuses that the result proves, in the order in which they are tested
-const claims = (Optimal, PrimalInfeasible, DualInfeasible, PrimalIllPosed, DualIllPosed)
-const near_claims = (
-    NearOptimal,
+# statuses for which the result is a certificate and not a solution
+const certificate_statuses = (
+    PrimalInfeasible,
+    DualInfeasible,
     NearPrimalInfeasible,
     NearDualInfeasible,
+    PrimalIllPosed,
+    DualIllPosed,
     NearPrimalIllPosed,
     NearDualIllPosed,
 )
-
-# statuses for which the result is a certificate and not a solution
-const certificate_statuses = (claims[2:end]..., near_claims[2:end]...)
 
 # statuses for which near-convergence should be checked
 const check_near_statuses = (SlowProgress, IterationLimit, TimeLimit, NumericalFailure)
@@ -882,49 +881,46 @@ function max_gap_t(solver::Solver, measures::Measures, tau::Real)
     return max(solver.tol_abs_opt * tau, solver.tol_rel_opt * max_tau_obj)
 end
 
-# status of the current iterate if it meets the convergence criteria, with relaxed tolerances
-# if near, and the result, which is set from it, proves the status. Otherwise nothing
+# status that is proved by the result set from the current iterate if the iterate meets the
+# convergence criteria, with relaxed tolerances if near. Otherwise nothing
 function convergence_status(solver::Solver; near::Bool = false)
     status = point_status(solver, solver.model, solver.point, solver.measures, near)
     isnothing(status) && return nothing
-    undo_preprocessing(solver, !in(status, certificate_statuses))
-    return (is_proved(solver, status) ? status : nothing)
+    is_certificate = (status in certificate_statuses)
+    undo_preprocessing(solver, !is_certificate)
+    status = result_status(solver, near)
+    # a solution that fails must not be taken for a certificate
+    return ((status in certificate_statuses) == is_certificate ? status : nothing)
 end
 
-# whether the result meets the criteria of a status for the rescaled model with all constraints
-function is_proved(solver::Solver{T}, status::Status) where {T <: Real}
+# status of the result for the rescaled model with all constraints, or nothing
+function result_status(solver::Solver{T}, near::Bool) where {T <: Real}
     (; full_model, result) = solver
     residuals = zero.((full_model.c, full_model.b, full_model.h))
     feas_scales = get_feas_scales(full_model)
     measures = calc_measures(full_model, result, residuals, feas_scales, zero(T))
-    near = (status in near_claims)
-    return !isnothing(point_status(solver, full_model, result, measures, near, status))
+    return point_status(solver, full_model, result, measures, near)
 end
 
-# status of a point of a model if it meets the convergence criteria, or nothing. If a claim is
-# given, only this status is tested
+# status of a point of a model if it meets the convergence criteria, or nothing
 function point_status(
     solver::Solver{T},
     model::Models.Model{T},
     point::Point{T},
     m::Measures{T},
     near::Bool,
-    claim::Union{Status, Nothing} = nothing,
 ) where {T <: Real}
-    (optimal, primal_infeas, dual_infeas, primal_illposed, dual_illposed) =
-        (near ? near_claims : claims)
     near_factor = (near ? solver.near_factor : one(T))
     (; primal_obj_t, dual_obj_t) = m
     (tau, kap) = (point.tau[], point.kap[])
 
     # check optimality
-    max_feas = max(m.x_feas, m.y_feas, m.z_feas)
-    if claim in (nothing, optimal) && max_feas <= near_factor * solver.tol_feas
+    if max(m.x_feas, m.y_feas, m.z_feas) <= near_factor * solver.tol_feas
         # both objectives are within gap_t / tau of the optimal value of the nearby model; this
         # is tested without dividing by tau, which could overflow, and only for finite values
         is_finite = all(isfinite, (m.primal_obj, m.dual_obj, m.gap_t))
         if is_finite && m.gap_t <= near_factor * max_gap_t(solver, m, tau)
-            return optimal
+            return (near ? NearOptimal : Optimal)
         end
     end
 
@@ -937,15 +933,9 @@ function point_status(
     tol = near_factor * solver.tol_infeas
     is_tau_small = (tau <= near_factor * solver.tol_tau_infeas)
     is_primal_infeas =
-        claim in (nothing, primal_infeas) &&
-        is_tau_small &&
-        dual_obj_t > eps(T) &&
-        m.x_norm_res_t <= tol * dual_obj_t < Inf
+        is_tau_small && dual_obj_t > eps(T) && m.x_norm_res_t <= tol * dual_obj_t < Inf
     is_dual_infeas =
-        claim in (nothing, dual_infeas) &&
-        is_tau_small &&
-        primal_obj_t < -eps(T) &&
-        yz_res <= tol * -primal_obj_t < Inf
+        is_tau_small && primal_obj_t < -eps(T) && yz_res <= tol * -primal_obj_t < Inf
 
     # ill-posedness is only checked if tau and kappa are both small, since otherwise the point can
     # still become a solution or a certificate of infeasibility
@@ -965,14 +955,14 @@ function point_status(
             mul!(res, A', y, true, true)
             is_primal_infeas = is_zero_nearby(res, sizes..., vcat(y, z), tol_feas)
         end
-        is_primal_infeas && return primal_infeas
+        is_primal_infeas && return (near ? NearPrimalInfeasible : PrimalInfeasible)
     end
     if is_dual_infeas
         if !isnothing(sizes)
             res = vcat(mul!(similar(y), A, x), mul!(copy(s), G, x, true, true))
             is_dual_infeas = is_zero_nearby(res, reverse(sizes)..., x, tol_feas)
         end
-        is_dual_infeas && return dual_infeas
+        is_dual_infeas && return (near ? NearDualInfeasible : DualInfeasible)
     end
 
     # check primal or dual ill-posedness
@@ -988,20 +978,18 @@ function point_status(
         # the size of its row, and of h relative to the larger of that and |h|, by at most the
         # residual divided by the sum of these sizes * |z|. A zero row of G does not change. The
         # strict inequality excludes z = 0
-        if claim in (nothing, primal_illposed) &&
-           m.x_norm_res_t < tol * dot(z_sizes, abs_z) < Inf &&
+        if m.x_norm_res_t < tol * dot(z_sizes, abs_z) < Inf &&
            abs(dual_obj_t) < tol * dot(max.(z_sizes, abs.(h)), abs_z) < Inf
-            return primal_illposed
+            return (near ? NearPrimalIllPosed : PrimalIllPosed)
         end
 
         # if Ax = 0, -Gx = s and c'x = 0, every dual feasible z has s'z = 0. These become exact
         # in the same way, by changes of A and G relative to the sizes of the columns of [A; G],
         # and of c relative to the larger of these and |c|. The limit relative to s excludes s = 0
         # and makes the computed -Gx close to s
-        if claim in (nothing, dual_illposed) &&
-           yz_res < tol * min(dot(x_sizes, abs_x), norm(s, Inf)) < Inf &&
+        if yz_res < tol * min(dot(x_sizes, abs_x), norm(s, Inf)) < Inf &&
            abs(primal_obj_t) < tol * dot(max.(x_sizes, abs.(c)), abs_x) < Inf
-            return dual_illposed
+            return (near ? NearDualIllPosed : DualIllPosed)
         end
     end
 
