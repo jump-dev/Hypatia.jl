@@ -713,7 +713,7 @@ function test_long_sums(T::Type{<:Real})
             cone = Cones.EpiNormEucl{T}(n + 2)
             Cones.setup_data!(cone)
             @test !accepts(cone, s, z)
-            k < 128 || @test accepts(cone, s, T.(vcat(t, w)))
+            k < 64 || @test accepts(cone, s, T.(vcat(t, w)))
             # the same points of the rotated cone
             cone = Cones.EpiPerSquare{T}(n + 3)
             Cones.setup_data!(cone)
