@@ -838,6 +838,14 @@ end
             # one that is not repaired by this
             A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; 2 1])]
             @test !Hypatia.update_fact(cache, A, x, y, 1:0)
+
+            # the pivots of the rows u are not smaller than 1
+            for (pivot, is_right) in ((1.0, true), (0.3, false))
+                Hypatia.reset_shift(cache)
+                cache.analyzed = false
+                A = spdiagm([shift, -1, 1, pivot, -1])
+                @test Hypatia.update_fact(cache, A, x, y, 3:4) == is_right
+            end
         end
 
         @testset "limits of the pivots" begin
@@ -2438,68 +2446,80 @@ end
                 Cones.GeneralizedPower{T}(weights(3), q - 3; use_dual),
                 Cones.HypoPowerMean{T}(weights(q - 1); use_dual),
                 Cones.HypoGeoMean{T}(q; use_dual),
-                Cones.HypoPerLog{T}(q; use_dual),
             ]
         end
 
         # they take fewer entries from dimension 6 on
         @test all(!Solvers.is_split, get_cones(5, false))
         @test all(Solvers.is_split, get_cones(6, false))
-        @test !Solvers.is_split(Cones.Nonnegative{T}(6))
+        @test !any(
+            Solvers.is_split,
+            Cone{T}[Cones.Nonnegative{T}(6), Cones.HypoPerLog{T}(6)],
+        )
 
-        # minimize a linear function over the points of the cone with a'x = 1. This set is bounded
-        # because a is in the interior of the dual cone
-        (n, k) = (7, 3)
-        for use_dual in (false, true), cone in get_cones(n, use_dual)
-            a = zeros(T, n)
-            Cones.setup_data!(cone)
-            Cones.set_initial_point!(a, cone)
+        # two of these cones and one with a full block between them
+        for use_dual in (false, true), cone in get_cones(7, use_dual)
+            cones = Cone{T}[cone, Cones.HypoPerLog{T}(6), last(get_cones(6, !use_dual))]
+            qs = Cones.dimension.(cones)
+            n = sum(qs)
+            function initial_point(cone)
+                Cones.setup_data!(cone)
+                return Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+            end
+            # minimize a linear function over the points of the cones with a'x = 1. This set is
+            # bounded because a is in the interior of the dual cones
+            a = reduce(vcat, initial_point.(cones))
             c = T[cospi(T(i) / 3) for i in 1:n]
             function solve_model(syssolver)
-                model = Hypatia.Models.Model{T}(c, a', ones(T, 1), -I, zeros(T, n), [cone])
+                model = Hypatia.Models.Model{T}(c, a', ones(T, 1), -I, zeros(T, n), cones)
                 solver = Solvers.Solver{T}(; default_options..., syssolver)
                 Solvers.load(solver, model)
                 Solvers.solve(solver)
                 @test Solvers.get_status(solver) == Solvers.Optimal
-                return solver
+                return Solvers.get_primal_obj(solver)
             end
             has_cholmod = (T == Float64 && Hypatia.USE_GPL_LIBS)
             fact_cache =
                 (has_cholmod ? Hypatia.SparseSymCache{T}() : BunchKaufmanCache{T}())
             syssolver = Solvers.SymIndefSparseSystemSolver{T}(; fact_cache)
-            solver = solve_model(syssolver)
-            dense_solver = solve_model(Solvers.SymIndefDenseSystemSolver{T}())
             tol = sqrt(sqrt(eps(T)))
-            objs = Solvers.get_primal_obj.((solver, dense_solver))
-            @test objs[1] ≈ objs[2] atol = tol rtol = tol
+            dense_obj = solve_model(Solvers.SymIndefDenseSystemSolver{T}())
+            @test solve_model(syssolver) ≈ dense_obj atol = tol rtol = tol
 
-            # eliminating the added rows gives the matrix of the dense solver, here at the initial
-            # point, where the terms of the second-order cones are zero
-            (block_solver, model) = (syssolver.block_solver, solver.model)
-            @test length(block_solver.split_blocks) == 1
-            (; dim) = syssolver.system
-            cone_k = only(model.cones)
-            Cones.set_initial_point!(cone_k.point, cone_k)
-            Cones.reset_data(cone_k)
-            @test Cones.is_feas(cone_k)
-            Cones.grad(cone_k)
-            Solvers.update(block_solver, syssolver.system, one(T))
-            K = Matrix(Symmetric(block_solver.lhs, :L))
-            @test size(K, 1) == dim + 2
-            (old, new) = (1:dim, dim .+ (1:2))
-            @test K[new, new] == [1 0; 0 -1]
-            hess = (Cones.use_dual_barrier(cone_k) ? Cones.hess : Cones.inv_hess)(cone_k)
-            z = (dim - n) .+ (1:n)
-            K_old = K[old, old] - K[old, new] * K[new, new] * K[new, old]
-            @test K_old[z, z] ≈ -hess
-            @test count(!iszero, K[z, z]) == n
+            # the directions agree with those of the dense solver
+            (; block_solver, system) = syssolver
+            dense = Solvers.Dense{T}(true)
+            Solvers.load(dense, system)
+            for (; cone) in system.cone_blocks
+                Cones.set_initial_point!(cone.point, cone)
+                cone.point .+= c[eachindex(cone.point)] / 10
+                Cones.reset_data(cone)
+                @test Cones.is_feas(cone)
+                Cones.grad(cone)
+            end
+            for solver in (block_solver, dense)
+                Solvers.update(solver, system, one(T))
+                @test Solvers.factorize_lhs(solver, system)
+            end
+            for i in 1:2
+                rhs = T[cospi(T(i * j) / 7) for j in 1:system.dim]
+                (sol, dense_sol) = (zero(rhs), zero(rhs))
+                Solvers.solve_blocks(block_solver, sol, rhs)
+                Solvers.solve_blocks(dense, dense_sol, rhs)
+                @test sol ≈ dense_sol rtol = tol
+            end
 
-            # each pivot has the right sign for every order. The added rows can be first or last
-            shifts = Diagonal([fill(tol, n); -tol; zeros(T, n + 2)])
-            signs = [ones(n); -ones(1 + n); 1; -1]
+            # the entries are those of I, A, G and the cones. Each pivot has the right sign for every
+            # order of elimination. The added rows can be first or last
+            (; lhs) = block_solver
+            nnz_data = (n + 1) + count(!iszero, a) + n
+            @test nnz(lhs) == nnz_data + (3 * qs[1] + 2) + 21 + (3 * qs[3] + 2)
+            (x, y, z, new) = (1:n, n + 1, (n + 2):(2n + 1), (2n + 2):(2n + 5))
+            signs = [ones(n); -ones(n + 1); 1; 1; -1; -1]
+            K = Symmetric(lhs, :L) + Diagonal([tol * signs[1:(n + 1)]; zeros(n + 4)])
             for perm in
-                ([old; new], [new; old], [reverse(new); reverse(old)], [z; new; 1:(n + 1)])
-                mat = (K + shifts)[perm, perm]
+                ([x; y; z; new], [new; x; y; z], [z; new; y; x], [reverse(new); z; x; y])
+                mat = Matrix(K)[perm, perm]
                 for j in axes(mat, 1)
                     @test mat[j, j] * signs[perm[j]] > 0
                     rest = (j + 1):size(mat, 1)

@@ -231,14 +231,13 @@ function hess_terms!(
 
     @views @. E[u_idxs] = -cone.grad[u_idxs] / u
     E[w_idxs] .= 2 / zw
-    @views @. x1[u_idxs] = α / u
+    s1 = sum(α_i -> α_i / (1 + zwzwi * α_i), α)
+    s2 = sum(α_i -> abs2(α_i) / (1 + zwzwi * α_i), α)
+    @views @. x1[u_idxs] = α / u / sqrt(s2)
     x1[w_idxs] .= 0
     x2[u_idxs] .= 0
-    x2[w_idxs] .= w
-
-    sα = sum(α_i -> α_i / (1 + zwzwi * α_i), α)
-    det_ratio = (1 + sα * (zwzwi - 1) * (zwzwi + 1)) / zwzwi
-    return (norm_hess_terms(cone.z, cone.w2, zw)..., det_ratio)
+    A = norm_hess_terms!(view(x2, w_idxs), w, cone.z, cone.w2, zw, (zwzwi + 1) * s2)
+    return (A..., (1 + s1 * (zwzwi - 1) * (zwzwi + 1)) / zwzwi)
 end
 
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::GeneralizedPower)

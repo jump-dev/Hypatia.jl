@@ -169,8 +169,8 @@ function hess_terms!(
     return mean_hess_terms!(E, x1, x2, cone, s1, s2)
 end
 
-# for a mean with weights α, given x2 in the entries of w and the sums s1 of α / (1 + ϕ / ζ * α)
-# and s2 of α² / (1 + ϕ / ζ * α). Any E[1] below ζ⁻² leaves two terms of different signs. This one
+# for a mean with weights α, given α / w in x2 and the sums s1 of α / (1 + ϕ / ζ * α) and s2 of
+# α² / (1 + ϕ / ζ * α). Any E[1] below ζ⁻² leaves two terms of different signs. This one
 # is the geometric mean of the largest and smallest pivot that the row of u can have, so the terms
 # are accurate for both H and inv(H)
 function mean_hess_terms!(
@@ -189,10 +189,11 @@ function mean_hess_terms!(
     E[1] = e / ζ / ζ
     @views @. E[2:end] = -cone.grad[2:end] / cone.point[2:end]
     x1 .= 0
-    x1[1] = inv(ζ)
+    x1[1] = sqrt(E[1])
     x2[1] = 0
+    @views x2[2:end] ./= sqrt(s2)
 
-    return (1 - e, -ζiϕ, ζiϕ * (ζiϕ - 1), s1 / e)
+    return ((1 - e) / e, -ζiϕ * sqrt(s2 / e), ζiϕ * (ζiϕ - 1) * s2, s1 / e)
 end
 
 function hess_prod!(

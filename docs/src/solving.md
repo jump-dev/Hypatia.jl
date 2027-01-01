@@ -136,7 +136,7 @@ The solver-independent functions `set_silent` and `set_time_limit_sec` also work
 
 By default, Hypatia chooses one of two system solvers for each model, and the log shows which one.
 `QRCholDenseSystemSolver` works with dense matrices.
-`SymIndefSparseSystemSolver` is used if its factorizations are expected to be much faster, which is often the case for large models with sparse data, unless they have large matrix, polynomial or separable spectral cones.
+`SymIndefSparseSystemSolver` is used if its factorizations are expected to be much faster, which is often the case for large models with sparse data, unless they have large matrix, polynomial, separable spectral or log perspective cones.
 It is only available for `Float64`, and if Julia was built with the GPL libraries, as the official binaries are.
 It can be less accurate, and Hypatia does not solve again with the other one if it stops early.
 In that case, try the dense one:

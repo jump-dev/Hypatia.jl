@@ -551,12 +551,14 @@ hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 inv_hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
 inv_hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 
-# whether the cone has a method of hess_terms!
+# whether the cone has a method of hess_terms!. HypoPerLog could also have one, but with it the
+# sparse factorizations fail for some large models with many active constraints
 has_hess_terms(::Cone) = false
 
-# for a cone whose Hessian is H = Diagonal(E) + X * K * X' with E > 0, X = [x1 x2], and a
-# symmetric 2x2 matrix K, where H - Diagonal(E) is zero or has one positive and one negative
-# eigenvalue: set E, x1 and x2, and return (K[1, 1], K[1, 2], K[2, 2], det(H) / prod(E))
+# for a cone whose Hessian is H = Diagonal(E) + X * A * X' with E > 0, two orthonormal columns
+# X = [x1 x2] in the inner product of inv(Diagonal(E)), and a symmetric 2x2 matrix A that is zero or
+# has one positive and one negative eigenvalue: set E, x1 and x2, and return
+# (A[1, 1], A[1, 2], A[2, 2], det(H) / prod(E)). A column that A multiplies by zero can be zero
 function hess_terms! end
 
 # set E, u and v so that Diagonal(E) + u * u' - v * v' is H or inv(H), and
@@ -571,21 +573,9 @@ function split_hess!(
     use_inv::Bool,
 ) where {T <: Real}
     (x1, x2) = (u, v)
-    (k11, k12, k22, det_ratio) = hess_terms!(E, x1, x2, cone)
-
-    # make x1 and x2 orthonormal, by [x1 x2] = [x1 x2] * [r11 r12; 0 r22]
-    inner(a, b) = sum(i -> a[i] * b[i] / E[i], eachindex(E))
-    r11 = sqrt(inner(x1, x1))
-    x1 ./= r11
-    r12 = inner(x1, x2)
-    @. x2 -= r12 * x1
-    r22 = sqrt(inner(x2, x2))
-    iszero(r22) || (x2 ./= r22)
+    (a, b, c, det_ratio) = hess_terms!(E, x1, x2, cone)
 
     # the eigenvalues of I + [a b; b c], and the rotation of x1 and x2 to the eigenvectors
-    a = r11 * (r11 * k11 + r12 * k12) + r12 * (r11 * k12 + r12 * k22)
-    b = (r11 * k12 + r12 * k22) * r22
-    c = r22 * k22 * r22
     l1 = 1 + (a + c) / 2 + hypot((a - c) / 2, b)
     l2 = det_ratio / l1
     (sn, cs) = sincos(atan(2 * b, a - c) / 2)
@@ -606,10 +596,20 @@ function split_hess!(
     return
 end
 
-# K and the determinant for the barrier -log(z - w2) - ..., where z depends on the variables of
-# x1, w2 is the squared norm of the other variables w, x2 is w, and zw = z - w2
-function norm_hess_terms(z::T, w2::T, zw::T) where {T <: Real}
-    return (4 * (z / zw) * (w2 / zw), -4 * (z / zw) / zw, 4 / zw / zw)
+# x2 and A for the barrier -log(z - w2) - ..., where x1 is a multiple of the gradient of z, w2 is the
+# squared norm of the other variables w, and zw = z - w2. In the inner product of
+# inv(Diagonal(E)), the gradient of log(z) has the squared norm 2 * scal * zw / z
+function norm_hess_terms!(
+    x2::AbstractVector{T},
+    w::AbstractVector{T},
+    z::T,
+    w2::T,
+    zw::T,
+    scal::T,
+) where {T <: Real}
+    x2 .= (iszero(w2) ? zero(T) : sqrt(2 / zw) / sqrt(w2)) .* w
+    c = 2 * (w2 / zw)
+    return (scal * c, -sqrt(2 * scal * (z / zw) * c), c)
 end
 
 # check numerics of some oracles used in proximity check TODO tune

@@ -158,15 +158,11 @@ function hess_terms!(
     E[1] *= v / u
     E[2] *= u / v
     x1 .= 0
-    x1[1] = inv(2 * u)
-    x1[2] = inv(2 * v)
+    @views @. x1[1:2] = sqrt(E[1:2] / 2)
     @views x2[1:2] .= 0
-    @views x2[3:end] .= w
-
-    return (
-        norm_hess_terms(2 * u * v, sum(abs2, w; init = zero(T)), 2 * cone.dist)...,
-        one(T),
-    )
+    w2 = sum(abs2, w; init = zero(T))
+    @views A = norm_hess_terms!(x2[3:end], w, 2 * u * v, w2, 2 * cone.dist, one(T))
+    return (A..., one(T))
 end
 
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiPerSquare)

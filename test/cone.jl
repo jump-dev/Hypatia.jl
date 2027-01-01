@@ -535,44 +535,25 @@ function test_near_boundary(T::Type{<:Real})
     return
 end
 
-# the dual test does not throw for singular matrices, where the factorization can succeed
-# although a computed eigenvalue is not positive
 # at a relative distance t to the boundary, the terms of the Hessian have relative errors of about
-# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 here
-function test_split_near_boundary(T::Type{<:Real})
-    t = sqrt(eps(T))
-    α = T[1, 1, 2, 4] / 8
-    u = T[3, 1, 2, 5] / 4
-    w = T[2, -1, 3, 1, -2] / 4
+# q * eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
+function test_split_near_boundary(T::Type{<:Real}, t::Real)
+    n = 8
+    α = T.(1:n) / 36
+    u = T[3, 1, 2, 5, 4, 1, 2, 3] / 4
+    w = T[2, -1, 3, 1, -2, 1, 4, -3] / 4
     logmean = dot(α, log.(u))
-    for (cone, cone_big, point) in (
-        (Cones.EpiNormEucl{T}(6), Cones.EpiNormEucl{BigFloat}(6), [(1 + t) * norm(w); w]),
+    for (get_cone, point) in (
+        (R -> Cones.EpiNormEucl{R}(n + 1), [(1 + t) * norm(w); w]),
+        (R -> Cones.EpiPerSquare{R}(n + 2), [3; (1 + t) * sum(abs2, w) / 6; w]),
         (
-            Cones.EpiPerSquare{T}(7),
-            Cones.EpiPerSquare{BigFloat}(7),
-            [3; (1 + t) * sum(abs2, w) / 6; w],
-        ),
-        (
-            Cones.GeneralizedPower{T}(α, 5),
-            Cones.GeneralizedPower{BigFloat}(big.(α), 5),
+            R -> Cones.GeneralizedPower{R}(R.(α), n),
             [u; (1 - t) * exp(logmean) / norm(w) * w],
         ),
-        (
-            Cones.HypoPowerMean{T}(α),
-            Cones.HypoPowerMean{BigFloat}(big.(α)),
-            [(1 - t) * exp(logmean); u],
-        ),
-        (
-            Cones.HypoGeoMean{T}(5),
-            Cones.HypoGeoMean{BigFloat}(5),
-            [(1 - t) * exp(sum(log, u) / 4); u],
-        ),
-        (
-            Cones.HypoPerLog{T}(6),
-            Cones.HypoPerLog{BigFloat}(6),
-            [(1 + t) * 2 * sum(log, u / 2); 2; u], # the sum is negative
-        ),
+        (R -> Cones.HypoPowerMean{R}(R.(α)), [(1 - t) * exp(logmean); u]),
+        (R -> Cones.HypoGeoMean{R}(n + 1), [(1 - t) * exp(sum(log, u) / n); u]),
     )
+        (cone, cone_big) = (get_cone(T), get_cone(BigFloat))
         point = T.(point)
         for (c, x) in ((cone, point), (cone_big, big.(point)))
             Cones.setup_data!(c)
@@ -585,7 +566,7 @@ function test_split_near_boundary(T::Type{<:Real})
             mat = Symmetric(Matrix(oracle(cone_big)))
             terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
             L = cholesky(mat).L
-            @test norm(L \ (terms - mat) / L') < 100 * eps(T) / t
+            @test norm(L \ (terms - mat) / L') < 10 * length(point) * eps(T) / t
         end
     end
 
@@ -599,6 +580,8 @@ function test_split_near_boundary(T::Type{<:Real})
     return
 end
 
+# the dual test does not throw for singular matrices, where the factorization can succeed
+# although a computed eigenvalue is not positive
 function test_singular_dual(T::Type{<:Real})
     cone = Cones.EpiPerSepSpectral{Cones.MatrixCSqr{T, T}, T}(Cones.NegLogSSF(), 2)
     Cones.setup_data!(cone)

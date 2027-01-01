@@ -357,7 +357,8 @@ function set_block!(lhs::SparseMatrixCSC, block::ConeBlock, cone::Cones.Cone)
     return
 end
 
-# each column of the block has its entries of -Diagonal(E), u and v
+# in the lower triangle, the columns of the cone have no entries of the data, which is in the columns
+# before them. So each has 3 entries, of -Diagonal(E), u and v
 function set_split_block!(lhs::SparseMatrixCSC, block::ConeBlock, cone::Cones.Cone)
     (; cols, use_inv) = block
     idxs = lhs.colptr[first(cols)]:(lhs.colptr[last(cols) + 1] - 1)
@@ -375,8 +376,12 @@ function factorize_lhs(solver::Sparse, system::BlockSystem)
     return update_fact(solver.fact_cache, solver.lhs, x, y, u)
 end
 
-# the right-hand side is zero in the added rows
 function solve_blocks(solver::Sparse, sol::Vector, rhs::Vector)
+    if isempty(solver.split_blocks)
+        inv_prod(solver.fact_cache, sol, solver.lhs, rhs)
+        return
+    end
+    # the right-hand side is zero in the added rows
     copyto!(solver.rhs, rhs)
     inv_prod(solver.fact_cache, solver.sol, solver.lhs, solver.rhs)
     copyto!(sol, view(solver.sol, eachindex(sol)))
