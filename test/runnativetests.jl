@@ -183,12 +183,23 @@ end
         nonneg(q) = Cone{T}[Cones.Nonnegative{T}(q)]
         no_A(n) = (zeros(T, 0, n), T[])
 
-        # minimize 3x with 5x >= 2, where 5x = s = 2 and 5z = 3
+        # minimize 3x with 5x >= 2, where the estimated sizes have 5x = s = 2 and 5z = 3
         solver = rescale([3], no_A(1)..., fill(-T(5), 1, 1), [-2], nonneg(1))
         @test solver.h_scale ≈ T[sqrt(T(10) / 3)]
         @test solver.c_scale ≈ 5 ./ solver.h_scale
         @test solver.init_tau ≈ sqrt(T(5) / 6)
         @test solver.model.G ≈ fill(-1, 1, 1)
+
+        # minimize h'x with x - h in the cones, where the sizes of s and z are h. The barrier
+        # parameters are 1 and 2, so mu is the cube root of 1 * 16 * 16
+        h = T[1, 4, 4, 4]
+        G = -Matrix{T}(I, 4, 4)
+        cones = Cone{T}[Cones.Nonnegative{T}(1), Cones.EpiNormEucl{T}(3)]
+        solver = Solvers.Solver{T}(verbose = false)
+        solver.model = Hypatia.Models.Model{T}(h, zeros(T, 0, 4), T[], G, -h, cones)
+        @test Solvers.rescale_data(solver, solver.model.A, G, max_change = 10 * eps(T))
+        @test solver.init_tau ≈ inv(sqrt(cbrt(T(256)))) rtol = 1e-6
+        @test solver.h_scale ≈ ones(4) rtol = 1e-6
 
         # data that are no powers of the units below, some zeros, and a row of G of zeros
         (n, p) = (4, 2)
@@ -402,8 +413,27 @@ end
             @test !solver.used_rescaling
             @test Solvers.get_x(solver) ≈ [t, 0]
         end
-        # the scale t of the cone is the square root of t / (1 / t), which is not finite
+        # the scaled data are finite, but tau times the scaled c[1] would be about t^4
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        t = T(2)^35
+        for is_sparse in (false, true)
+            (c, A, b, G, h) = (T[t, inv(t)], T[1 0], T[t], T[0 -1], T[-inv(t)])
+            is_sparse && ((A, G) = sparse.((A, G)))
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce = false,
+                iter_limit = 0,
+                syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
+                use_dense_model = !is_sparse,
+            )
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            Solvers.solve(solver)
+            @test !solver.used_rescaling
+            @test solver.init_tau == 1
+            @test solver.model.c == c
+            @test all(isfinite, solver.point.vec)
+        end
+        # the scale t of the cone is the square root of t / (1 / t), which is not finite
         for t in T[2.0 ^ 80, 2.0 ^ -80]
             solver = Solvers.Solver{T}(verbose = false)
             solver.model =

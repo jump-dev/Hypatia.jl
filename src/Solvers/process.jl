@@ -206,58 +206,44 @@ function find_sizes(
 ) where {T <: Real}
     ratio(sum, prod) = (prod > 0 ? sum / prod : zero(T))
     (u, v, v_prev) = (zero.(rhs), one.(v_sums), zero.(v_sums))
+    num_rhs = count(!iszero, rhs)
     for _ in 1:100
         mul_M!(u, v)
         u .= ratio.(u_sums, u .+ rhs)
         copyto!(v_prev, v)
         adj_M!(v, u)
         v .= ratio.(v_sums, v)
-        iszero(rhs) || (v .*= dot(rhs, u) / count(!iszero, rhs))
+        num_rhs > 0 && (v .*= dot(rhs, u) / num_rhs)
         all(j -> abs(v[j] - v_prev[j]) <= max_change * v_prev[j], eachindex(v)) && break
     end
     return v
 end
 
-# rescale the rows and columns of the conic data to get an equivalent conic problem, and choose
-# tau of the initial point, both from estimates of the sizes of the unknowns
-function rescale_data(solver::Solver{T}) where {T <: Real}
-    solver.rescale || return false
-    (A, G) = (solver.model.A, solver.model.G)
-    if !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
-        return false
-    end
-    return rescale_data(solver, A, G)
-end
-
-# separate method so that A and G have concrete types
-function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Real}
-    model = solver.model
+# the sizes of x, s and z in the primal and dual equations, with the types of A and G known. The
+# rows of a cone share one size of s and one of z, except those of a nonnegative cone. So in the
+# matrices for find_sizes, the columns of such a cone are first added to one column
+function variable_sizes(
+    model::Models.Model,
+    A::AbstractMatrix,
+    G::AbstractMatrix,
+    max_change::R,
+) where {R <: Real}
     (; n, p, q) = model
-    # entries of A and G can have a wider type
-    R = promote_type(T, float(eltype(A)), float(eltype(G)))
-    # absolute values of the right sides
-    (abs_bh, abs_c) = (abs.(R[model.b; model.h]), abs.(R.(model.c)))
-
-    # the rows of a cone have a common scale, except those of a nonnegative cone. nus has the
-    # barrier parameter of each cone, divided equally between its rows
-    nus = ones(R, q)
-    shared_idxs = UnitRange{Int}[]
-    for (cone, idxs) in zip(model.cones, model.cone_idxs)
-        cone isa Cones.Nonnegative && continue
-        push!(shared_idxs, idxs)
-        nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
-    end
+    (A_idxs, G_idxs) = (1:p, (p + 1):(p + q))
+    is_shared = [!(cone isa Cones.Nonnegative) for cone in model.cones]
+    shared_idxs = model.cone_idxs[is_shared]
     function sum_shared!(w)
         foreach(idxs -> w[idxs] .= sum(view(w, idxs)), shared_idxs)
         return w
     end
+    # absolute values of the right sides
+    (abs_bh, abs_c) = (abs.(R[model.b; model.h]), abs.(R.(model.c)))
 
     # the weights, from ones in place of the nonzeros of A and G
     num_nonzeros(M, dims) = vec(count(!iszero, M; dims))
     x_nums = [num_nonzeros(A, 2); num_nonzeros(G, 2)]
     (y_nums, z_nums) = (num_nonzeros(A, 1), num_nonzeros(G, 1))
     weights(nums) = inv.(R.(max.(nums, 1)))
-    (A_idxs, G_idxs) = (1:p, (p + 1):(p + q))
     primal_row_sums = (x_nums .> 0) + (1:(p + q) .> p) + (abs_bh .> 0)
     dual_row_sums = (y_nums .> 0) + (z_nums .> 0) + (abs_c .> 0)
     (abs_A, abs_G) = (similar(A, R), similar(G, R))
@@ -281,16 +267,6 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
         v[(n + 1):end] .= u[G_idxs]
         return sum_shared!(v[(n + 1):end])
     end
-    xs = find_sizes(
-        mul_primal!,
-        adj_primal!,
-        primal_row_sums,
-        primal_col_sums,
-        abs_bh,
-        R(max_change),
-    )
-    (x, s) = (xs[1:n], xs[(n + 1):end])
-
     # products for the unknowns [y; z]
     @views function mul_dual!(u, v)
         mul!(u, abs_A', v[A_idxs])
@@ -301,46 +277,78 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
         mul!(v[G_idxs], abs_G, u)
         return sum_shared!(v[G_idxs])
     end
-    yz =
-        find_sizes(mul_dual!, adj_dual!, dual_row_sums, dual_col_sums, abs_c, R(max_change))
-    z = yz[G_idxs]
 
-    # mu is the geometric mean, with the weights nus, of the products of the sizes of s and z,
-    # over the cones in the dual equations
+    sums = (primal_row_sums, primal_col_sums)
+    xs = find_sizes(mul_primal!, adj_primal!, sums..., abs_bh, max_change)
+    sums = (dual_row_sums, dual_col_sums)
+    yz = find_sizes(mul_dual!, adj_dual!, sums..., abs_c, max_change)
+    return (xs[1:n], xs[(n + 1):end], yz[G_idxs])
+end
+
+# rescale the rows and columns of the conic data to get an equivalent conic problem, and choose
+# tau of the initial point, both from estimates of the sizes of the unknowns
+function rescale_data(solver::Solver{T}) where {T <: Real}
+    solver.rescale || return false
+    (A, G) = (solver.model.A, solver.model.G)
+    if !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
+        return false
+    end
+    return rescale_data(solver, A, G)
+end
+
+# separate method so that A and G have concrete types
+function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Real}
+    model = solver.model
+    (; c, b, h) = model
+    # entries of A and G can have a wider type
+    R = promote_type(T, float(eltype(A)), float(eltype(G)))
+    (x, s, z) = variable_sizes(model, A, G, R(max_change))
+
+    # mu is the geometric mean of the products of the sizes of s and z, over the cones in the
+    # dual equations. Its weights are the barrier parameters, divided equally between the rows
+    nus = zeros(R, model.q)
+    for (cone, idxs) in zip(model.cones, model.cone_idxs)
+        nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
+    end
     ks = findall(>(0), z)
     log_mu = dot(nus[ks], log.(s[ks]) + log.(z[ks])) / max(sum(nus[ks]), one(R))
     tau = exp(-log_mu / 2)
     # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free,
     # and we make mu one. If both are free, they change evenly
-    if iszero(abs_c) || iszero(abs_bh)
-        factor = (iszero(abs_c) && iszero(abs_bh) ? tau : tau^2)
-        iszero(abs_c) && (z .*= factor)
-        iszero(abs_bh) && foreach(v -> v .*= factor, (x, s))
+    (no_c, no_bh) = (iszero(c), iszero(b) && iszero(h))
+    if no_c || no_bh
+        factor = (no_c && no_bh ? tau : tau^2)
+        no_c && (z .*= factor)
+        no_bh && foreach(v -> v .*= factor, (x, s))
         tau = one(R)
     end
-    to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
-    # for a cone in no dual equation, take mu / s as the size of z
-    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * tau))
 
-    # the scales of x and y mainly matter for rounding errors. With x in units of its size, the
-    # largest entry of each row of A becomes one, and then that of each column of [A; G]
-    rmul!(abs_A, Diagonal(x))
-    b_scale = to_scale.(tau * max_abs(abs_A, 2, zero(R)))
+    to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
+    # a cone in no dual equation gets mu / s as the size of z, and sqrt(s / (mu / s)) = s * tau
+    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * tau))
+    # the scales of x and y mainly matter for rounding errors. With x in units of its size times
+    # tau, the largest entry of each row of A becomes one. The factor tau is there since it is in
+    # h_scale too, which is about s * tau. Then the largest entry of each column of [A; G] becomes
+    # one
+    b_scale = to_scale.(tau * max_abs(A * Diagonal(x), 2, zero(R)))
     # multiply by inverses, since a division by a Diagonal is an error if a scale is zero in T
     (new_A, new_G) = (Diagonal(inv.(b_scale)) * A, Diagonal(inv.(h_scale)) * G)
     c_scale = to_scale.(max.(max_abs(new_A, 1, zero(R)), max_abs(new_G, 1, zero(R))))
     rmul!(new_A, Diagonal(inv.(c_scale)))
     rmul!(new_G, Diagonal(inv.(c_scale)))
-    (c, b, h) = (model.c, model.b, model.h)
-    old_data = (c, b, h, A, G)
-    new_data = (c ./ c_scale, b ./ b_scale, h ./ h_scale, new_A, new_G)
+    (new_c, new_b, new_h) = (c ./ c_scale, b ./ b_scale, h ./ h_scale)
 
-    # keep the data unchanged if tau would be zero or not finite in T, or an entry would be not
-    # finite, or zero where the data are not
+    # keep the data unchanged if a number in the setup of the initial point would be not finite,
+    # or if an entry would be not finite, or zero where the data are not
+    tau = T(tau)
+    starts = (tau, inv(tau), tau * new_c, tau * new_b, tau * new_h)
     entries(M) = (M isa SparseMatrixCSC ? nonzeros(M) : M)
     is_kept((old, new)) = isfinite(T(new)) && (iszero(T(old)) || !iszero(T(new)))
     all_kept(old, new) = all(is_kept, zip(entries(old), entries(new)))
-    (0 < T(tau) < Inf && all(all_kept.(old_data, new_data))) || return false
+    new_data = (new_c, new_b, new_h, new_A, new_G)
+    is_valid =
+        all(v -> all(isfinite, v), starts) && all(all_kept.((c, b, h, A, G), new_data))
+    is_valid || return false
 
     (model.c, model.b, model.h, model.A, model.G) = new_data
     (solver.c_scale, solver.b_scale, solver.h_scale) = (c_scale, b_scale, h_scale)
