@@ -383,15 +383,6 @@ end
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
         @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 3 rtol = 1e-6
 
-        # modify and solve again with a system solver that cannot reuse the setup
-        syssolver = Hypatia.Solvers.NaiveDenseSystemSolver{Float64}()
-        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
-        MOI.optimize!(opt)
-        MOI.modify(opt, index_map[ci], MOI.VectorConstantChange([-4.0]))
-        MOI.optimize!(opt)
-        @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
-        @test MOI.get(opt, MOI.VariablePrimal(), index_map[x]) ≈ 4 rtol = 1e-6
-
         MOI.empty!(opt)
         @test MOI.get(opt, MOI.ResultCount()) == 0
         @test MOI.get(opt, MOI.BarrierIterations()) == 0

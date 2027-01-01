@@ -77,45 +77,15 @@ function apply_lhs_k(
     return
 end
 
-include("blocks.jl")
+include("symindef.jl")
 include("qrchol.jl")
 include("choice.jl")
 
 # whether the solver uses the dual form of qrchol.jl, which solves for x, z, and s together
 uses_dual_form(::SystemSolver) = false
 
-# reduce to 4x4 subsystem
+# eliminate s, kap, and tau, and solve the 3x3 subsystem in (x, y, z)
 function solve_system(
-    syssolver::Union{
-        NaiveElimSystemSolver{T},
-        SymIndefSystemSolver{T},
-        QRCholSystemSolver{T},
-    },
-    solver::Solver{T},
-    sol::Point{T},
-    rhs::Point{T},
-) where {T <: Real}
-    model = solver.model
-
-    solve_subsystem4(syssolver, solver, sol, rhs)
-    tau = sol.tau[]
-
-    # lift to get s and kap
-    if !uses_dual_form(syssolver)
-        # s = -G*x + h*tau - zrhs
-        @. sol.s = model.h * tau - rhs.z
-        mul!(sol.s, model.G, sol.x, -1, true)
-    end
-
-    # kap = -mu/taubar^2*tau + kaprhs
-    taubar = solver.point.tau[]
-    sol.kap[] = -solver.mu / taubar / taubar * tau + rhs.kap[]
-
-    return sol
-end
-
-# reduce to 3x3 subsystem
-function solve_subsystem4(
     syssolver::Union{SymIndefSystemSolver{T}, QRCholSystemSolver{T}},
     solver::Solver{T},
     sol::Point{T},
@@ -141,11 +111,21 @@ function solve_subsystem4(
     tau_num = rhs.tau[] + rhs.kap[] + dot_obj(model, sol_sub)
     taubar = solver.point.tau[]
     tau_denom = solver.mu / taubar / taubar - dot_obj(model, sol_const)
-    sol_tau = tau_num / tau_denom
+    tau = tau_num / tau_denom
 
-    dim3 = length(sol_sub.vec)
-    @. sol.vec[1:dim3] = sol_sub.vec + sol_tau * sol_const.vec
-    sol.tau[] = sol_tau
+    sub_idxs = eachindex(sol_sub.vec)
+    @. sol.vec[sub_idxs] = sol_sub.vec + tau * sol_const.vec
+    sol.tau[] = tau
+
+    # lift to get s and kap
+    if !uses_dual_form(syssolver)
+        # s = -G*x + h*tau - zrhs
+        @. sol.s = model.h * tau - rhs.z
+        mul!(sol.s, model.G, sol.x, -1, true)
+    end
+
+    # kap = -mu/taubar^2*tau + kaprhs
+    sol.kap[] = -solver.mu / taubar / taubar * tau + rhs.kap[]
 
     return sol
 end
@@ -154,28 +134,19 @@ function setup_point_sub(
     syssolver::Union{SymIndefSystemSolver{T}, QRCholSystemSolver{T}},
     model::Models.Model{T},
 ) where {T <: Real}
-    syssolver.sol_sub = point_sub(model, false)
-    syssolver.rhs_sub = point_sub(model, false)
-    syssolver.rhs_const = point_sub(model, false)
-    syssolver.sol_const = point_sub(model, false)
+    syssolver.sol_sub = point_sub(model)
+    syssolver.rhs_sub = point_sub(model)
+    syssolver.rhs_const = point_sub(model)
+    syssolver.sol_const = point_sub(model)
     set_point_sub_rhs(syssolver, model)
     return
 end
 
-function setup_point_sub(
-    syssolver::NaiveElimSystemSolver{T},
-    model::Models.Model{T},
-) where {T <: Real}
-    syssolver.sol_sub = point_sub(model, true)
-    syssolver.rhs_sub = point_sub(model, true)
-    return
-end
-
-# point of a subsystem in (x, y, z), or in (x, y, z, tau)
-function point_sub(model::Models.Model{T}, has_tau::Bool) where {T <: Real}
+# point of the subsystem in (x, y, z)
+function point_sub(model::Models.Model{T}) where {T <: Real}
     (n, p, q) = (model.n, model.p, model.q)
     point = Point{T}()
-    point.vec = zeros(T, n + p + q + has_tau)
+    point.vec = zeros(T, n + p + q)
     @views point.x = point.vec[1:n]
     @views point.y = point.vec[n .+ (1:p)]
     @views point.z = point.vec[n + p .+ (1:q)]
@@ -196,26 +167,4 @@ end
 
 function dot_obj(model::Models.Model, point::Point)
     return dot(model.c, point.x) + dot(model.b, point.y) + dot(model.h, point.z)
-end
-
-# Every stored entry in the block's rows belongs to the Hessian. CSC rows are sorted,
-# and Hessian blocks are at the bottom of their columns, except for a possible
-# scalar row in the reduced nonsymmetric system.
-function set_hess_block!(
-    op,
-    lhs::SparseMatrixCSC,
-    row_offset::Int,
-    col_offset::Int,
-    H::AbstractMatrix,
-)
-    vals, rows = nonzeros(lhs), rowvals(lhs)
-    for j in axes(H, 2)
-        for idx in Iterators.reverse(nzrange(lhs, col_offset + j))
-            i = rows[idx] - row_offset
-            i > size(H, 1) && continue
-            i < 1 && break
-            vals[idx] = op(H[i, j])
-        end
-    end
-    return
 end

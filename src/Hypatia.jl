@@ -15,7 +15,7 @@ const RealOrComplex{T <: Real} = Union{T, Complex{T}}
 
 const HYPATIA_VERSION = string(pkgversion(@__MODULE__))
 
-# UMFPACK, CHOLMOD, and SPQR are GPL and absent from Julia builds with USE_GPL_LIBS=0
+# CHOLMOD and SPQR are GPL and absent from Julia builds with USE_GPL_LIBS=0
 const USE_GPL_LIBS = Base.USE_GPL_LIBS
 
 # linear algebra helpers

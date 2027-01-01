@@ -157,23 +157,6 @@ function spectral_outer!(
 end
 
 #=
-nonsymmetric square: LU
-=#
-
-function nonsymm_fact_copy!(mat2::Matrix{T}, mat::Matrix{T}) where {T <: Real}
-    copyto!(mat2, mat)
-    fact = lu!(mat2, check = false)
-
-    if !issuccess(fact)
-        copyto!(mat2, mat)
-        increase_diag!(mat2)
-        fact = lu!(mat2, check = false)
-    end
-
-    return fact
-end
-
-#=
 symmetric indefinite: BunchKaufman (rook pivoting) and LU for generic fallback
 NOTE if better fallback becomes available (eg dense LDL), use that
 =#

@@ -416,16 +416,6 @@ function dder3(cone::EpiRelEntropy, dir::AbstractVector)
     return dder3
 end
 
-function inv_hess_nz_idxs_col(cone::EpiRelEntropy, j::Int)
-    return (
-        if j == 1
-            (1:(cone.dim))
-        else
-            (j <= (1 + cone.w_dim) ? [1, j, j + cone.w_dim] : [1, j - cone.w_dim, j])
-        end
-    )
-end
-
 function inv_hess_nz_idxs_col_tril(cone::EpiRelEntropy, j::Int)
     return (j == 1 ? (1:(cone.dim)) : (j <= (1 + cone.w_dim) ? [j, j + cone.w_dim] : [j]))
 end

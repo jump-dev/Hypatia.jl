@@ -36,7 +36,7 @@ function is_sparse_better(solver::Solver{T}) where {T <: Real}
     min_factor_ops(model) < max_ops || return false
 
     block_solver = SymIndefSparseSystemSolver{T}().block_solver
-    load(block_solver, block_system(SymIndef(), model))
+    load(block_solver, model)
     return fact_ops(block_solver.fact_cache, block_solver.lhs) < max_ops
 end
 
@@ -73,10 +73,7 @@ function min_factor_ops(model::Models.Model)
     cone_dims = map(cone -> Cones.dimension(cone) + 2 * is_split(cone), cones)
     num_cone_nz = map(cones) do cone
         is_split(cone) && return 3.0 * Cones.dimension(cone) + 2
-        use_hess = Cones.use_dual_barrier(cone)
-        nz_idxs =
-            (use_hess ? Cones.hess_nz_idxs_col_tril : Cones.inv_hess_nz_idxs_col_tril)
-        return sum(j -> length(nz_idxs(cone, j)), 1:Cones.dimension(cone); init = 0.0)
+        return sum(j -> length(block_nz_idxs(cone, j)), 1:Cones.dimension(cone); init = 0.0)
     end
     num_all_nz =
         n + p + count(!iszero, A) + count(!iszero, G) + sum(num_cone_nz; init = 0.0)

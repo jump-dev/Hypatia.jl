@@ -315,6 +315,20 @@ end
         @test Solvers.get_num_iters(solver) == iters
         @test Solvers.get_primal_obj(solver) == obj
 
+        # a system solver of the user does not reuse the setup
+        syssolver = InaccurateSystemSolver{T}(
+            Solvers.SymIndefDenseSystemSolver{T}(),
+            (_, _) -> nothing,
+        )
+        solver = Solvers.Solver{T}(; verbose = false, syssolver)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test !solver.reuse_setup
+        Solvers.modify_b(solver, 2 * b)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ 2 * obj rtol = 1e-6
+
         # after modifying b, the start with an operator G is that of a new setup, where the
         # preprocessing reorders the equalities
         G = LinearMaps.LinearMap(Matrix{T}(-I, 2, 2))
@@ -783,25 +797,6 @@ end
     end
 
     if Hypatia.USE_GPL_LIBS
-        @testset "singular sparse matrix" begin
-            cache = Hypatia.UMFPACKNonSymCache{Float64}()
-            matrix(d) = sparse([1, 2, 2, 3, 3], [1, 1, 2, 2, 3], [1.0, 2, 1, 1, d], 3, 3)
-            (nonsingular, singular) = (matrix(4), matrix(0))
-            b = [1.0, 3, 5]
-            for A in (singular, nonsingular, singular, singular, nonsingular)
-                @test Hypatia.update_fact(cache, A)
-                x = Hypatia.inv_prod(cache, zeros(3), A, b)
-                shift = (A === singular ? sqrt(eps()) : 0.0)
-                @test (A + shift * I) * x ≈ b
-            end
-        end
-
-        @testset "singular sparse matrix after the shift" begin
-            cache = Hypatia.UMFPACKNonSymCache{Float64}()
-            @test !Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [0, -sqrt(eps())]))
-            @test Hypatia.update_fact(cache, sparse([1, 2], [1, 2], [1, -sqrt(eps())]))
-        end
-
         @testset "wrong pivots of a quasidefinite sparse matrix" begin
             # for many independent models with 4 variables and 6 inequalities. The rows of the
             # inequalities of a model are parallel, so in every order of elimination all pivots
@@ -930,10 +925,7 @@ end
             @test Solvers.get_x(solver) == x
         end
 
-        @testset "copy of a solver with a sparse factorization, $elim" for elim in (
-            :Naive,
-            :SymIndef,
-        )
+        @testset "copy of a solver with a sparse factorization" begin
             # the factorization of a copy is not freed with the original
             T = Float64
             G = sparse(-one(T) * I, 3, 3)
@@ -946,8 +938,8 @@ end
                 zeros(T, 3),
                 cones,
             )
-            S = Solvers.BlockSystemSolver{T, getfield(Solvers, elim), Solvers.Sparse{T}}
-            solver = Solvers.Solver{T}(; verbose = false, syssolver = S())
+            syssolver = Solvers.SymIndefSparseSystemSolver{T}()
+            solver = Solvers.Solver{T}(; verbose = false, syssolver)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             solver2 = deepcopy(solver)
@@ -1431,12 +1423,8 @@ end
         c = eps(T)^T(0.4)
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
         model = Hypatia.Models.Model{T}([c], zeros(T, 0, 1), T[], T[-1;;], [-inv(c)], cones)
-        for syssolver in (
-            Solvers.QRCholDenseSystemSolver{T}(),
-            Solvers.SymIndefDenseSystemSolver{T}(),
-            Solvers.NaiveElimDenseSystemSolver{T}(),
-            Solvers.NaiveDenseSystemSolver{T}(),
-        )
+        for syssolver in
+            (Solvers.QRCholDenseSystemSolver{T}(), Solvers.SymIndefDenseSystemSolver{T}())
             solver = Solvers.Solver{T}(; verbose = false, syssolver)
             Solvers.load(solver, model)
             Solvers.solve(solver)
@@ -1455,12 +1443,8 @@ end
         h = inv(delta)^2
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
         model = Hypatia.Models.Model{T}([c], zeros(T, 0, 1), T[], T[-1;;], [-h], cones)
-        for syssolver in (
-            Solvers.QRCholDenseSystemSolver{T}(),
-            Solvers.SymIndefDenseSystemSolver{T}(),
-            Solvers.NaiveElimDenseSystemSolver{T}(),
-            Solvers.NaiveDenseSystemSolver{T}(),
-        )
+        for syssolver in
+            (Solvers.QRCholDenseSystemSolver{T}(), Solvers.SymIndefDenseSystemSolver{T}())
             solver = Solvers.Solver{T}(; verbose = false, rescale = true, syssolver)
             Solvers.load(solver, model)
             Solvers.solve(solver)
@@ -2070,33 +2054,27 @@ end
 
     @testset "singular LHS, dependent equalities" begin
         T = Float64
-        for syssolver in (
-            Solvers.NaiveDenseSystemSolver,
-            Solvers.NaiveElimDenseSystemSolver,
-            Solvers.SymIndefDenseSystemSolver,
+        n = 6
+        model = Hypatia.Models.Model{T}(
+            T.(1:n),
+            ones(T, 2, n),
+            fill(T(n), 2),
+            Matrix{T}(-I, n, n),
+            zeros(T, n),
+            Cone{T}[Cones.Nonnegative{T}(n)],
         )
-            n = 6
-            model = Hypatia.Models.Model{T}(
-                T.(1:n),
-                ones(T, 2, n),
-                fill(T(n), 2),
-                Matrix{T}(-I, n, n),
-                zeros(T, n),
-                Cone{T}[Cones.Nonnegative{T}(n)],
-            )
-            solver = Solvers.Solver{T}(;
-                verbose = false,
-                iter_limit = 30,
-                preprocess = false,
-                reduce = false,
-                rescale = false,
-                syssolver = syssolver{T}(),
-            )
-            Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ n atol = 1e-5
-        end
+        solver = Solvers.Solver{T}(;
+            verbose = false,
+            iter_limit = 30,
+            preprocess = false,
+            reduce = false,
+            rescale = false,
+            syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
+        )
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_primal_obj(solver) ≈ n atol = 1e-5
     end
 
     @testset "indirect solvers tests" begin
@@ -2120,15 +2098,11 @@ end
     @testset "system solvers tests" begin
         println("\nstarting system solvers tests")
         syssolvers = [
-            (Solvers.NaiveDenseSystemSolver, diff_reals),
-            (Solvers.NaiveSparseSystemSolver, [Float64]),
-            (Solvers.NaiveElimDenseSystemSolver, diff_reals),
-            (Solvers.NaiveElimSparseSystemSolver, [Float64]),
             (Solvers.SymIndefDenseSystemSolver, all_reals),
             (Solvers.SymIndefSparseSystemSolver, [Float64]),
             (Solvers.QRCholDenseSystemSolver, all_reals),
         ]
-        # default sparse caches use GPL UMFPACK/CHOLMOD
+        # the default sparse cache uses CHOLMOD, which is GPL
         Hypatia.USE_GPL_LIBS || filter!(s -> !(s[2] == [Float64]), syssolvers)
         for inst_name in inst_minimal,
             (syssolver, real_types) in syssolvers,
@@ -2155,10 +2129,33 @@ end
             @test Solvers.get_primal_obj(solver) ≈ 1
         end
 
+        # the 6x6 system in (x, y, z, tau, s, kap) at the top of systemsolvers/common.jl
+        function full_matrix(solver::Solvers.Solver{T}) where {T <: Real}
+            (; n, p, q, c, A, b, G, h, cones, cone_idxs) = solver.model
+            # the equations of the cones are Z*z + S*s = srhs. The cones have the point divided by
+            # sqrt(mu), where the Hessian is mu*H_k
+            (Z, S) = (Matrix{T}(I, q, q), Matrix{T}(I, q, q))
+            for (cone_k, idxs_k) in zip(cones, cone_idxs)
+                H = (Cones.use_dual_barrier(cone_k) ? Z : S)
+                H[idxs_k, idxs_k] = Cones.hess(cone_k)
+            end
+            O(i, j) = zeros(T, i, j)
+            return Matrix(
+                [
+                    O(n, n) A' G' c O(n, q) O(n, 1)
+                    -A O(p, p) O(p, q) b O(p, q) O(p, 1)
+                    -G O(q, p) O(q, q) h -I(q) O(q, 1)
+                    -c' -b' -h' 0 O(1, q) -1
+                    O(q, n) O(q, p) Z O(q, 1) S O(q, 1)
+                    O(1, n + p + q) solver.mu / solver.point.tau[]^2 O(1, q) 1
+                ],
+            )
+        end
+
         @testset "matrices and directions" begin
             T = Float64
             # diagonal, sparse and dense (inverse) Hessians in both orientations
-            cones = Cone{T}[
+            mixed_cones = Cone{T}[
                 Cones.Nonnegative{T}(3),
                 Cones.EpiNormInf{T, T}(4, use_dual = true),
                 Cones.EpiRelEntropy{T}(5),
@@ -2167,61 +2164,65 @@ end
                 Cones.EpiRelEntropy{T}(7, use_dual = true),
                 Cones.HypoPerLog{T}(3),
             ]
-            q = sum(Cones.dimension, cones)
-            Random.seed!(1)
-            c = rand(T, q)
-            A = sparse(rand(T, 2, q))
-            b = rand(T, 2)
-            G = sparse(-one(T) * I, q, q)
-            model = Hypatia.Models.Model{T}(c, A, b, G, rand(T, q), cones)
-            solver = Solvers.Solver{T}(;
-                verbose = false,
-                iter_limit = 3,
-                reduce = false,
-                syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
-            )
-            Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.IterationLimit
+            # the sparse system solver adds two rows for each of the first two cones
+            split_cones = Cone{T}[
+                Cones.EpiNormEucl{T}(20),
+                Cones.HypoGeoMean{T}(9, use_dual = true),
+                Cones.HypoPerLog{T}(4),
+            ]
+            for (cones, p) in ((mixed_cones, 0), (mixed_cones, 2), (split_cones, 2)),
+                iter_limit in (0, 3)
 
-            function get_lhs(syssolver)
-                Solvers.load(syssolver, solver)
-                @test Solvers.update_lhs(syssolver, solver)
-                return syssolver.block_solver.lhs
-            end
-            for elim in (Solvers.Naive, Solvers.NaiveElim, Solvers.SymIndef)
-                is_symmetric = (elim == Solvers.SymIndef)
-                dense = get_lhs(Solvers.BlockSystemSolver{T, elim, Solvers.Dense{T}}())
-                if Hypatia.USE_GPL_LIBS
-                    sparse = Matrix(
-                        get_lhs(Solvers.BlockSystemSolver{T, elim, Solvers.Sparse{T}}()),
-                    )
-                    # the symmetric one has a diagonal perturbation in the x and y blocks
-                    is_symmetric &&
-                        (sparse[diagind(sparse)[1:(solver.model.n + solver.model.p)]] .= 0)
-                    @test sparse == (is_symmetric ? tril(dense) : dense)
-                end
-                if is_symmetric # the direct solvers store only the lower triangle
-                    indirect = get_lhs(Solvers.SymIndefIndirectSystemSolver{T}())
-                    @test Matrix(indirect) ≈ Symmetric(dense, :L)
-                end
-            end
+                q = sum(Cones.dimension, cones)
+                n = div(q, 2)
+                Random.seed!(1)
+                (A, G) = (sparse(rand(T, p, n)), sprandn(T, q, n, 0.5))
+                (c, b, h) = (rand(T, n), rand(T, p), rand(T, q))
+                model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+                syssolver = Solvers.SymIndefDenseSystemSolver{T}()
+                solver = Solvers.Solver{T}(; default_options..., iter_limit, syssolver)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test Solvers.get_status(solver) == Solvers.IterationLimit
 
-            # directions solve the 6x6 system, whose products do not use the blocks
-            rhs = Solvers.Point(solver.model)
-            rhs.vec .= rand(T, length(rhs.vec))
-            direct_solvers =
-                [S{T}() for (S, _) in syssolvers if S <: Solvers.BlockSystemSolver]
-            push!(
-                direct_solvers,
-                Solvers.NaiveElimDenseSystemSolver{T}(use_inv_hess = false),
-            )
-            for syssolver in direct_solvers
-                Solvers.load(syssolver, solver)
-                @test Solvers.update_lhs(syssolver, solver)
-                fill!(solver.stepper.dir.vec, NaN) # not the direction of the solver before
-                Solvers.solve_system(syssolver, solver, solver.stepper.dir, rhs)
-                @test Solvers.apply_lhs(solver.stepper, solver).vec ≈ rhs.vec rtol = 1e-5
+                function get_lhs(syssolver)
+                    Solvers.load(syssolver, solver)
+                    @test Solvers.update_lhs(syssolver, solver)
+                    return syssolver.block_solver.lhs
+                end
+                dense_lhs = Matrix(get_lhs(syssolver))
+                indirect = Solvers.SymIndefIndirectSystemSolver{T}()
+                @test Matrix(get_lhs(indirect)) ≈ dense_lhs
+                if Hypatia.USE_GPL_LIBS && cones === mixed_cones
+                    sparse_lhs = Matrix(get_lhs(Solvers.SymIndefSparseSystemSolver{T}()))
+                    sparse_lhs[diagind(sparse_lhs)[1:(n + p)]] .= 0 # remove the shifts
+                    @test sparse_lhs == tril(dense_lhs)
+                end
+
+                # the directions are those of a dense LU factorization of the 6x6 system
+                rhs = Solvers.Point(solver.model)
+                rhs.vec .= rand(T, length(rhs.vec))
+                full_dir = lu(full_matrix(solver)) \ rhs.vec
+                dir = solver.stepper.dir
+                dir.vec .= full_dir
+                @test Solvers.apply_lhs(solver.stepper, solver).vec ≈ rhs.vec
+                test_solvers = [
+                    (Solvers.SymIndefDenseSystemSolver{T}(), 1e-8),
+                    (Solvers.QRCholDenseSystemSolver{T}(use_dual_form = false), 1e-8),
+                    (Solvers.QRCholDenseSystemSolver{T}(use_dual_form = true), 1e-8),
+                ]
+                # after some iterations, MINRES does not converge in as many steps as unknowns
+                iter_limit == 0 && push!(test_solvers, (indirect, 1e-4))
+                Hypatia.USE_GPL_LIBS &&
+                    push!(test_solvers, (Solvers.SymIndefSparseSystemSolver{T}(), 1e-5))
+                for (syssolver, tol) in test_solvers
+                    Solvers.load(syssolver, solver)
+                    @test Solvers.update_lhs(syssolver, solver)
+                    fill!(dir.vec, NaN)
+                    Solvers.solve_system(syssolver, solver, dir, rhs)
+                    @test dir.vec ≈ full_dir rtol = tol
+                    @test Solvers.apply_lhs(solver.stepper, solver).vec ≈ rhs.vec rtol = tol
+                end
             end
         end
     end
@@ -2569,7 +2570,7 @@ end
                 @test (bounds[1] > bounds[2]) == (d == 2 || is_split)
                 @test Solvers.min_factor_ops(model) ≈ maximum(bounds)
                 block_solver = Solvers.SymIndefSparseSystemSolver{T}().block_solver
-                Solvers.load(block_solver, Solvers.block_system(Solvers.SymIndef(), model))
+                Solvers.load(block_solver, model)
                 @test Hypatia.fact_ops(cache, block_solver.lhs) >= maximum(bounds)
                 @test get_syssolver(model) isa S
             end
@@ -2646,33 +2647,36 @@ end
                 Solvers.load(solver, model)
                 Solvers.solve(solver)
                 @test Solvers.get_status(solver) == Solvers.Optimal
-                return Solvers.get_primal_obj(solver)
+                return solver
             end
             has_cholmod = (T == Float64 && Hypatia.USE_GPL_LIBS)
             fact_cache =
                 (has_cholmod ? Hypatia.SparseSymCache{T}() : BunchKaufmanCache{T}())
             syssolver = Solvers.SymIndefSparseSystemSolver{T}(; fact_cache)
             tol = sqrt(sqrt(eps(T)))
-            dense_obj = solve_model(Solvers.SymIndefDenseSystemSolver{T}())
-            @test solve_model(syssolver) ≈ dense_obj atol = tol rtol = tol
+            (solver, dense_solver) =
+                solve_model.((syssolver, Solvers.SymIndefDenseSystemSolver{T}()))
+            (obj, dense_obj) = Solvers.get_primal_obj.((solver, dense_solver))
+            @test obj ≈ dense_obj atol = tol rtol = tol
 
             # the directions agree with those of the dense solver
-            (; block_solver, system) = syssolver
-            dense = Solvers.Dense{T}(true)
-            Solvers.load(dense, system)
-            for (; cone) in system.cone_blocks
+            (; model) = solver
+            (; block_solver) = syssolver
+            dense = Solvers.Dense{T}()
+            Solvers.load(dense, model)
+            for cone in model.cones
                 Cones.set_initial_point!(cone.point, cone)
                 cone.point .+= c[eachindex(cone.point)] / 10
                 Cones.reset_data(cone)
                 @test Cones.is_feas(cone)
                 Cones.grad(cone)
             end
-            for solver in (block_solver, dense)
-                Solvers.update(solver, system, one(T))
-                @test Solvers.factorize_lhs(solver, system)
+            for s in (block_solver, dense)
+                Solvers.update(s, model)
+                @test Solvers.factorize_lhs(s, model)
             end
             for i in 1:2
-                rhs = T[cospi(T(i * j) / 7) for j in 1:system.dim]
+                rhs = T[cospi(T(i * j) / 7) for j in 1:(2n + 1)]
                 (sol, dense_sol) = (zero(rhs), zero(rhs))
                 Solvers.solve_blocks(block_solver, sol, rhs)
                 Solvers.solve_blocks(dense, dense_sol, rhs)
@@ -2698,70 +2702,10 @@ end
             end
 
             # without these cones, the block solver loaded again needs no larger vectors
-            filter!(block -> !Solvers.is_split(block.cone), system.cone_blocks)
-            Solvers.load(block_solver, system)
+            (A, G, h) = (zeros(T, 0, 1), ones(T, 6, 1), zeros(T, 6))
+            model = Hypatia.Models.Model{T}(T[1], A, T[], G, h, cones[2:2])
+            Solvers.load(block_solver, model)
             @test isempty(block_solver.rhs) && isempty(block_solver.sol)
-        end
-    end
-
-    @testset "elimination with use_inv_hess = false" begin
-        T = Float64
-        dense(use_inv_hess) = Solvers.NaiveElimDenseSystemSolver{T}(; use_inv_hess)
-        options = (; default_options..., reduce = false)
-        syssolver = dense(false)
-        @test !syssolver.elim.use_inv_hess
-        test_instance_solver(
-            "epinormeucl1",
-            T,
-            (; options..., syssolver),
-            "forward elimination",
-        )
-
-        # with rescaling off, a UniformScaling G becomes a multiple of the identity
-        test_instance_solver(
-            "epipersquare2",
-            T,
-            (; options..., syssolver, rescale = false),
-            "implicit G",
-        )
-
-        # An integer G reaches the cones' Hessian products as an array of T.
-        c = T[-1, 0, 0, 0, 0]
-        A = T[0 1 0 0 0; 0 0 1 0 0; 0 0 0 1 0; 0 0 0 0 1]
-        b = T[1, 1, 0, 1]
-        cones = Cone{T}[Cones.HypoPerLogdetTri{T, T}(5)]
-        solver = Solvers.Solver{T}(; options..., syssolver, rescale = false)
-        r = build_solve_check(c, A, b, -I, zeros(T, 5), cones, test_tol(T); solver)
-        @test r.status == Solvers.Optimal
-        @test r.primal_obj ≈ 0 atol = test_tol(T)
-
-        # Both forms eliminate the same equations, so their first steps agree.
-        function first_steps(use_inv_hess)
-            c = T[0, -1, -1]
-            A = T[10 0 0; 0 10 0]
-            b = T[10, 10 / sqrt(T(2))]
-            G = Matrix{T}(-I, 3, 3)
-            cones = Cone{T}[Cones.EpiNormEucl{T}(3)]
-            solver = Solvers.Solver{T}(;
-                options...,
-                iter_limit = 2,
-                syssolver = dense(use_inv_hess),
-            )
-            r = build_solve_check(c, A, b, G, T[1, 0, 0], cones, test_tol(T); solver)
-            @test r.num_iters == 2
-            return vcat(r.x, r.y, r.z, r.s)
-        end
-        @test first_steps(false) ≈ first_steps(true)
-
-        if Hypatia.USE_GPL_LIBS
-            # Sparse elimination supports only the inverse form.
-            fallback = @test_logs (:warn, r"NaiveElimSparseSystemSolver") begin
-                Solvers.NaiveElimSparseSystemSolver{T}(use_inv_hess = false)
-            end
-            @test fallback.elim.use_inv_hess
-            @test_logs (:warn, r"NaiveElimSparseSystemSolver") begin
-                Solvers.NaiveElimSparseSystemSolver{T}(Solvers.NaiveElim(false))
-            end
         end
     end
 
