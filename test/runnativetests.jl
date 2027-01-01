@@ -552,6 +552,39 @@ end
         end
     end
 
+    @testset "stop if no status gets closer, $T" for T in all_reals
+        # minimize x subject to x ≥ 1, with the solution except for s and kappa, which are given for
+        # each iteration
+        function solve_with(get_s, get_kap = get_s)
+            stepper = StubStepper{T}() do solver
+                (; point, num_iters) = solver
+                point.vec .= 1
+                point.s .= get_s(num_iters + 1)
+                point.kap .= get_kap(num_iters + 1)
+                return true
+            end
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            (c, A, b, G, h) = (T[1], zeros(T, 0, 1), T[], T[-1;;], T[-1])
+            options = (; near_factor = 1, rescale = false, stepper)
+            solver = Solvers.Solver{T}(; verbose = false, options...)
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            Solvers.solve(solver)
+            return (Solvers.get_status(solver), Solvers.get_num_iters(solver))
+        end
+
+        # the solution gets closer very slowly, or not at all in nine iterations
+        for (num_iters, factor) in ((100, 0.9999), (11, 1))
+            result = solve_with(i -> i < num_iters ? T(factor)^i / 2 : eps(T))
+            @test result == (Solvers.Optimal, num_iters)
+        end
+        # it is never closer than in the first iteration: at the same distance, which is larger than
+        # at the initial point, or alternately at this and at a larger one, or with a smaller kappa
+        half(i) = T(0.5)
+        for functions in ((i -> 2,), (i -> isodd(i) ? 0.5 : 0.75,), (half, i -> half(i)^i))
+            @test solve_with(functions...) == (Solvers.SlowProgress, 11)
+        end
+    end
+
     @testset "invalid options" begin
         T = Float64
         syssolver = Solvers.QRCholDenseSystemSolver{T}()
@@ -1357,8 +1390,8 @@ end
         end
         @test norm(solver.z_residual, Inf) <= 10 * eps(T)
 
-        # tolerances of zero, with iterates that have no residuals
-        solver = solve_spoiled(identity, model; tol_feas = 0)
+        # tolerances of zero, also negative zero, with iterates that have no residuals
+        solver = solve_spoiled(identity, model; tol_feas = 0, tol_illposed = -zero(T))
         @test Solvers.get_status(solver) == Solvers.Optimal
         # and with y and the gap equal to zero, or with a variable fixed at a large value
         no_cones = (zeros(T, 2), T[1 1; 1 -1], T[1, 1], zeros(T, 0, 2), T[], Cone{T}[])
@@ -1947,16 +1980,21 @@ end
         end
     end
 
-    @testset "progress if the residuals are proportional to tau $T" for T in all_reals
-        # x₁ = -1, x ≥ 0 is infeasible, and minimizing -x₂ with x₁ = 1, x₂ ≥ 0 is unbounded
-        for (c, b, G, status) in (
-            (T[0, 0], T[-1], T[-1 0; 0 -1], Solvers.PrimalInfeasible),
-            (T[0, -1], T[1], T[0 -1], Solvers.DualInfeasible),
-        )
+    @testset "progress if residuals are zero or proportional to tau, $T" for T in all_reals
+        # x₁ = -1, x ≥ 0 is infeasible, and so is x₁ + x₂ = -2, x ≥ 0, for which the initial point is
+        # a certificate except for tau if reduce = true. Minimizing -x₂ with x₁ = 1, x₂ ≥ 0 is
+        # unbounded
+        for (c, A, b, G, status) in (
+                (T[0, 0], T[1 0], T[-1], T[-1 0; 0 -1], Solvers.PrimalInfeasible),
+                (T[1, 0], T[1 1], T[-2], T[-1 0; 0 -1], Solvers.PrimalInfeasible),
+                (T[0, -1], T[1 0], T[1], T[0 -1], Solvers.DualInfeasible),
+            ),
+            reduce in (false, true)
+
             q = size(G, 1)
             cones = Cone{T}[Cones.Nonnegative{T}(q)]
-            model = Hypatia.Models.Model{T}(c, T[1 0], b, G, zeros(T, q), cones)
-            solver = Solvers.Solver{T}(verbose = false, reduce = false)
+            model = Hypatia.Models.Model{T}(c, A, b, G, zeros(T, q), cones)
+            solver = Solvers.Solver{T}(; verbose = false, reduce)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
