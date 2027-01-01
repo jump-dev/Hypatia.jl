@@ -95,6 +95,7 @@ matrix stays quasidefinite because Diagonal(E) - v * v' is positive definite
 mutable struct Sparse{T <: Real} <: BlockSolver{T}
     fact_cache::SparseSymCache{T}
     lhs::SparseMatrixCSC{T}
+    shifts::Vector{T} # sizes of the shifts of the diagonals of x, y and z
     rhs::Vector{T}
     sol::Vector{T}
     function Sparse{T}(;
@@ -124,9 +125,14 @@ function load(solver::Sparse{T}, model::Models.Model{T}) where {T <: Real}
         append!.(triplets, (offset .+ I_b, J_b, V_b))
     end
     # the diagonals of x and y are zero, which not every factorization allows
+    weights = if can_pivot(fact_cache)
+        [ones(T, n + p); zeros(T, q)]
+    else
+        abs_row_sums(triplets, n + p + q)
+    end
+    solver.shifts = diag_min(fact_cache) .* weights
     for (idxs, sgn) in ((1:n, 1), (n .+ (1:p), -1))
-        vals = fill(sgn * T(diag_min(fact_cache)), length(idxs))
-        append!.(triplets, (idxs, idxs, vals))
+        append!.(triplets, (idxs, idxs, sgn .* solver.shifts[idxs]))
     end
 
     num_split = count(is_split, cones)
@@ -155,6 +161,16 @@ function load(solver::Sparse{T}, model::Models.Model{T}) where {T <: Real}
     return
 end
 
+# of the symmetric matrix with these entries below the diagonal, or 1 for an empty row
+function abs_row_sums((Is, Js, Vs)::Tuple, dim::Int)
+    sums = zeros(eltype(Vs), dim)
+    for (i, j, v) in zip(Is, Js, Vs)
+        sums[i] += abs(v)
+        sums[j] += abs(v)
+    end
+    return replace!(sums, 0 => 1)
+end
+
 # separate so that the cone has a concrete type
 function add_pattern!(
     (Is, Js, Vs)::Tuple,
@@ -178,6 +194,7 @@ function update(solver::Sparse{T}, model::Models.Model{T}) where {T <: Real}
         else
             set_block!(solver.lhs, z_k, get_block(cone_k))
         end
+        can_pivot(solver.fact_cache) || shift_block!(solver.lhs, z_k, solver.shifts)
     end
     return
 end
@@ -203,10 +220,22 @@ function set_split_block!(lhs::SparseMatrixCSC, z_k::UnitRange{Int}, cone_k::Con
     return
 end
 
-function factorize_lhs(solver::Sparse, model::Models.Model)
-    (; n, p, q) = model
-    u = (n + p + q) .+ (1:count(is_split, model.cones))
-    return update_fact(solver.fact_cache, solver.lhs, 1:n, n .+ (1:p), u)
+# rounding can make -B_k indefinite, so its diagonals also change by eps of their size
+function shift_block!(
+    lhs::SparseMatrixCSC{T},
+    z_k::UnitRange{Int},
+    shifts::Vector{T},
+) where {T <: Real}
+    vals = nonzeros(lhs)
+    for j in z_k
+        idx = first(nzrange(lhs, j)) # the diagonal
+        vals[idx] -= shifts[j] + eps(T) * abs(vals[idx])
+    end
+    return
+end
+
+function factorize_lhs(solver::Sparse, ::Models.Model)
+    return update_fact(solver.fact_cache, solver.lhs)
 end
 
 function solve_blocks(solver::Sparse, sol::Vector, rhs::Vector)
@@ -288,8 +317,8 @@ function solver_name(::SymIndefSystemSolver{T, S}) where {T, S}
 end
 
 free_memory(syssolver::SymIndefSystemSolver) = free_memory(syssolver.block_solver)
-function reset_shift(syssolver::SymIndefSparseSystemSolver)
-    return reset_shift(syssolver.block_solver.fact_cache)
+function shifts_cones(syssolver::SymIndefSparseSystemSolver)
+    return !can_pivot(syssolver.block_solver.fact_cache)
 end
 
 function load(syssolver::SymIndefSystemSolver{T}, solver::Solver{T}) where {T <: Real}
@@ -323,6 +352,26 @@ function setup_rhs3_k(
     else
         Cones.inv_hess_prod!(sub_k, s_k, cone_k)
         @. sub_k = -z_k - sub_k
+    end
+    return
+end
+
+# per-cone part of s from the equation of the cone. It uses rhs_sub as work space
+function lift_s_k(
+    syssolver::SymIndefSystemSolver{T},
+    cone_k::Cones.Cone{T},
+    k::Int,
+    rhs::Point{T},
+    sol::Point{T},
+) where {T <: Real}
+    (s_k, z_k, rhs_k) = (sol.s_views[k], sol.z_views[k], rhs.s_views[k])
+    if Cones.use_dual_barrier(cone_k)
+        Cones.hess_prod_slow!(s_k, z_k, cone_k)
+        @. s_k = rhs_k - s_k
+    else
+        work_k = syssolver.rhs_sub.z_views[k]
+        @. work_k = rhs_k - z_k
+        Cones.inv_hess_prod!(s_k, work_k, cone_k)
     end
     return
 end
