@@ -210,15 +210,14 @@ function update_grad(cone::EpiNormInf{T, R}) where {T, R}
     u = cone.point[1]
     g = cone.grad
     # compensated, since near many binding entries the terms are large and nearly equal
-    (g1, c) = ((cone.d - 1) / u, zero(T))
-    @inbounds for i in 1:(cone.d)
-        wi = cone.w[i]
-        Bh = cone.Bh[i]
-        q = inv(2 * cone.Ah[i])
-        (g1, c) = _add2(g1, c, -(u / Bh) * q)
-        _inf_write!(R, g, i, 1, (wi / Bh) * q)
+    g[1] = _add2_sum((cone.d - 1) / u, 1:(cone.d)) do i
+        @inbounds begin
+            Bh = cone.Bh[i]
+            q = inv(2 * cone.Ah[i])
+            _inf_write!(R, g, i, 1, (cone.w[i] / Bh) * q)
+            return -(u / Bh) * q
+        end
     end
-    g[1] = g1 + c
     cone.grad_updated = true
     return g
 end
@@ -231,28 +230,26 @@ function update_hess(cone::EpiNormInf{T, R}) where {T, R}
     u = cone.point[1]
     Hnz = cone.hess.data.nzval # modify nonzeros of upper triangle
     # compensated, as in update_grad
-    (huu, e) = (-(cone.d - 1) / u / u, zero(T))
-    k = 2
-    @inbounds for i in 1:(cone.d)
-        t = inv(2 * cone.Ah[i]) / cone.Bh[i]
-        at = cone.absw[i] * t
-        (huu, e) = _add2(huu, e, t + abs2(at))
-        hur = -at * (u * t)
-        if R <: Complex
-            (er, ei) = reim(cone.phase[i])
-            Hnz[k] = hur * er
-            Hnz[k + 1] = t + abs2(at * er)
-            Hnz[k + 2] = hur * ei
-            Hnz[k + 3] = abs2(at) * er * ei
-            Hnz[k + 4] = t + abs2(at * ei)
-            k += 5
-        else
-            Hnz[k] = hur * cone.phase[i]
-            Hnz[k + 1] = t + abs2(at)
-            k += 2
+    Hnz[1] = _add2_sum(-(cone.d - 1) / u / u, 1:(cone.d)) do i
+        @inbounds begin
+            t = inv(2 * cone.Ah[i]) / cone.Bh[i]
+            at = cone.absw[i] * t
+            hur = -at * (u * t)
+            if R <: Complex
+                k = 5 * i - 3
+                (er, ei) = reim(cone.phase[i])
+                Hnz[k] = hur * er
+                Hnz[k + 1] = t + abs2(at * er)
+                Hnz[k + 2] = hur * ei
+                Hnz[k + 3] = abs2(at) * er * ei
+                Hnz[k + 4] = t + abs2(at * ei)
+            else
+                Hnz[2 * i] = hur * cone.phase[i]
+                Hnz[2 * i + 1] = t + abs2(at)
+            end
+            return t + abs2(at)
         end
     end
-    Hnz[1] = huu + e
     cone.hess_updated = true
     return cone.hess
 end
@@ -269,23 +266,21 @@ function hess_prod!(
     u = cone.point[1]
     @inbounds for j in axes(arr, 2)
         p = arr[1, j]
-        (c, e) = (-(cone.d - 1) * (p / u) / u, zero(T))
-        for i in 1:(cone.d)
-            Ah = cone.Ah[i]
-            Bh = cone.Bh[i]
-            ri = _inf_read(R, arr, i, j)
-            (ρ, ρ_lo, τ) = _frame(cone, i, ri)
-            x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
-            y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
-            (c, e) = _add2(c, e, x)
-            (c, e) = _add2(c, e, y)
-            v = y - x
-            if R <: Complex
-                v = R(v, τ / (2 * Ah) / Bh)
+        prod[1, j] = _add2_sum(-(cone.d - 1) * (p / u) / u, 1:(cone.d)) do i
+            @inbounds begin
+                Ah = cone.Ah[i]
+                Bh = cone.Bh[i]
+                (ρ, ρ_lo, τ) = _frame(cone, i, _inf_read(R, arr, i, j))
+                x = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah / (2 * Ah)
+                y = (p / 2 + ρ / 2) / Bh / (2 * Bh)
+                v = y - x
+                if R <: Complex
+                    v = R(v, τ / (2 * Ah) / Bh)
+                end
+                _inf_write!(R, prod, i, j, cone.phase[i] * v)
+                return (x, y) # not x + y, whose rounding would add to the error
             end
-            _inf_write!(R, prod, i, j, cone.phase[i] * v)
         end
-        prod[1, j] = c + e
     end
     return prod
 end
@@ -299,28 +294,25 @@ function dder3(cone::EpiNormInf{T, R}, dir::AbstractVector{T}) where {T, R}
     u = cone.point[1]
     dder3 = cone.dder3
     p = dir[1]
-    (c, e) = (-(cone.d - 1) * abs2(p / u) / u, zero(T))
-    @inbounds for i in 1:(cone.d)
-        Ah = cone.Ah[i]
-        Bh = cone.Bh[i]
-        ri = _inf_read(R, dir, i, 1)
-        (ρ, ρ_lo, τ) = _frame(cone, i, ri)
-        α = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah
-        β = (p / 2 + ρ / 2) / Bh
-        x = abs2(α) / (2 * Ah)
-        y = abs2(β) / (2 * Bh)
-        (c, e) = _add2(c, e, x)
-        (c, e) = _add2(c, e, y)
-        v = y - x
-        if R <: Complex
-            t = inv(2 * Ah) / Bh
-            τt = abs2(τ) * t / 2 # τ² / (A B)
-            (c, e) = _add2(c, e, u * t * τt)
-            v = R(v - cone.absw[i] * t * τt, (α + β) * τ * t)
+    dder3[1] = _add2_sum(-(cone.d - 1) * abs2(p / u) / u, 1:(cone.d)) do i
+        @inbounds begin
+            Ah = cone.Ah[i]
+            Bh = cone.Bh[i]
+            (ρ, ρ_lo, τ) = _frame(cone, i, _inf_read(R, dir, i, 1))
+            α = ((p / 2 - ρ / 2) - ρ_lo / 2) / Ah
+            β = (p / 2 + ρ / 2) / Bh
+            x = abs2(α) / (2 * Ah)
+            y = abs2(β) / (2 * Bh)
+            v = y - x
+            if R <: Complex
+                t = inv(2 * Ah) / Bh
+                τt = abs2(τ) * t / 2 # τ² / (A B)
+                v = R(v - cone.absw[i] * t * τt, (α + β) * τ * t)
+            end
+            _inf_write!(R, dder3, i, 1, cone.phase[i] * v)
+            return R <: Complex ? (x, y, u * t * τt) : (x, y)
         end
-        _inf_write!(R, dder3, i, 1, cone.phase[i] * v)
     end
-    dder3[1] = c + e
     return dder3
 end
 

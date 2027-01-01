@@ -1679,6 +1679,34 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
         @test sum(abs2, Cones.inv_sqrt_hess_prod!(zero(r), r, cone)) ≈ rHir rtol = 1e-3
     end
 
+    # a direction whose parts along the phases cancel exactly, which leaves corrections of size
+    # eps² in the first entries of the inverse product and the inverse root
+    t = eps(T) / 2
+    point =
+        vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 3)), fill(R(1 - t), 3)))
+    r = vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 3)), R[t, -1, -t]))
+    cone = C(length(point))
+    load_root_point(cone, point)
+    refs = setprecision(BigFloat, max(256, 4 * precision(T))) do
+        cone_big = Cones.EpiNormInf{BigFloat, RB}(length(point))
+        load_root_point(cone_big, big.(point))
+        v = big.(r)
+        return (
+            Cones.inv_hess_prod!(zero(v), v, cone_big)[1],
+            Cones.inv_sqrt_hess_prod!(zero(v), v, cone_big)[1],
+        )
+    end
+    @test Cones.inv_hess_prod!(zero(r), r, cone)[1] ≈ refs[1] rtol = 8 * eps(T)
+    @test Cones.inv_sqrt_hess_prod!(zero(r), r, cone)[1] ≈ refs[2] rtol = 8 * eps(T)
+    # entries near the largest number, whose sum overflows unless they cancel first
+    p = 3 * (floatmax(T) / 4)
+    point = vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 2)), R[0.25, 0.75]))
+    r = vcat(p, Cones.vec_copyto!(zeros(T, Cones.vec_length(R, 2)), R[p, -p]))
+    cone = C(length(point))
+    load_root_point(cone, point)
+    @test all(isfinite, Cones.inv_hess_prod!(zero(r), r, cone))
+    @test all(isfinite, Cones.inv_sqrt_hess_prod!(zero(r), r, cone))
+
     # at relative gap eps^(3/4) with two binding entries of opposite phase and a zero entry:
     # logarithmic homogeneity, and Hessian and inverse products and roots against BigFloat
     dw = 4
@@ -1776,13 +1804,24 @@ function test_oracles(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
 end
 
 function test_barrier(C::Type{Cones.EpiNormInf{T, R}}) where {T, R}
-    dw = 3
-    function barrier(s)
+    barrier(dw) = function (s)
         u = s[1]
         w = new_vec(s[2:end], dw, R)
         return -sum(log(abs2(u) - abs2(wi)) for wi in w) + (dw - 1) * log(u)
     end
-    return test_barrier(C(1 + Cones.vec_length(R, dw)), barrier)
+    # one entry, one full block of the compensated sums, and one entry more than two blocks,
+    # with all entries near the bound
+    for dw in (1, 32, 65)
+        w = randn(R, dw)
+        w .*= (1 - sqrt(eps(T))) ./ (dw == 65 ? abs.(w) : maximum(abs, w))
+        point = vcat(one(T), Cones.vec_copyto!(zeros(T, Cones.vec_length(R, dw)), w))
+        errors = setprecision(BigFloat, max(256, 4 * precision(T))) do
+            return local_norm_errors(C(length(point)), barrier(dw), point)
+        end
+        @test maximum(errors) < 10 * sqrt(eps(T))
+    end
+    dw = 3
+    return test_barrier(C(1 + Cones.vec_length(R, dw)), barrier(dw))
 end
 
 show_time_alloc(C::Type{<:Cones.EpiNormInf}) = show_time_alloc(C(9))

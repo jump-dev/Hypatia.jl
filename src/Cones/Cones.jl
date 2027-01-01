@@ -282,16 +282,19 @@ function _add2(s::T, c::T, a::T, r::T = zero(T)) where {T <: Real}
     return _two_sum(s, c + (err + r))
 end
 
-# init + Σ f(x) over xs, compensated, for sums of many large, nearly equal terms: after the
-# first, blocks of 32 terms start from zero, so their rounding errors do not grow with s; n
-# terms leave an error below (n / 40 + 1) eps² max |s| before the last rounding, beside a
-# relative change of init and each f(x) by at most 150 eps², far less than rounding f(x)
+# init + Σ f(x) over xs, compensated, for sums of many large, nearly equal terms, where f(x)
+# is one term or a tuple of m terms: after the first, blocks of 32 values f(x) start from
+# zero, so their rounding errors do not grow with s; n terms leave an error below
+# (n / 40 + 1) eps² max |s| before the last rounding, beside a relative change of init and
+# each term by at most 150 m² eps², far less than rounding the term
 function _add2_sum(f::F, init::T, xs) where {F, T <: Real}
     s = c = c_b = zero(T)
     s_b = init
     @inbounds for (i, x) in enumerate(xs)
-        (s_b, err) = _two_sum(s_b, f(x))
-        c_b += err
+        for a in f(x)
+            (s_b, err) = _two_sum(s_b, a)
+            c_b += err
+        end
         if i % 32 == 0
             (s, c) = _add2(s, c, s_b, c_b)
             s_b = c_b = zero(T)
@@ -390,13 +393,11 @@ end
 # fill the per-entry inverse data from _norm_inv_entry for entries of modulus |s[i]|, and
 # return the Schur denominator 1 + Σ hᵢ, compensated since it sums over many entries
 function _norm_inv_data!(cone::Cone{T}, s::AbstractVector, u::T) where {T <: Real}
-    (schur, e) = (one(T), zero(T))
-    @inbounds for i in eachindex(s)
-        (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
+    return _add2_sum(one(T), eachindex(s)) do i
+        @inbounds (cone.inv_c[i], cone.inv_a[i], cone.inv_rad[i], h) =
             _norm_inv_entry(cone.Ah[i], cone.Bh[i], abs(s[i]), u)
-        (schur, e) = _add2(schur, e, h)
+        return h
     end
-    return schur + e
 end
 
 # p + Σ c ρ for the norm cones' inverse, with (ρ, ρ_lo) = frame(i) the radial part of entry i
