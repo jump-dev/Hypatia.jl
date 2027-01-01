@@ -484,15 +484,23 @@ end
         @test_throws BoundsError Solvers.modify_h(solver, [2], T[0])
         @test Solvers.get_x(solver) ≈ T[1]
 
-        # an exception in a step, and an iterate that is not a solution
+        # an exception in a step, and a failed step to a point whose tau is not positive
         Solvers.modify_h(solver, T[1])
         solver.stepper = StubStepper{T}(solver -> error("step failed"))
         @test_throws "step failed" Solvers.solve(solver)
         test_no_result(Solvers.SolveCalled)
-        Solvers.modify_h(solver, T[1])
-        solver.stepper = StubStepper{T}(solver -> (solver.point.tau[] = 0; false))
-        Solvers.solve(solver)
-        test_no_result(Solvers.NumericalFailure)
+        for tau in (0, -1), return_val in (false, true)
+            Solvers.modify_h(solver, T[1])
+            solver.stepper = StubStepper{T}() do solver
+                # for tau = -1, this is the solution after the division by tau
+                solver.point.vec .= 0
+                solver.point.s .= tau
+                solver.point.tau[] = tau
+                return return_val
+            end
+            Solvers.solve(solver)
+            test_no_result(Solvers.NumericalFailure)
+        end
 
         # contradictory equalities have a certificate, which is found in the setup
         Solvers.modify_b(solver, T[1, 2])
@@ -1870,7 +1878,7 @@ end
             G_rows = [-1 0 0; 0 -1 val; 0 1 0; 0 0 -size]
             data = ([-1, 0, 0], zeros(0, 3), zeros(0), G_rows, [0, -1, 0, 0])
             point = ([1, 0, 0], zeros(0), [0, 1, 1, 0], [1, 0, 0, 0])
-            @test get_statuses(data, point, 0, 1) == expected
+            @test get_statuses(data, point, eps(T), 1) == expected
         end
 
         # an objective value that overflows proves nothing

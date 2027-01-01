@@ -474,10 +474,15 @@ function save_certificate(solver::Solver, status::Status)
 end
 
 # set the result to the current iterate for the rescaled model with all constraints. A solution is
-# divided by tau, but a certificate is not and has tau = 0
+# divided by tau, but a certificate is not and has tau = 0. If tau is not positive, for example
+# after a failed step, the iterate proves nothing and the result is NaN
 function undo_preprocessing(solver::Solver{T}, is_solution::Bool) where {T <: Real}
     (; point, result, reduction, Ap_fact, x_keep_idxs, y_keep_idxs) = solver
     tau = (is_solution ? point.tau[] : zero(T))
+    if point.tau[] <= 0
+        result.vec .= NaN
+        return
+    end
     result.vec .= 0
     result.z .= point.z
     result.s .= point.s
@@ -524,7 +529,7 @@ function postprocess(solver::Solver{T}) where {T <: Real}
         result.x ./= solver.c_scale
     end
 
-    # if values overflow, for example because tau is zero, there is no result and no proof
+    # if values are NaN or overflow, there is no result and no proof
     if !all(isfinite, result.vec)
         is_unproved || (solver.status = NumericalFailure)
         return
