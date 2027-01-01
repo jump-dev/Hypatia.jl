@@ -177,6 +177,7 @@ function test_oracles(
         dir = perturb_scale!(zeros(T, dim), noise, one(T))
         dder3 = Cones.dder3(cone, dir)
         @test dot(dder3, point) ≈ dot(dir, hess * dir) atol = tol rtol = tol
+        @test Cones.hess_quad(cone, dir) ≈ dot(dir, hess * dir) atol = tol rtol = tol
     end
 
     return
@@ -795,7 +796,7 @@ function inv_hess_errors(cone::Cones.Cone{T}, barrier::Function, point::Vector{T
     )
 end
 
-# relative errors in the local norms of hess_prod_slow!, inv_hess_prod! and dder3 at point,
+# relative errors in the local norms of grad, hess_prod_slow!, inv_hess_prod! and dder3 at point,
 # along Hessian-scaled directions, against the BigFloat derivatives of the barrier
 function local_norm_errors(
     cone::Cones.Cone{T},
@@ -807,7 +808,7 @@ function local_norm_errors(
     Cones.reset_data(cone)
     Cones.load_point(cone, point)
     @test Cones.is_feas(cone)
-    Cones.grad(cone)
+    g = copy(Cones.grad(cone))
     x = big.(point)
     # chunk size 1 compiles much faster than the default in BigFloat
     chunk = ForwardDiff.Chunk{1}()
@@ -828,6 +829,7 @@ function local_norm_errors(
     inv_hess_err = local_norm(Hi_r - Hir) / local_norm(Hir)
     dder3_err = dual_norm(Cones.dder3(cone, z) - d3) / dot(z, Hz)
     return (
+        grad = Float64(dual_norm(g - grad(x)) / sqrt(Cones.get_nu(cone))),
         hess = Float64(hess_err),
         inv_hess = Float64(inv_hess_err),
         dder3 = Float64(dder3_err),
@@ -1352,23 +1354,42 @@ function test_oracles(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
         end
     end
 
+    # for dense Aᵢ, the oracles of a trial point do not scale each of the Aᵢ
+    (ds, n) = (20, 10)
+    As = rand_herms(ds, n, R)
+    cone = C(As)
+    Cones.setup_data!(cone)
+    init = Cones.set_initial_point!(zeros(T, n), cone)
+    dir = randn(T, n)
+    tol = 1e3 * eps(T)
+    # each oracle that needs all of the scaled Aᵢ, first at a new point
+    for oracle in (Cones.hess, Cones.update_hess_fact, c -> Cones.dder3(c, dir))
+        point = init + randn(T, n) / 100
+        Cones.load_point(cone, point)
+        Cones.reset_data(cone)
+        @test Cones.is_feas(cone)
+        mats = [cholesky(Hermitian(sum(point .* As))) \ A_i for A_i in As]
+        hess = [real(tr(A_i * A_j)) for A_i in mats, A_j in mats]
+        @test Cones.grad(cone) ≈ -real(tr.(mats)) rtol = tol
+        @test Cones.hess_quad(cone, dir) ≈ dot(dir, hess, dir) rtol = tol
+        @test !cone.hess_aux_updated
+        oracle(cone)
+        @test dot(Cones.dder3(cone, dir), point) ≈ dot(dir, hess, dir) rtol = tol
+        @test Cones.hess(cone) ≈ hess rtol = tol
+    end
+
     # weighted sums of the n dense Aᵢ allocate one matrix, not one per term
     if R <: LinearAlgebra.BlasFloat
-        (ds, n) = (20, 10)
         max_bytes = 4 * sizeof(R) * ds^2
-        cone = C(rand_herms(ds, n, R))
-        Cones.setup_data!(cone)
-        Cones.load_point(cone, Cones.set_initial_point!(zeros(T, n), cone))
-        Cones.update_feas(cone)
         Cones.reset_data(cone)
         @test @allocated(Cones.update_feas(cone)) < max_bytes
-        Cones.update_grad(cone)
+        @test @allocated(Cones.update_grad(cone)) < max_bytes
+        @test @allocated(Cones.hess_quad(cone, dir)) < max_bytes
         Cones.update_hess(cone)
         cone.use_hess_prod_slow_updated = cone.use_hess_prod_slow = true
         (arr, prod) = (randn(T, n, 1), zeros(T, n, 1))
         Cones.hess_prod_slow!(prod, arr, cone)
         @test @allocated(Cones.hess_prod_slow!(prod, arr, cone)) < max_bytes
-        dir = arr[:, 1]
         Cones.dder3(cone, dir)
         @test @allocated(Cones.dder3(cone, dir)) < max_bytes
     end
@@ -1400,6 +1421,12 @@ function test_barrier(C::Type{Cones.LinMatrixIneq{T, R}}) where {T, R}
               length(cone.K_idxs) * (R <: Complex ? 2 : 1) ==
               3 * Cones.vec_length(R, 1)
     end
+    # near the boundary, with matrices of rank one, which are small in some directions after
+    # scaling
+    B = R[1, 5 / 4] * R[1, 5 / 4]'
+    As = [B + Diagonal(R[0, 1]), B]
+    point = T[5e4 * eps(T), 1]
+    @test maximum(local_norm_errors(C(As), s -> barrier(s, As), point)) < 1e-3
     # large sparse matrices are not made dense
     A = spdiagm(0 => ones(R, 1000))
     cone = C([A, spdiagm(0 => R.(1:1000))])
