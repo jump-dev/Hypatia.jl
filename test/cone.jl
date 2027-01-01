@@ -106,6 +106,7 @@ function test_oracles(
     @test inv_hess * dual_point ≈ point atol = tol rtol = tol
     @test Cones.inv_hess_prod!(prod_vec, dual_point, cone) ≈ point atol = tol rtol = tol
     @test hess * inv_hess ≈ I atol = tol rtol = tol
+    Cones.has_hess_terms(cone) && test_split_hess(cone, tol)
 
     # perturb and scale the initial point
     perturb_scale!(point, noise, scale)
@@ -131,6 +132,8 @@ function test_oracles(
     hess = Matrix(Cones.hess(cone))
     inv_hess = Matrix(Cones.inv_hess(cone))
     @test hess * inv_hess ≈ I atol = tol rtol = tol
+
+    Cones.has_hess_terms(cone) && test_split_hess(cone, tol)
 
     @test hess * point ≈ -grad atol = tol rtol = tol
     @test Cones.hess_prod!(prod_vec, point, cone) ≈ -grad atol = tol rtol = tol
@@ -180,6 +183,20 @@ function test_oracles(
         @test Cones.hess_quad(cone, dir) ≈ dot(dir, hess * dir) atol = tol rtol = tol
     end
 
+    return
+end
+
+# the Hessian and its inverse as a diagonal and two terms, and the condition for a quasidefinite
+# matrix with these terms as added rows
+function test_split_hess(cone::Cones.Cone{T}, tol::Real) where {T <: Real}
+    (E, u, v) = [zeros(T, Cones.dimension(cone)) for _ in 1:3]
+    for use_inv in (false, true)
+        Cones.split_hess!(E, u, v, cone, use_inv)
+        mat = (use_inv ? Cones.inv_hess : Cones.hess)(cone)
+        @test Diagonal(E) + u * u' - v * v' ≈ mat atol = tol rtol = tol
+        @test all(>(0), E)
+        @test sum(abs2.(v) ./ E) < 1
+    end
     return
 end
 
@@ -514,6 +531,80 @@ function test_near_boundary(T::Type{<:Real})
                 x = move(z, sk, n)
                 @test load_dual_feas(cone, T(2)^l * x) == load_dual_feas(cone_big, big.(x))
             end
+        end
+    end
+    return
+end
+
+# at a relative distance t to the boundary, the terms of the Hessian have relative errors of a few
+# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
+function test_split_near_boundary(T::Type{<:Real}, t::Real)
+    n = 8
+    α = T.(1:n) / 36
+    u = T[3, 1, 2, 5, 4, 1, 2, 3] / 4
+    w = T[2, -1, 3, 1, -2, 1, 4, -3] / 4
+    logmean = dot(α, log.(u))
+    for (get_cone, point) in (
+        (R -> Cones.EpiNormEucl{R}(n + 1), [(1 + t) * norm(w); w]),
+        (R -> Cones.EpiPerSquare{R}(n + 2), [3; (1 + t) * sum(abs2, w) / 6; w]),
+        (
+            R -> Cones.GeneralizedPower{R}(R.(α), n),
+            [u; (1 - t) * exp(logmean) / norm(w) * w],
+        ),
+        (R -> Cones.HypoPowerMean{R}(R.(α)), [(1 - t) * exp(logmean); u]),
+        (R -> Cones.HypoGeoMean{R}(n + 1), [(1 - t) * exp(sum(log, u) / n); u]),
+    )
+        (cone, cone_big) = (get_cone(T), get_cone(BigFloat))
+        point = T.(point)
+        for (c, x) in ((cone, point), (cone_big, big.(point)))
+            Cones.setup_data!(c)
+            @test load_feas(c, x)
+            Cones.grad(c)
+        end
+        (E, u_term, v_term) = [zeros(T, length(point)) for _ in 1:3]
+        for (use_inv, oracle) in ((false, Cones.hess), (true, Cones.inv_hess))
+            Cones.split_hess!(E, u_term, v_term, cone, use_inv)
+            mat = Symmetric(Matrix(oracle(cone_big)))
+            terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
+            L = cholesky(mat).L
+            @test norm(L \ (terms - mat) / L') < 20 * eps(T) / t
+            @test sum(big.(v_term) .^ 2 ./ big.(E)) < 1
+        end
+    end
+
+    # far from the boundary the terms are close to zero, and rounding can put their eigenvalues on
+    # the wrong side of 1
+    cone = Cones.HypoPowerMean{T}(T.(1:6) / 21)
+    Cones.setup_data!(cone)
+    @test load_feas(cone, [-inv(eps(T)); ones(T, 6)])
+    Cones.grad(cone)
+    test_split_hess(cone, 1000 * eps(T))
+    return
+end
+
+# the same for long vectors with one large entry, where the errors of an ordinary sum add up. The
+# point x and the gradient g of the barrier have x' * H * x = g' * inv(H) * g = 2
+function test_split_long_sums(T::Type{<:Real})
+    t = sqrt(sqrt(eps(T)))^3 # about 1e-12 for Float64
+    w = vcat(T(1.2), fill(T(1.2) * sqrt(eps(T)), 10_000))
+    w2 = sum(abs2, big.(w))
+    for (C, point) in (
+        (Cones.EpiNormEucl, [(1 + t) * sqrt(w2); w]),
+        (Cones.EpiPerSquare, [1.2; (1 + t) * w2 / 2.4; w]),
+    )
+        (cone, cone_big) = (C{T}(length(point)), C{BigFloat}(length(point)))
+        point = T.(point)
+        for (c, x) in ((cone, point), (cone_big, big.(point)))
+            Cones.setup_data!(c)
+            @test load_feas(c, x)
+            Cones.grad(c)
+        end
+        terms = [zeros(T, length(point)) for _ in 1:3]
+        for (use_inv, x) in ((false, big.(point)), (true, Cones.grad(cone_big)))
+            Cones.split_hess!(terms..., cone, use_inv)
+            (E, u, v) = (big.(term) for term in terms)
+            @test sum(v .^ 2 ./ E) < 1
+            @test sum(E .* x .^ 2) + dot(u, x)^2 - dot(v, x)^2 ≈ 2 rtol = 20 * eps(T) / t
         end
     end
     return

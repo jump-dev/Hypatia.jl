@@ -112,6 +112,27 @@ function update_inv_hess(cone::EpiNormEucl)
     return cone.inv_hess
 end
 
+has_hess_terms(::EpiNormEucl) = true
+
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::EpiNormEucl{T},
+) where {T <: Real}
+    @assert cone.is_feas
+    u = cone.point[1]
+    @views w = cone.point[2:end]
+
+    E .= inv(cone.dist)
+    x1 .= 0
+    x1[1] = sqrt(E[1])
+    x2[1] = 0
+    w2 = _add2_sum(abs2, zero(T), w)
+    @views A = norm_hess_terms!(x2[2:end], w, abs2(u), w2, 2 * cone.dist, one(T))
+    return (A..., one(T))
+end
+
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiNormEucl)
     @assert cone.is_feas
     u = cone.point[1]

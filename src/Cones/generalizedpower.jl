@@ -217,6 +217,29 @@ function update_inv_hess(cone::GeneralizedPower{T}) where {T <: Real}
     return cone.inv_hess
 end
 
+has_hess_terms(::GeneralizedPower) = true
+
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::GeneralizedPower,
+)
+    @assert cone.grad_updated
+    (; u_idxs, w_idxs, α, zw, zwzwi) = cone
+    @views (u, w) = (cone.point[u_idxs], cone.point[w_idxs])
+
+    @views @. E[u_idxs] = -cone.grad[u_idxs] / u
+    E[w_idxs] .= 2 / zw
+    s1 = sum(α_i -> α_i / (1 + zwzwi * α_i), α)
+    s2 = sum(α_i -> abs2(α_i) / (1 + zwzwi * α_i), α)
+    @views @. x1[u_idxs] = α / u / sqrt(s2)
+    x1[w_idxs] .= 0
+    x2[u_idxs] .= 0
+    A = norm_hess_terms!(view(x2, w_idxs), w, cone.z, cone.w2, zw, (zwzwi + 1) * s2)
+    return (A..., (1 + s1 * (zwzwi - 1) * (zwzwi + 1)) / zwzwi)
+end
+
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::GeneralizedPower)
     @assert cone.grad_updated
     u_idxs = cone.u_idxs

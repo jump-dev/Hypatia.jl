@@ -551,6 +551,67 @@ hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 inv_hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
 inv_hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 
+# whether the cone has a method of hess_terms!. HypoPerLog could also have one, but with it the
+# sparse factorizations fail for some large models with many active constraints
+has_hess_terms(::Cone) = false
+
+# for a cone whose Hessian is H = Diagonal(E) + X * A * X' with E > 0, two orthonormal columns
+# X = [x1 x2] in the inner product of inv(Diagonal(E)), and a symmetric 2x2 matrix A that is zero or
+# has one positive and one negative eigenvalue: set E, x1 and x2, and return
+# (A[1, 1], A[1, 2], A[2, 2], det(H) / prod(E)). A column that A multiplies by zero can be zero
+function hess_terms! end
+
+# set E, u and v so that Diagonal(E) + u * u' - v * v' is H or inv(H), and
+# Diagonal(E) - v * v' is positive definite. With D = Diagonal(E), D^(-1/2) * H * D^(-1/2) has the
+# eigenvalues l1 >= 1 >= l2 > 0 besides 1, and the terms are the parts for l1 and l2. Near the
+# boundary of the cone l2 is tiny, so it is found from the determinant l1 * l2 of this matrix
+function split_hess!(
+    E::AbstractVector{T},
+    u::AbstractVector{T},
+    v::AbstractVector{T},
+    cone::Cone{T},
+    use_inv::Bool,
+) where {T <: Real}
+    (x1, x2) = (u, v)
+    (a, b, c, det_ratio) = hess_terms!(E, x1, x2, cone)
+
+    # the eigenvalues of I + [a b; b c], and the rotation of x1 and x2 to the eigenvectors
+    l1 = 1 + (a + c) / 2 + hypot((a - c) / 2, b)
+    l2 = det_ratio / l1
+    (sn, cs) = sincos(atan(2 * b, a - c) / 2)
+
+    # rounding can put an eigenvalue that is 1 on the wrong side of it
+    root(x) = sqrt(max(x, zero(T)))
+    (scal1, scal2) =
+        (use_inv ? (root(1 - inv(l1)), root(inv(l2) - 1)) : (root(l1 - 1), root(1 - l2)))
+    @inbounds for i in eachindex(E)
+        y1 = scal1 * (cs * x1[i] + sn * x2[i])
+        y2 = scal2 * (cs * x2[i] - sn * x1[i])
+        if use_inv
+            (E[i], u[i], v[i]) = (inv(E[i]), y2 / E[i], y1 / E[i])
+        else
+            (u[i], v[i]) = (y1, y2)
+        end
+    end
+    return
+end
+
+# x2 and A for the barrier -log(z - w2) - ..., where x1 is a multiple of the gradient of z, w2 is the
+# squared norm of the other variables w, and zw = z - w2. In the inner product of
+# inv(Diagonal(E)), the gradient of log(z) has the squared norm 2 * scal * zw / z
+function norm_hess_terms!(
+    x2::AbstractVector{T},
+    w::AbstractVector{T},
+    z::T,
+    w2::T,
+    zw::T,
+    scal::T,
+) where {T <: Real}
+    x2 .= (iszero(w2) ? zero(T) : sqrt(2 / zw) / sqrt(w2)) .* w
+    c = 2 * (w2 / zw)
+    return (scal * c, -sqrt(2 * scal * (z / zw) * c), c)
+end
+
 # check numerics of some oracles used in proximity check TODO tune
 function check_numerics(
     cone::Cone{T},

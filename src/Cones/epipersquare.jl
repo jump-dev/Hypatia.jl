@@ -142,6 +142,29 @@ function update_inv_hess(cone::EpiPerSquare)
     return cone.inv_hess
 end
 
+has_hess_terms(::EpiPerSquare) = true
+
+function hess_terms!(
+    E::AbstractVector,
+    x1::AbstractVector,
+    x2::AbstractVector,
+    cone::EpiPerSquare{T},
+) where {T <: Real}
+    @assert cone.is_feas
+    (u, v) = (cone.point[1], cone.point[2])
+    @views w = cone.point[3:end]
+
+    E .= inv(cone.dist)
+    E[1] *= v / u
+    E[2] *= u / v
+    x1 .= 0
+    @views @. x1[1:2] = sqrt(E[1:2] / 2)
+    @views x2[1:2] .= 0
+    w2 = _add2_sum(abs2, zero(T), w)
+    @views A = norm_hess_terms!(x2[3:end], w, 2 * u * v, w2, 2 * cone.dist, one(T))
+    return (A..., one(T))
+end
+
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::EpiPerSquare)
     u = cone.point[1]
     v = cone.point[2]

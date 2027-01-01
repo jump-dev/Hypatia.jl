@@ -231,11 +231,22 @@ function solve_blocks(solver::Dense, sol::Vector, rhs::Vector)
     return
 end
 
-# a cache for a sparse factorization
+#=
+a cache for a sparse factorization
+
+in a symmetric system, a cone block -B with B = Diagonal(E) + u * u' - v * v' can be stored as
+[-Diagonal(E) u v; u' 1 0; v' 0 -1], since eliminating the last two rows gives -B. The added rows
+are after those of the system, first the rows u of all of these cones and then the rows v. The
+matrix stays quasidefinite because Diagonal(E) - v * v' is positive definite
+=#
 mutable struct Sparse{T <: Real} <: BlockSolver{T}
     fact_cache::Union{SparseNonSymCache{T}, SparseSymCache{T}}
     lhs::SparseMatrixCSC{T}
     tau_idx::Int
+    full_blocks::Vector{ConeBlock{T}}
+    split_blocks::Vector{ConeBlock{T}}
+    rhs::Vector{T}
+    sol::Vector{T}
     function Sparse{T}(
         is_symmetric::Bool;
         fact_cache = (is_symmetric ? SparseSymCache{T}() : SparseNonSymCache{T}()),
@@ -247,6 +258,12 @@ mutable struct Sparse{T <: Real} <: BlockSolver{T}
         solver.fact_cache = fact_cache
         return solver
     end
+end
+
+# whether the block of a cone takes fewer entries with the two added rows
+function is_split(cone::Cones.Cone)
+    dim = Cones.dimension(cone)
+    return Cones.has_hess_terms(cone) && 3 * dim + 2 < div(dim * (dim + 1), 2)
 end
 
 function load(solver::Sparse{T}, system::BlockSystem{T}) where {T <: Real}
@@ -265,9 +282,22 @@ function load(solver::Sparse{T}, system::BlockSystem{T}) where {T <: Real}
             append!.(triplets, (I_b, J_b, V_b))
         end
     end
-    for block in system.cone_blocks
-        @assert block.mat isa UniformScaling
+    @assert all(block -> block.mat isa UniformScaling, system.cone_blocks)
+    is_split_block(block) = system.is_symmetric && is_split(block.cone)
+    split_blocks = solver.split_blocks = filter(is_split_block, system.cone_blocks)
+    full_blocks = solver.full_blocks = filter(!is_split_block, system.cone_blocks)
+    for block in full_blocks
         add_pattern!(triplets, block, block.cone, system.is_symmetric)
+    end
+    num_split = length(split_blocks)
+    dim = system.dim + 2 * num_split
+    for (i, (; rows, cols)) in enumerate(split_blocks)
+        u = system.dim + i
+        for (row, sgn) in ((u, 1), (u + num_split, -1))
+            append!.(triplets, (fill(row, length(cols)), cols, ones(T, length(cols))))
+            push!.(triplets, (row, row, T(sgn)))
+        end
+        append!.(triplets, (rows, cols, ones(T, length(cols))))
     end
     for (idxs, sgn) in system.diag_signs
         vals = fill(sgn * T(diag_min(solver.fact_cache)), length(idxs))
@@ -276,7 +306,11 @@ function load(solver::Sparse{T}, system::BlockSystem{T}) where {T <: Real}
     if !isnothing(system.tau_entry)
         push!.(triplets, (system.tau_entry..., one(T)))
     end
-    lhs = solver.lhs = sparse(triplets..., system.dim, system.dim)
+    lhs = solver.lhs = sparse(triplets..., dim, dim)
+    # without added rows, the solves use the vectors of the system
+    work_dim = (num_split == 0 ? 0 : dim)
+    solver.rhs = zeros(T, work_dim)
+    solver.sol = zeros(T, work_dim)
 
     if !isnothing(system.tau_entry)
         (row, col) = system.tau_entry
@@ -308,8 +342,11 @@ function add_pattern!(
 end
 
 function update(solver::Sparse{T}, system::BlockSystem{T}, tau_val::T) where {T <: Real}
-    for block in system.cone_blocks
+    for block in solver.full_blocks
         set_block!(solver.lhs, block, block.cone)
+    end
+    for block in solver.split_blocks
+        set_split_block!(solver.lhs, block, block.cone)
     end
     isnothing(system.tau_entry) || (solver.lhs.nzval[solver.tau_idx] = tau_val)
     return
@@ -322,14 +359,34 @@ function set_block!(lhs::SparseMatrixCSC, block::ConeBlock, cone::Cones.Cone)
     return
 end
 
+# in the lower triangle, the columns of the cone have no entries of the data, which is in the columns
+# before them. So each has 3 entries, of -Diagonal(E), u and v
+function set_split_block!(lhs::SparseMatrixCSC, block::ConeBlock, cone::Cones.Cone)
+    (; cols, use_inv) = block
+    idxs = lhs.colptr[first(cols)]:(lhs.colptr[last(cols) + 1] - 1)
+    @views entries = reshape(lhs.nzval[idxs], 3, :)
+    @views (E, u, v) = (entries[1, :], entries[2, :], entries[3, :])
+    Cones.split_hess!(E, u, v, cone, use_inv)
+    E .*= -1
+    return
+end
+
 function factorize_lhs(solver::Sparse, system::BlockSystem)
     system.is_symmetric || return update_fact(solver.fact_cache, solver.lhs)
     (x, y) = first.(system.diag_signs)
-    return update_fact(solver.fact_cache, solver.lhs, x, y)
+    u = system.dim .+ eachindex(solver.split_blocks)
+    return update_fact(solver.fact_cache, solver.lhs, x, y, u)
 end
 
 function solve_blocks(solver::Sparse, sol::Vector, rhs::Vector)
-    inv_prod(solver.fact_cache, sol, solver.lhs, rhs)
+    if isempty(solver.split_blocks)
+        inv_prod(solver.fact_cache, sol, solver.lhs, rhs)
+        return
+    end
+    # the right-hand side is zero in the added rows
+    copyto!(solver.rhs, rhs)
+    inv_prod(solver.fact_cache, solver.sol, solver.lhs, solver.rhs)
+    copyto!(sol, view(solver.sol, eachindex(sol)))
     return
 end
 

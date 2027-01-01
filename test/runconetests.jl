@@ -99,6 +99,9 @@ sep_spectral_funs = [
         Random.seed!(1)
         test_near_boundary(T)
         test_long_sums(T)
+        test_split_near_boundary(T, sqrt(eps(T)))
+        test_split_near_boundary(T, sqrt(sqrt(eps(T)))^3) # about 1e-12 for Float64
+        test_split_long_sums(T)
         test_singular_dual(T)
         test_perspective_overflow(T)
     end

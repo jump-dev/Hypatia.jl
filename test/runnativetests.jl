@@ -827,7 +827,7 @@ end
             @test !issuccess(fact) || !has_right_signs(fact)
 
             cache = Hypatia.CHOLMODSymCache{Float64}()
-            @test Hypatia.update_fact(cache, A, x, y)
+            @test Hypatia.update_fact(cache, A, x, y, 1:0)
             @test has_right_signs(cache.cholmod)
             larger_shift = cache.shift
             @test shift < larger_shift < 1
@@ -836,7 +836,7 @@ end
             A = matrix(1.0)
             b = ones(size(A, 1))
             for shift_k in (larger_shift, shift)
-                @test Hypatia.update_fact(cache, A, x, y)
+                @test Hypatia.update_fact(cache, A, x, y, 1:0)
                 @test cache.shift == shift_k
                 sol = Hypatia.inv_prod(cache, zero(b), A, b)
                 res = b - Symmetric(A, :L) * sol
@@ -849,35 +849,62 @@ end
             # after a failure, no matrix is factorized until the shift is reset
             A_nan = copy(A)
             A_nan.nzval[end] = NaN
-            @test !Hypatia.update_fact(cache, A_nan, x, y)
-            @test !Hypatia.update_fact(cache, A, x, y)
+            @test !Hypatia.update_fact(cache, A_nan, x, y, 1:0)
+            @test !Hypatia.update_fact(cache, A, x, y, 1:0)
             Hypatia.reset_shift(cache)
-            @test Hypatia.update_fact(cache, A, x, y)
+            @test Hypatia.update_fact(cache, A, x, y, 1:0)
             @test cache.shift == shift
 
-            # a Hessian that is indefinite because of rounding
+            # a Hessian that is indefinite or singular because of rounding. This needs no larger
+            # shift, and the change stays until it is reset
             (x, y, z) = (1:1, 2:1, 2:3)
-            A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; 1+eps() 1])]
-            fact = ldlt(Symmetric(A, :L), check = false)
-            @test issuccess(fact) && !has_right_signs(fact)
-            cache = Hypatia.CHOLMODSymCache{Float64}()
-            @test Hypatia.update_fact(cache, A, x, y)
-            @test has_right_signs(cache.cholmod)
+            for offdiag in (1 + eps(), 1.0)
+                A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; offdiag 1])]
+                fact = ldlt(Symmetric(A, :L), check = false)
+                @test !issuccess(fact) || !has_right_signs(fact)
+                cache = Hypatia.CHOLMODSymCache{Float64}()
+                for _ in 1:2
+                    @test Hypatia.update_fact(cache, A, x, y, 1:0)
+                    @test has_right_signs(cache.cholmod)
+                    @test cache.shift == shift
+                    @test cache.is_changed
+                end
+                Hypatia.reset_shift(cache)
+                @test !cache.is_changed
+            end
+            # one that is not repaired by this
+            A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; 2 1])]
+            @test !Hypatia.update_fact(cache, A, x, y, 1:0)
+
+            # the pivots of the rows u are not smaller than 1
+            for (pivot, is_right) in ((1.0, true), (0.3, false))
+                Hypatia.reset_shift(cache)
+                cache.analyzed = false
+                A = spdiagm([shift, -1, 1, pivot, -1])
+                @test Hypatia.update_fact(cache, A, x, y, 3:4) == is_right
+            end
         end
 
         @testset "limits of the pivots" begin
-            # the pivots are in the order z, x, y
-            is_right(pivots) = Hypatia.has_right_pivots(pivots, [3, 1, 2], 1:1, 2:2, 0.5)
-            @test is_right([-1e-100, 0.25, -0.25])
-            for wrong in
-                ([0, 1, -1], [1, 1, -1], [-1, 0.24, -1], [-1, -1, -1], [-1, 1, -0.24])
-                @test !is_right(Float64.(wrong))
+            # the pivots are in the order z, x, u, y
+            function wrong_row(pivots...)
+                pivots = collect(Float64, pivots)
+                return Hypatia.first_wrong_row(pivots, [3, 1, 4, 2], 1:1, 2:2, 4:4, 0.5)
             end
-            for i in 1:3
-                pivots = [-1.0, 1, -1]
-                pivots[i] = NaN
-                @test !is_right(pivots)
+            @test isnothing(wrong_row(-1e-100, 0.25, 0.5, -0.25))
+            for x in (0, 1, NaN)
+                @test wrong_row(x, 1, 1, -1) == 3
             end
+            for x in (0.24, -1, NaN)
+                @test wrong_row(-1, x, 1, -1) == 1
+            end
+            for x in (0.49, -1, NaN)
+                @test wrong_row(-1, 1, x, -1) == 4
+            end
+            for x in (-0.24, 1, NaN)
+                @test wrong_row(-1, 1, 1, x) == 2
+            end
+            @test wrong_row(-1, -1, -1, 1) == 1
         end
 
         @testset "a modified model starts with the smallest shift" begin
@@ -2517,15 +2544,29 @@ end
             (Dense, Sparse) =
                 (Solvers.QRCholDenseSystemSolver{T}, Solvers.SymIndefSparseSystemSolver{T})
 
-            # the lower bound for G = [-I; 0] with n columns, for a cone with a dense inverse Hessian
-            # and an orthant. Either part of the bound can be larger
-            for (n, d, q, S) in ((100, 2, 500, Sparse), (100, 22, 100, Dense))
+            # the lower bound for G = [-I; 0] with n columns, for one other cone and an orthant. The
+            # other cone has a dense inverse Hessian, or 3 entries in each column and 2 added rows.
+            # Either part of the bound can be larger
+            full_cone(d) = Cones.HypoRootdetTri{T, T}(d)
+            for (n, d, q, S, cone) in (
+                (100, 2, 500, Sparse, full_cone(2)),
+                (100, 22, 100, Dense, full_cone(22)),
+                (100, 22, 100, Sparse, Cones.EpiNormEucl{T}(22)),
+            )
                 (A, G) = (spzeros(T, 0, n), sparse(1:n, 1:n, -one(T), q, n))
-                cones = Cone{T}[Cones.EpiNormEucl{T}(d), Cones.Nonnegative{T}(q - d)]
+                cones = Cone{T}[cone, Cones.Nonnegative{T}(q - d)]
                 model = Hypatia.Models.Model{T}(ones(T, n), A, T[], G, ones(T, q), cones)
-                cone_nz = d * (d + 1) / 2
-                bounds = ((2n + cone_nz + (q - d))^2 / (n + q), sum(abs2, 1:d) + (q - d))
-                @test (bounds[1] > bounds[2]) == (d == 2)
+                is_split = Solvers.is_split(cone)
+                (cone_nz, cone_ops) = if is_split
+                    (3d + 2, (3d + 2)^2 / (d + 2))
+                else
+                    (d * (d + 1) / 2, sum(abs2, 1:d))
+                end
+                bounds = (
+                    (2n + cone_nz + (q - d))^2 / (n + q + 2 * is_split),
+                    cone_ops + (q - d),
+                )
+                @test (bounds[1] > bounds[2]) == (d == 2 || is_split)
                 @test Solvers.min_factor_ops(model) ≈ maximum(bounds)
                 block_solver = Solvers.SymIndefSparseSystemSolver{T}().block_solver
                 Solvers.load(block_solver, Solvers.block_system(Solvers.SymIndef(), model))
@@ -2535,7 +2576,7 @@ end
 
             # the number of operations is that of the dense system solver used otherwise
             n = 100
-            cones = Cone{T}[Cones.EpiNormEucl{T}(22), Cones.Nonnegative{T}(n - 22)]
+            cones = Cone{T}[full_cone(22), Cones.Nonnegative{T}(n - 22)]
             for p in (0, 1),
                 (options, S) in (
                     ((;), Dense),
@@ -2563,6 +2604,103 @@ end
             (A, h) = (spzeros(T, 0, n), ones(T, n + 1))
             model = Hypatia.Models.Model{T}(ones(T, n), A, T[], G, h, cones)
             @test get_syssolver(model) isa Sparse
+        end
+    end
+
+    @testset "vector cones with two added rows, $T" for T in (Float32, Float64)
+        weights(n) = fill(inv(T(n)), n)
+        function get_cones(q, use_dual)
+            return Cone{T}[
+                Cones.EpiNormEucl{T}(q),
+                Cones.EpiPerSquare{T}(q),
+                Cones.GeneralizedPower{T}(weights(3), q - 3; use_dual),
+                Cones.HypoPowerMean{T}(weights(q - 1); use_dual),
+                Cones.HypoGeoMean{T}(q; use_dual),
+            ]
+        end
+
+        # they take fewer entries from dimension 6 on
+        @test all(!Solvers.is_split, get_cones(5, false))
+        @test all(Solvers.is_split, get_cones(6, false))
+        @test !any(
+            Solvers.is_split,
+            Cone{T}[Cones.Nonnegative{T}(6), Cones.HypoPerLog{T}(6)],
+        )
+
+        # two of these cones and one with a full block between them
+        for use_dual in (false, true), cone in get_cones(7, use_dual)
+            cones = Cone{T}[cone, Cones.HypoPerLog{T}(6), last(get_cones(6, !use_dual))]
+            qs = Cones.dimension.(cones)
+            n = sum(qs)
+            function initial_point(cone)
+                Cones.setup_data!(cone)
+                return Cones.set_initial_point!(zeros(T, Cones.dimension(cone)), cone)
+            end
+            # minimize a linear function over the points of the cones with a'x = 1. This set is
+            # bounded because a is in the interior of the dual cones
+            a = reduce(vcat, initial_point.(cones))
+            c = T[cospi(T(i) / 3) for i in 1:n]
+            function solve_model(syssolver)
+                model = Hypatia.Models.Model{T}(c, a', ones(T, 1), -I, zeros(T, n), cones)
+                solver = Solvers.Solver{T}(; default_options..., syssolver)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test Solvers.get_status(solver) == Solvers.Optimal
+                return Solvers.get_primal_obj(solver)
+            end
+            has_cholmod = (T == Float64 && Hypatia.USE_GPL_LIBS)
+            fact_cache =
+                (has_cholmod ? Hypatia.SparseSymCache{T}() : BunchKaufmanCache{T}())
+            syssolver = Solvers.SymIndefSparseSystemSolver{T}(; fact_cache)
+            tol = sqrt(sqrt(eps(T)))
+            dense_obj = solve_model(Solvers.SymIndefDenseSystemSolver{T}())
+            @test solve_model(syssolver) ≈ dense_obj atol = tol rtol = tol
+
+            # the directions agree with those of the dense solver
+            (; block_solver, system) = syssolver
+            dense = Solvers.Dense{T}(true)
+            Solvers.load(dense, system)
+            for (; cone) in system.cone_blocks
+                Cones.set_initial_point!(cone.point, cone)
+                cone.point .+= c[eachindex(cone.point)] / 10
+                Cones.reset_data(cone)
+                @test Cones.is_feas(cone)
+                Cones.grad(cone)
+            end
+            for solver in (block_solver, dense)
+                Solvers.update(solver, system, one(T))
+                @test Solvers.factorize_lhs(solver, system)
+            end
+            for i in 1:2
+                rhs = T[cospi(T(i * j) / 7) for j in 1:system.dim]
+                (sol, dense_sol) = (zero(rhs), zero(rhs))
+                Solvers.solve_blocks(block_solver, sol, rhs)
+                Solvers.solve_blocks(dense, dense_sol, rhs)
+                @test sol ≈ dense_sol rtol = tol
+            end
+
+            # the entries are those of I, A, G and the cones. Each pivot has the right sign for every
+            # order of elimination. The added rows can be first or last
+            (; lhs) = block_solver
+            nnz_data = (n + 1) + count(!iszero, a) + n
+            @test nnz(lhs) == nnz_data + (3 * qs[1] + 2) + 21 + (3 * qs[3] + 2)
+            (x, y, z, new) = (1:n, n + 1, (n + 2):(2n + 1), (2n + 2):(2n + 5))
+            signs = [ones(n); -ones(n + 1); 1; 1; -1; -1]
+            K = Symmetric(lhs, :L) + Diagonal([tol * signs[1:(n + 1)]; zeros(n + 4)])
+            for perm in
+                ([x; y; z; new], [new; x; y; z], [z; new; y; x], [reverse(new); z; x; y])
+                mat = Matrix(K)[perm, perm]
+                for j in axes(mat, 1)
+                    @test mat[j, j] * signs[perm[j]] > 0
+                    rest = (j + 1):size(mat, 1)
+                    mat[rest, rest] -= mat[rest, j] * mat[j, rest]' / mat[j, j]
+                end
+            end
+
+            # without these cones, the block solver loaded again needs no larger vectors
+            filter!(block -> !Solvers.is_split(block.cone), system.cone_blocks)
+            Solvers.load(block_solver, system)
+            @test isempty(block_solver.rhs) && isempty(block_solver.sol)
         end
     end
 
