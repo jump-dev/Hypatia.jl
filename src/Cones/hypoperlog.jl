@@ -142,6 +142,48 @@ function update_hess(cone::HypoPerLog)
     return cone.hess
 end
 
+has_hess_terms(::HypoPerLog) = true
+
+# E[1] = ζ⁻² / e and E[2] = f * v⁻² have to satisfy f = e + ζ⁻¹ v (2 ϕ - d) for two terms, which
+# are the multiples of (ζ⁻¹, e / v, 0) and (0, h / v, w⁻¹). With this e, both e and f are at least 1
+# and grow like ζ⁻¹ near the boundary, where the smaller pivot of the two added rows then decreases
+# like ζ. With the smallest e that has f >= 1, it would decrease like ζ² for H or for its inverse
+function hess_terms!(
+    E::AbstractVector{T},
+    x1::AbstractVector{T},
+    x2::AbstractVector{T},
+    cone::HypoPerLog{T},
+) where {T <: Real}
+    @assert cone.grad_updated
+    v = cone.point[2]
+    @views w = cone.point[3:end]
+    d = length(w)
+    (ζ, ϕ) = (cone.ζ, cone.ϕ)
+    vζi = v / ζ
+    e = 1 + 2 * vζi * (d + abs(ϕ))
+    f = 1 + vζi * (d + 4 * max(ϕ, zero(T)))
+    h = d + ϕ + 2 * abs(ϕ)
+
+    E[1] = inv(e) / ζ / ζ
+    E[2] = f / v / v
+    @views @. E[3:end] = -cone.grad[3:end] / w
+
+    # subtract the multiple p of the first vector from the second, and divide by the norms r1, r2
+    p = h / (e + f)
+    r1 = sqrt(e * (1 + e / f))
+    r2 = sqrt(h * p + d / (1 + vζi))
+    x1 .= 0
+    x1[1] = inv(ζ) / r1
+    x1[2] = e / v / r1
+    x2[1] = -p / ζ / r2
+    x2[2] = p * f / v / r2
+    @views @. x2[3:end] = inv(w) / r2
+
+    q = 1 - vζi * p
+    a = (1 + e / f) * (e * abs2(q) - 1)
+    return (a, -vζi * r1 * r2 * q, abs2(vζi * r2), e / f * (1 + d * vζi / (1 + vζi)))
+end
+
 function hess_prod!(prod::AbstractVecOrMat, arr::AbstractVecOrMat, cone::HypoPerLog)
     v = cone.point[2]
     @views w = cone.point[3:end]

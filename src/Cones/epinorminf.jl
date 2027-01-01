@@ -403,6 +403,34 @@ function update_inv_hess(cone::EpiNormInf{T, R}) where {T, R}
     return cone.inv_hess
 end
 
+# for complex w, the block of an entry is not diagonal
+has_hess_terms(::EpiNormInf{T, T}) where {T <: Real} = true
+
+# E is the diagonal of H, and the other entries are in the first row and column. With D and cᵢ from
+# update_inv_hess, these are -Dᵢ cᵢ eᵢ, and the first entry of H is Σ cᵢ² Dᵢ plus the inverse of the
+# first entry of H⁻¹
+function hess_terms!(
+    E::AbstractVector{T},
+    x1::AbstractVector{T},
+    x2::AbstractVector{T},
+    cone::EpiNormInf{T, T},
+) where {T <: Real}
+    cone.inv_hess_aux_updated || update_inv_hess_aux(cone)
+    u = cone.point[1]
+    (; inv_c, inv_rad, phase) = cone
+    @views (E_w, x2_w) = (E[2:end], x2[2:end])
+
+    s = sum(i -> abs2(inv_c[i]) / inv_rad[i], eachindex(inv_c))
+    k = cone.schur / u / u
+    E[1] = s + k
+    @. E_w = inv(inv_rad)
+    x1 .= 0
+    x1[1] = sqrt(E[1])
+    x2[1] = 0
+    @. x2_w = (iszero(s) ? zero(T) : -inv(sqrt(s))) * inv_c * phase * E_w
+    return (zero(T), sqrt(s / E[1]), zero(T), k / E[1])
+end
+
 # the first entry is u² (p + Σ c ρ) / (1 + Σ 2 A B / Q²) and per tail entry, given it as y,
 # (A B / Q)² ρ + c y along eᵢ and (A B / 2) τ across it
 function inv_hess_prod!(

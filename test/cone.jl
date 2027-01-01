@@ -536,6 +536,28 @@ function test_near_boundary(T::Type{<:Real})
     return
 end
 
+# the terms in the type of the point against the exact Hessian and inverse, in the local norm
+function test_split_terms(get_cone::Function, point::Vector{T}, tol::Real) where {T <: Real}
+    (cone, cone_big) = (get_cone(T), get_cone(BigFloat))
+    for (c, x) in ((cone, point), (cone_big, big.(point)))
+        Cones.setup_data!(c)
+        @test load_feas(c, x)
+        Cones.grad(c)
+    end
+    (E, u_term, v_term) = [zeros(T, length(point)) for _ in 1:3]
+    for (use_inv, oracle) in ((false, Cones.hess), (true, Cones.inv_hess))
+        # not used, since this Hessian has few entries itself
+        (cone isa Cones.EpiNormInf && !use_inv) && continue
+        Cones.split_hess!(E, u_term, v_term, cone, use_inv)
+        mat = Symmetric(Matrix(oracle(cone_big)))
+        terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
+        L = cholesky(mat).L
+        @test norm(L \ (terms - mat) / L') < tol
+        @test sum(big.(v_term) .^ 2 ./ big.(E)) < 1
+    end
+    return
+end
+
 # at a relative distance t to the boundary, the terms of the Hessian have relative errors of a few
 # eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
 function test_split_near_boundary(T::Type{<:Real}, t::Real)
@@ -553,23 +575,21 @@ function test_split_near_boundary(T::Type{<:Real}, t::Real)
         ),
         (R -> Cones.HypoPowerMean{R}(R.(α)), [(1 - t) * exp(logmean); u]),
         (R -> Cones.HypoGeoMean{R}(n + 1), [(1 - t) * exp(sum(log, u) / n); u]),
+        (R -> Cones.HypoPerLog{R}(n + 2), [sum(log, u) - n * t; 1; u]),
+        # with one or several largest entries
+        (R -> Cones.EpiNormInf{R, R}(n + 1), [1 + t; w]),
+        (R -> Cones.EpiNormInf{R, R}(n + 1), [1 + t; 1; -1; w[3:7]; -1]),
     )
-        (cone, cone_big) = (get_cone(T), get_cone(BigFloat))
-        point = T.(point)
-        for (c, x) in ((cone, point), (cone_big, big.(point)))
-            Cones.setup_data!(c)
-            @test load_feas(c, x)
-            Cones.grad(c)
-        end
-        (E, u_term, v_term) = [zeros(T, length(point)) for _ in 1:3]
-        for (use_inv, oracle) in ((false, Cones.hess), (true, Cones.inv_hess))
-            Cones.split_hess!(E, u_term, v_term, cone, use_inv)
-            mat = Symmetric(Matrix(oracle(cone_big)))
-            terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
-            L = cholesky(mat).L
-            @test norm(L \ (terms - mat) / L') < 20 * eps(T) / t
-            @test sum(big.(v_term) .^ 2 ./ big.(E)) < 1
-        end
+        test_split_terms(get_cone, T.(point), 20 * eps(T) / t)
+    end
+
+    # far from the boundary the terms can be as small as their rounding errors
+    w1 = exp(sqrt(T(2)))
+    for (get_cone, point) in (
+        (R -> Cones.EpiNormInf{R, R}(6), T[1, T(2) ^ -60, 0, 0, 0, 0]),
+        (R -> Cones.HypoPerLog{R}(6), T[log(w1) - 1, 1, w1, 1, 1, 1]),
+    )
+        test_split_terms(get_cone, point, 20 * eps(T))
     end
 
     # far from the boundary the terms are close to zero, and rounding can put their eigenvalues on

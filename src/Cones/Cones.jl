@@ -550,8 +550,7 @@ end
 hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 inv_hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 
-# whether the cone has a method of hess_terms!. HypoPerLog could also have one, but with it the
-# sparse factorizations fail for some large models with many active constraints
+# whether the cone has a method of hess_terms!
 has_hess_terms(::Cone) = false
 
 # for a cone whose Hessian is H = Diagonal(E) + X * A * X' with E > 0, two orthonormal columns

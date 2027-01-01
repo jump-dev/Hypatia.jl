@@ -73,7 +73,7 @@ function min_factor_ops(model::Models.Model)
     cone_dims = map(cone -> Cones.dimension(cone) + 2 * is_split(cone), cones)
     num_cone_nz = map(cones) do cone
         is_split(cone) && return 3.0 * Cones.dimension(cone) + 2
-        return sum(j -> length(block_nz_idxs(cone, j)), 1:Cones.dimension(cone); init = 0.0)
+        return float(num_block_nz(cone))
     end
     num_all_nz =
         n + p + count(!iszero, A) + count(!iszero, G) + sum(num_cone_nz; init = 0.0)

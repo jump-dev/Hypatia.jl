@@ -2747,8 +2747,10 @@ end
         weights(n) = fill(inv(T(n)), n)
         function get_cones(q, use_dual)
             return Cone{T}[
+                Cones.EpiNormInf{T, T}(q),
                 Cones.EpiNormEucl{T}(q),
                 Cones.EpiPerSquare{T}(q),
+                Cones.HypoPerLog{T}(q; use_dual),
                 Cones.GeneralizedPower{T}(weights(3), q - 3; use_dual),
                 Cones.HypoPowerMean{T}(weights(q - 1); use_dual),
                 Cones.HypoGeoMean{T}(q; use_dual),
@@ -2758,14 +2760,19 @@ end
         # they take fewer entries from dimension 6 on
         @test all(!Solvers.is_split, get_cones(5, false))
         @test all(Solvers.is_split, get_cones(6, false))
-        @test !any(
-            Solvers.is_split,
-            Cone{T}[Cones.Nonnegative{T}(6), Cones.HypoPerLog{T}(6)],
-        )
+        # the block of the third cone is the Hessian, which has fewer entries
+        other_cones = Cone{T}[
+            Cones.Nonnegative{T}(6),
+            Cones.PosSemidefTri{T, T}(6),
+            Cones.EpiNormInf{T, T}(6; use_dual = true),
+            Cones.EpiNormInf{T, Complex{T}}(7),
+        ]
+        @test !any(Solvers.is_split, other_cones)
 
         # two of these cones and one with a full block between them
         for use_dual in (false, true), cone in get_cones(7, use_dual)
-            cones = Cone{T}[cone, Cones.HypoPerLog{T}(6), last(get_cones(6, !use_dual))]
+            cones =
+                Cone{T}[cone, Cones.PosSemidefTri{T, T}(6), last(get_cones(6, !use_dual))]
             qs = Cones.dimension.(cones)
             n = sum(qs)
             function initial_point(cone)
