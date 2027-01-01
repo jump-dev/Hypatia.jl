@@ -78,6 +78,7 @@ function apply_lhs_k(
 end
 
 include("symindef.jl")
+include("indirect.jl")
 include("qrchol.jl")
 include("choice.jl")
 
@@ -171,6 +172,8 @@ function set_point_sub_rhs(
     @. rhs_const.x = -model.c
     @. rhs_const.y = model.b
     @. rhs_const.z = model.h
+    # SymIndefIndirect starts from the last solution, which should be one of the same solve
+    fill!(syssolver.sol_const.vec, 0)
     return
 end
 

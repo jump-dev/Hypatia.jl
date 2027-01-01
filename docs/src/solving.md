@@ -150,6 +150,16 @@ set_attribute(model, "syssolver", Hypatia.Solvers.QRCholDenseSystemSolver{Float6
 nothing # hide
 ```
 
+For some large models, factorizations take too much time or memory, but products with the constraint matrices are fast.
+`SymIndefIndirectSystemSolver` uses only these products, in a conjugate gradient method.
+So the matrices can be linear operators, such as a fast Fourier transform, that are never converted to matrices.
+This system solver is never chosen automatically, because it is much slower than the others for many models:
+
+- It can be much faster if the products are fast and the method needs few steps, for example to recover a sparse signal from some entries of its transform, or to complete a matrix by minimizing its nuclear norm.
+- It is usually slower for models that `SymIndefSparseSystemSolver` solves fast, for dense matrices, in particular with many more rows than columns, and for semidefinite models with many constraints.
+- The number of steps usually increases near the solution, so a solve can take very long or stop at the time limit. Looser tolerances such as `1e-4` can help.
+- It only replaces the factorizations for the search directions. The setup factorizes constraint matrices that are not linear operators, unless `preprocess = false` and `init_use_indirect = true`, which a linear operator for the equality constraints requires. Some cones also factorize matrices.
+
 ### Floating point types
 
 JuMP models use `Float64` by default.
