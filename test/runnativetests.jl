@@ -408,14 +408,14 @@ end
     end
 
     @testset "consistency check with nearly parallel equalities" begin
-        # the solution of the first two equalities is about 10⁸, so it has large rounding errors,
+        # the solution of the first two equalities is about 10⁶, so it has large rounding errors,
         # and the last two equalities are x₃ = 1 and x₃ = 1 or 2
         T = Float64
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
-        A = T[1 1 0; 1 1+1e-8 0; 0 0 1; 0 0 1]
+        A = T[1 1 0; 1 1+1e-6 0; 0 0 1; 0 0 1]
         for (b_last, primal_status, dual_status) in (
                 (1, Solvers.Optimal, Solvers.Optimal),
-                (2, Solvers.PrimalInconsistent, Solvers.DualInconsistent),
+                (2, Solvers.PrimalInfeasible, Solvers.DualInfeasible),
             ),
             reduce in (false, true)
 
@@ -484,21 +484,58 @@ end
         @test_throws BoundsError Solvers.modify_h(solver, [2], T[0])
         @test Solvers.get_x(solver) ≈ T[1]
 
-        # an exception in a step, and an iterate that is not a solution
+        # an exception in a step, and a failed step to a point whose tau is not positive
         Solvers.modify_h(solver, T[1])
         solver.stepper = StubStepper{T}(solver -> error("step failed"))
         @test_throws "step failed" Solvers.solve(solver)
         test_no_result(Solvers.SolveCalled)
-        Solvers.modify_h(solver, T[1])
-        solver.stepper = StubStepper{T}(solver -> (solver.point.tau[] = 0; false))
-        Solvers.solve(solver)
-        test_no_result(Solvers.NumericalFailure)
+        for tau in (0, -1), return_val in (false, true)
+            Solvers.modify_h(solver, T[1])
+            solver.stepper = StubStepper{T}() do solver
+                # for tau = -1, this is the solution after the division by tau
+                solver.point.vec .= 0
+                solver.point.s .= tau
+                solver.point.tau[] = tau
+                return return_val
+            end
+            Solvers.solve(solver)
+            test_no_result(Solvers.NumericalFailure)
+        end
 
+        # contradictory equalities have a certificate, which is found in the setup
         Solvers.modify_b(solver, T[1, 2])
         Solvers.solve(solver)
-        test_no_result(Solvers.PrimalInconsistent)
+        @test Solvers.get_status(solver) == Solvers.PrimalInfeasible
+        @test iszero(Solvers.get_num_iters(solver))
+        (y, dual_obj) = (Solvers.get_y(solver), Solvers.get_dual_obj(solver))
+        @test dual_obj > 0
+        @test y ≈ dual_obj * [1, -1]
         Solvers.load(solver, model)
         test_no_solve(Solvers.Loaded)
+    end
+
+    @testset "failed step that changes a nearly optimal iterate" begin
+        # minimize x subject to x ≥ 1
+        T = Float64
+        for new_x in (1, 2)
+            stepper = StubStepper{T}() do solver
+                point = solver.point
+                if solver.num_iters == 1
+                    point.x .= new_x
+                    return false
+                end
+                point.vec .= 1
+                point.s .= point.kap .= 1e-6
+                return true
+            end
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            (c, A, b, G, h) = (T[1], zeros(T, 0, 1), T[], T[-1;;], T[-1])
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, stepper)
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            Solvers.solve(solver)
+            status = (new_x == 1 ? Solvers.NearOptimal : Solvers.NumericalFailure)
+            @test Solvers.get_status(solver) == status
+        end
     end
 
     @testset "invalid options" begin
@@ -949,13 +986,16 @@ end
         end
 
         # dependent equalities with an operator G
-        for (b, status) in
-            ((T[1, 2], Solvers.Optimal), (T[1, 3], Solvers.PrimalInconsistent))
+        for (b, status) in ((T[1, 2], Solvers.Optimal), (T[1, 3], Solvers.PrimalInfeasible))
             solver = Solvers.Solver{T}(; verbose = false, syssolver)
             model = Hypatia.Models.Model{T}(c, T[1 1; 2 2], b, G_op, h, cones)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
+            status == Solvers.Optimal && continue
+            y = Solvers.get_y(solver)
+            @test y ≈ y[1] * [1, -0.5]
+            @test Solvers.get_dual_obj(solver) ≈ -dot(b, y) > 0
         end
     end
 
@@ -978,17 +1018,16 @@ end
         end
     end
 
-    @testset "inconsistent equalities with large data" begin
-        # after rescaling, the inconsistent entries are small relative to the largest in b or c
+    @testset "contradictory equalities with large data" begin
+        # after rescaling, the contradiction is less than tol_feas relative to the largest entry
+        # of b or c, which a solution may violate, also for equalities that are not dependent
         T = Float32
         M = T(2)^22
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
         unbounded = (T[16, 0, 1], T[1 0 0; 0 M M], T[256, 0])
         infeasible = (T[256, 0], T[1 0; 0 M; 0 M], T[16, 0, 1])
-        for ((c, A, b), status) in (
-                (unbounded, Solvers.DualInconsistent),
-                (infeasible, Solvers.PrimalInconsistent),
-            ),
+        for ((c, A, b), status) in
+            ((unbounded, Solvers.Optimal), (infeasible, Solvers.Optimal)),
             reduce in (false, true)
 
             G = zeros(T, 1, length(c))
@@ -999,28 +1038,27 @@ end
             @test Solvers.get_status(solver) == status
         end
 
-        # a contradiction in equalities with large terms that cancel, or with huge entries
+        # a larger contradiction in equalities with large terms that cancel, or with huge entries
         A = T[1 1 0; 1 1 0; 0 1/1024 0]
         (b, c) = (T[0, 1 / 8, 1], T[0, 0, 1])
-        # a contradiction that is lost if b is added before terms that cancel
+        # small ones in equalities with large terms, or next to an unrelated large entry
         A5 = sparse(T[2 0 0; 0 2 0; 1 -1 0; 1 -1 0])
         b5 = T[2.0 ^ 27, 2.0 ^ 27, 0, 1]
-        # the same contradiction next to an unrelated large entry
         A4 = T[1 1 0 0; 1 1 0 0; 0 1/64 0 0; 0 0 1 0]
         b4 = T[0, 1 / 2048, 1 / 16, 4]
         M = floatmax(T)
         for (c, A, b, G, h, status) in (
-                (c, A, b, T[0 0 -1], T[-4096], Solvers.PrimalInconsistent),
-                (T[0, 0, 1], A5, b5, T[0 0 -1], T[0], Solvers.PrimalInconsistent),
-                (T[0, 0, 0, 1], A4, b4, T[0 0 0 -1], T[0], Solvers.PrimalInconsistent),
-                (b, zeros(T, 0, 3), T[], Matrix(A'), ones(T, 3), Solvers.DualInconsistent),
+                (c, A, b, T[0 0 -1], T[-4096], Solvers.PrimalInfeasible),
+                (T[0, 0, 1], A5, b5, T[0 0 -1], T[0], Solvers.Optimal),
+                (T[0, 0, 0, 1], A4, b4, T[0 0 0 -1], T[0], Solvers.Optimal),
+                (b, zeros(T, 0, 3), T[], Matrix(A'), ones(T, 3), Solvers.DualInfeasible),
                 (
                     T[1],
                     ones(T, 2, 1),
                     T[3 * (M / 4), 5 * (M / 8)],
                     T[0;;],
                     T[1],
-                    Solvers.PrimalInconsistent,
+                    Solvers.PrimalInfeasible,
                 ),
             ),
             reduce in (false, true)
@@ -1036,6 +1074,130 @@ end
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == status
+        end
+    end
+
+    @testset "removed and eliminated constraints" begin
+        # the preprocessing removes the second equality or a column, or it eliminates both
+        # equalities, but a solution must satisfy all constraints. Where that needs more than the
+        # working precision, the solver may stop without one, but no other claim is right. It can
+        # reach the iteration limit, since changes of rounding errors look like progress
+        T = Float64
+        stopped = (
+            Solvers.NearOptimal,
+            Solvers.SlowProgress,
+            Solvers.NumericalFailure,
+            Solvers.IterationLimit,
+        )
+        A = T[1 0; 1 1e-13]
+        A_rot = T[5999999.2 8000000.6; 6000000 8000000]
+        for (c, A, b, G, h, opt_val, other_statuses) in (
+                # the only solution is (0, 10)
+                (T[0, 0], A, T[0, 1e-12], T[0 -1], T[1], 0, ()),
+                # minimize x₂, where only the second equality excludes -10⁹
+                (T[0, 1], A, T[0, 0], T[0 -1], T[1e9], 0, stopped),
+                # minimize -10⁻⁶ x₂ subject to x₁ + 10⁻¹⁶ x₂ ≤ -10⁻⁶ and x₁ ≥ 0
+                (
+                    T[0, -1e-6],
+                    zeros(T, 0, 2),
+                    T[],
+                    T[1 1e-16; -1 0],
+                    T[-1e-6, 0],
+                    10,
+                    stopped,
+                ),
+                # minimize 2 * 10⁻⁸ x₁ subject to x₁ ≥ -10¹³ and x₂ + x₃ = 0
+                (T[2e-8, 0, 0], T[0 1 1], T[0], T[-1e-13 0 0], T[1], -2e5, stopped),
+                # c is the second row of A, so the objective value is the second entry of b
+                (T[6000000, 8000000], A_rot, T[1e9, 1], T[0 0], T[1], 1, stopped),
+                # nothing is removed, but another order of the rows has other rounding errors
+                (
+                    T[0, -1, -(2.0 ^ -15)],
+                    T[1 0 0; 0.5 2.0^-40 0; 0.25 0 0.5],
+                    zeros(T, 3),
+                    zeros(T, 1, 3),
+                    T[1],
+                    0,
+                    stopped,
+                ),
+                # the direction [1, -1, 0] contradicts a dual equality, but it is no certificate
+                (
+                    T[0, 1e-3, 0],
+                    T[1 1 0],
+                    T[1],
+                    T[0 -1e-13 1; 0 0 -1],
+                    T[1e-13, 1],
+                    -1e10,
+                    stopped,
+                ),
+            ),
+            is_sparse in (false, true),
+            reduce in (false, true),
+            rescale in (false, true)
+
+            is_sparse && ((A, G) = sparse.((A, G)))
+            cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce,
+                rescale,
+                syssolver = Solvers.QRCholDenseSystemSolver{T}(),
+                use_dense_model = !is_sparse,
+            )
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
+            Solvers.solve(solver)
+            status = Solvers.get_status(solver)
+            if status == Solvers.Optimal
+                @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6 rtol = 1e-6
+                test_optimal(solver, 1)
+            else
+                @test status in other_statuses
+                status == Solvers.NearOptimal && test_optimal(solver, solver.near_factor)
+            end
+        end
+
+        # the third iterate is nearly optimal only for the model without the third equality. It
+        # must not become a certificate, although it nearly is one, because it is a solution
+        (c, A, b) = (T[0, 1, 0], T[1 1 0; 1 1+1e-9 0; 0 0 1e-13], T[1, 2, 1e-4])
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        model = Hypatia.Models.Model{T}(c, A, b, T[0 0 1], T[1], cones)
+        options = (; verbose = false, rescale = false, reduce = true, iter_limit = 3)
+        solver = Solvers.Solver{T}(; options...)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test Solvers.get_status(solver) == Solvers.IterationLimit
+    end
+
+    @testset "certificates of contradictory equalities, $T" for T in all_reals
+        # the two equalities of the primal or the dual are the same, except for the violation, which
+        # is accepted if a solution may violate any equality as much. Without the rescaling, the
+        # coefficients cancel exactly, so the certificate also proves a small violation
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        M = ones(T, 2, 1)
+        for violation in T[1, 1e-4, 1e-9],
+            is_primal in (true, false),
+            reduce in (true, false)
+
+            v = [1, 1 + violation]
+            (c, A, b) = (is_primal ? (zeros(T, 1), M, v) : (v, Matrix(M'), zeros(T, 1)))
+            G = zeros(T, 1, length(c))
+            model = Hypatia.Models.Model{T}(c, A, b, G, T[1], cones)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, reduce)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            if violation < solver.tol_feas
+                @test Solvers.get_status(solver) == Solvers.Optimal
+                continue
+            end
+            (status, u, obj) = if is_primal
+                (Solvers.PrimalInfeasible, Solvers.get_y(solver), -Solvers.get_dual_obj(solver))
+            else
+                (Solvers.DualInfeasible, Solvers.get_x(solver), Solvers.get_primal_obj(solver))
+            end
+            @test Solvers.get_status(solver) == status
+            @test iszero(Solvers.get_num_iters(solver))
+            @test u ≈ u[2] * [-1, 1]
+            @test obj ≈ dot(v, u) < 0
         end
     end
 
@@ -1292,8 +1454,9 @@ end
         Solvers.load(solver, model)
         Solvers.solve(solver)
         function is_optimal(c, A, b, G, h, point)
-            m = solver.model
-            (m.c[1], m.A[1], m.b[1], m.G[1], m.h[1]) = (c, A, b, G, h)
+            for m in (solver.model, solver.full_model)
+                (m.c[1], m.A[1], m.b[1], m.G[1], m.h[1]) = (c, A, b, G, h)
+            end
             solver.point.vec .= point
             Solvers.calc_measures(solver, map(v -> inv(1 + abs(v)), (c, b, h)))
             return Solvers.convergence_status(solver) == Solvers.Optimal
@@ -1495,6 +1658,7 @@ end
             Solvers.calc_measures(solver, (one(T), one(T), one(T)))
             for status in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
                 solver.status = status
+                Solvers.undo_preprocessing(solver, false)
                 Solvers.postprocess(solver)
                 test_direction(solver, solver.tol_illposed)
             end
@@ -1521,8 +1685,8 @@ end
 
     @testset "no claim without finite values" begin
         # minimize -10 x₃ subject to 10 x₁ = 0, v x₁ ≤ x₂, x₂ ≤ -v x₁ and ε x₃ ≤ 0 with a very
-        # large v and a very small ε, which is ill-posed. The multiplier of the equality is
-        # finite, but its computation overflows
+        # large v and a very small ε, which is ill-posed. The multiplier of the equality overflows
+        # in a solution, which is divided by tau, but not in a certificate
         T = Float64
         (v, ε) = (0.9 * floatmax(T), 1e-12)
         G = T[v -1 0; v 1 0; 0 0 ε]
@@ -1539,8 +1703,14 @@ end
             solver = Solvers.Solver{T}(; verbose = false, rescale = false, iter_limit)
             Solvers.load(solver, lp)
             Solvers.solve(solver)
-            @test Solvers.get_status(solver) == Solvers.NumericalFailure
-            @test !Solvers.has_result(solver)
+            status = Solvers.get_status(solver)
+            if status == Solvers.PrimalIllPosed
+                (y, z) = (big.(Solvers.get_y(solver)), big.(Solvers.get_z(solver)))
+                @test norm(lp.A' * y + G' * z, Inf) <= solver.tol_illposed * v * sum(z)
+            else
+                @test status in (Solvers.IterationLimit, Solvers.NumericalFailure)
+                @test !Solvers.has_result(solver)
+            end
         end
     end
 
@@ -1708,15 +1878,15 @@ end
             G_rows = [-1 0 0; 0 -1 val; 0 1 0; 0 0 -size]
             data = ([-1, 0, 0], zeros(0, 3), zeros(0), G_rows, [0, -1, 0, 0])
             point = ([1, 0, 0], zeros(0), [0, 1, 1, 0], [1, 0, 0, 0])
-            @test get_statuses(data, point, 0, 1) == expected
+            @test get_statuses(data, point, eps(T), 1) == expected
         end
 
         # an objective value that overflows proves nothing
         v = floatmax(T)
         data = (ones(3), ones(1, 3), [0], G, [-v, -v, 0])
-        @test get_statuses(data, (0, 1, 1, 0), 0, 1) == (nothing, nothing)
+        @test get_statuses(data, (0, 1, 1, 0), eps(T), 1) == (nothing, nothing)
         data = ([-v, 0, -v], [1 -1 0], [1], G, zeros(3))
-        @test get_statuses(data, dual_point(1, 1), 0, 1) == (nothing, nothing)
+        @test get_statuses(data, dual_point(1, 1), eps(T), 1) == (nothing, nothing)
     end
 
     @testset "not ill-posed with a linear operator, $T" for T in (Float32, Float64)

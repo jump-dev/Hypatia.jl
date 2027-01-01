@@ -81,21 +81,43 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
     return ldiv!(F.R, Qb[axes(F.R, 1)])
 end
 
-# largest residual of the equalities Σₖ Mₖ xₖ = rhs, each relative to the magnitude of its
-# own right-hand side if that exceeds 1, for checking the consistency of the equalities. Those
-# in indep_idxs are independent, so they are always consistent and not included
-function max_rel_residual(
+# find a contradiction in the equalities M' v = r, where M consists of blocks of rows Ms and F is
+# the QR factorization of its independent columns idxs. If the removed equality j that is violated
+# most by a solution v of the others is violated by more than a solution may be, return a multiple
+# e of the combination of the equalities with e[j] = 1 and M e = 0, up to rounding errors, so that
+# r'e < 0 contradicts it. Otherwise return nothing
+function find_contradiction(
+    solver::Solver{T},
     Ms::Tuple,
-    xs::Tuple,
-    rhs::Vector{T},
-    indep_idxs::AbstractVector{<:Integer},
+    r::Vector{T},
+    F::IndependentQR{T},
+    idxs::AbstractVector{<:Integer},
 ) where {T <: Real}
-    lhs = zero(rhs)
-    for (M, x) in zip(Ms, xs)
-        mul!(lhs, M, x, true, true)
+    # v = Q [R' \ r[idxs]; 0] is the solution of least norm
+    v = zeros(T, sum(size(M, 1) for M in Ms))
+    @views v1 = v[eachindex(idxs)]
+    @views copyto!(v1, r[idxs])
+    ldiv!(F.R', v1)
+    lmul!(F.Q, v)
+
+    res = -r
+    offset = 0
+    for M in Ms
+        @views mul!(res, M', v[offset .+ axes(M, 1)], true, true)
+        offset += size(M, 1)
     end
-    dep_idxs = setdiff(eachindex(rhs), indep_idxs)
-    return maximum(abs(lhs[j] - rhs[j]) / max(one(T), abs(rhs[j])) for j in dep_idxs)
+    res[idxs] .= 0
+    (violation, j) = findmax(abs, res)
+    violation <= solver.tol_feas * (1 + norm(r, Inf)) && return nothing
+    solver.verbose && println("one of them is violated by $violation if the others hold")
+
+    # the second step reduces the rounding errors
+    e = zero(r)
+    e[j] = 1
+    for _ in 1:2
+        e[idxs] -= F \ reduce(vcat, map(M -> M * e, Ms))
+    end
+    return lmul!(-sign(dot(r, e)), e)
 end
 
 # largest absolute values in the columns (dims = 1) or rows (dims = 2) of a matrix, at least
@@ -261,28 +283,17 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     (AG_fact, x_keep_idxs) = independent_qr(AG_fact, AG_rank)
     solver.AG_fact = AG_fact
 
-    # yz_sub = Q * vcat((R' \ c_sub), zeros(p + q - AG_rank))
-    p = model.p
-    yz_sub = zeros(T, p + model.q)
-    yz_sub1 = view(yz_sub, 1:AG_rank)
-    @views copyto!(yz_sub1, model.c[x_keep_idxs])
-    ldiv!(AG_fact.R', yz_sub1)
-    lmul!(AG_fact.Q, yz_sub)
-
-    @views (y_sub, z_sub) = (yz_sub[1:p], yz_sub[(p + 1):end])
-    residual_max = max_rel_residual((A', G'), (y_sub, z_sub), model.c, x_keep_idxs)
-    if residual_max > solver.tol_inconsistent
-        if solver.verbose
-            println(
-                "some dual equality constraints are inconsistent " *
-                "(relative residual $residual_max, tolerance $(solver.tol_inconsistent))",
-            )
-        end
-        solver.status = DualInconsistent
-        return
-    end
     if solver.verbose
         println("$(n - AG_rank) of $n dual equality constraints are dependent")
+    end
+    x = find_contradiction(solver, (A, G), model.c, AG_fact, x_keep_idxs)
+    if !isnothing(x)
+        # undo the elimination of the primal equalities, if any
+        result = solver.result
+        result.vec .= 0
+        result.x[(end - n + 1):end] = x
+        isnothing(solver.reduction) || lmul!(solver.Ap_fact.Q, result.x)
+        save_certificate(solver) && return
     end
 
     # modify model to remove/reorder some primal variables x
@@ -359,27 +370,14 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     solver.Ap_fact = Ap_fact
 
     if Ap_rank < p
-        # some dependent primal equalities, so check if they are consistent
-        # x_sub = Q * vcat((R' \ b_sub), zeros(n - Ap_rank))
-        x_sub = zeros(T, model.n)
-        @views x_sub1 = x_sub[1:Ap_rank]
-        @views copyto!(x_sub1, model.b[y_keep_idxs])
-        ldiv!(Ap_fact.R', x_sub1)
-        lmul!(Ap_fact.Q, x_sub)
-        residual_max = max_rel_residual((A,), (x_sub,), model.b, y_keep_idxs)
-        if residual_max > solver.tol_inconsistent
-            if solver.verbose
-                println(
-                    "some primal equality constraints are inconsistent " *
-                    "(relative residual $residual_max, tolerance $(solver.tol_inconsistent))",
-                )
-            end
-            solver.status = PrimalInconsistent
-            return
-        end
         if solver.verbose
-            p = model.p
-            println("$(p - Ap_rank) of $p primal equality constraints " * "are dependent")
+            println("$(p - Ap_rank) of $p primal equality constraints are dependent")
+        end
+        y = find_contradiction(solver, (A',), model.b, Ap_fact, y_keep_idxs)
+        if !isnothing(y)
+            solver.result.vec .= 0
+            solver.result.y .= y
+            save_certificate(solver) && return
         end
     end
 
@@ -466,64 +464,79 @@ function get_rank_est(qr_fact::QRPivoted, init_tol_qr::Real)
     return rank_est
 end
 
-# postprocess the interior point and save in result point
-function postprocess(solver::Solver{T}) where {T <: Real}
-    (; point, result, measures) = solver
-    tau = point.tau[]
+# if the result, which was set from a contradiction in the equalities, is a certificate, save it
+# with its status and return true
+function save_certificate(solver::Solver)
+    status = result_status(solver, false)
+    isnothing(status) && return false
+    solver.status = status
+    postprocess(solver)
+    return true
+end
 
-    (tau <= 0 || any(isnan, point.vec)) && return # there is no result
+# set the result to the current iterate for the rescaled model with all constraints. A solution is
+# divided by tau, but a certificate is not and has tau = 0. If tau is not positive, for example
+# after a failed step, the iterate proves nothing and the result is NaN
+function undo_preprocessing(solver::Solver{T}, is_solution::Bool) where {T <: Real}
+    (; point, result, reduction, Ap_fact, x_keep_idxs, y_keep_idxs) = solver
+    tau = (is_solution ? point.tau[] : zero(T))
+    if point.tau[] <= 0
+        result.vec .= NaN
+        return
+    end
+    result.vec .= 0
+    result.z .= point.z
+    result.s .= point.s
+    result.tau[] = tau
+    result.kap[] = point.kap[]
 
-    # a solution is normalized by tau, but a certificate is not
-    is_solution = !in(solver.status, certificate_statuses)
-    scale = (is_solution ? tau : one(T))
-    @. result.s = point.s / scale
-    @. result.z = point.z / scale
-
-    # undo the preprocessing of x and y
-    result.x .= 0
-    result.y .= 0
-    if isnothing(solver.reduction)
-        @views @. result.x[solver.x_keep_idxs] = point.x / scale
-        @views @. result.y[solver.y_keep_idxs] = point.y / scale
+    if isnothing(reduction)
+        result.x[x_keep_idxs] = point.x
+        result.y[y_keep_idxs] = point.y
     else
-        unreduce!(result, solver, scale, is_solution)
+        # x = Q * [(R' \ b0) * tau, x]
+        (; GQ1, cQ1, Rpib0) = reduction
+        Ap_rank = length(Rpib0)
+        @views @. result.x[1:Ap_rank] = Rpib0 * tau
+        @views result.x[(Ap_rank + 1):end][x_keep_idxs] = point.x
+        lmul!(Ap_fact.Q, result.x)
+
+        # y = R \ (-cQ1' * tau - GQ1' * z)
+        y = GQ1' * result.z
+        @. y += cQ1 * tau
+        ldiv!(Ap_fact.R, y)
+        @views @. result.y[y_keep_idxs] = -y
     end
 
+    is_solution && (result.vec ./= tau)
+    return
+end
+
+# set the result to the last iterate if it proves no status, undo the rescaling of the result and
+# set its objective values
+function postprocess(solver::Solver{T}) where {T <: Real}
+    (; result, full_model) = solver
+    is_unproved = in(solver.status, check_near_statuses)
+    is_unproved && undo_preprocessing(solver, true)
+    (; c, b, h) = full_model
+    offset = (solver.status in certificate_statuses ? zero(T) : full_model.obj_offset)
+    primal_obj = dot(c, result.x) + offset
+    dual_obj = -dot(b, result.y) - dot(h, result.z) + offset
+
     if solver.used_rescaling
-        # unscale result
         result.s .*= solver.h_scale
         result.z ./= solver.h_scale
         result.y ./= solver.b_scale
         result.x ./= solver.c_scale
     end
 
-    # the values can overflow here, and then they do not prove the status
-    if !in(solver.status, check_near_statuses) && !all(isfinite, result.vec)
-        solver.status = NumericalFailure
+    # if values are NaN or overflow, there is no result and no proof
+    if !all(isfinite, result.vec)
+        is_unproved || (solver.status = NumericalFailure)
         return
     end
 
-    solver.primal_obj = (is_solution ? measures.primal_obj : measures.primal_obj_t)
-    solver.dual_obj = (is_solution ? measures.dual_obj : measures.dual_obj_t)
+    (solver.primal_obj, solver.dual_obj) = (primal_obj, dual_obj)
     solver.has_result = true
-
-    return
-end
-
-# recover x and y from the variables of the reduced model and z in result
-function unreduce!(result::Point, solver::Solver, scale::Real, is_solution::Bool)
-    (; GQ1, cQ1, Rpib0) = solver.reduction
-
-    # x = Q * [(R' \ b0), x]
-    Ap_rank = length(Rpib0)
-    is_solution && @views copyto!(result.x[1:Ap_rank], Rpib0)
-    @views @. result.x[(Ap_rank + 1):end][solver.x_keep_idxs] = solver.point.x / scale
-    lmul!(solver.Ap_fact.Q, result.x)
-
-    # y = R \ (-cQ1' - GQ1' * z)
-    y = GQ1' * result.z
-    is_solution && (y .+= cQ1)
-    ldiv!(solver.Ap_fact.R, y)
-    @views @. result.y[solver.y_keep_idxs] = -y
     return
 end

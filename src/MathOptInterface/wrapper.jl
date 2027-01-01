@@ -313,11 +313,11 @@ function MOI.get(opt::Optimizer, ::MOI.TerminationStatus)
         return MOI.OPTIMAL
     elseif status == Solvers.NearOptimal
         return MOI.ALMOST_OPTIMAL
-    elseif status == Solvers.PrimalInfeasible || status == Solvers.PrimalInconsistent
+    elseif status == Solvers.PrimalInfeasible
         return MOI.INFEASIBLE
     elseif status == Solvers.NearPrimalInfeasible
         return MOI.ALMOST_INFEASIBLE
-    elseif status == Solvers.DualInfeasible || status == Solvers.DualInconsistent
+    elseif status == Solvers.DualInfeasible
         return MOI.DUAL_INFEASIBLE
     elseif status == Solvers.NearDualInfeasible
         return MOI.ALMOST_DUAL_INFEASIBLE

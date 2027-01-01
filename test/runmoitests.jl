@@ -456,12 +456,12 @@ end
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.ResultCount()) == 1
 
-        # postprocessing discards an iterate with nonpositive tau
+        # an iterate with nonpositive tau gives no result
         Hypatia.Solvers.setup_solver(opt.solver)
         @test MOI.get(opt, MOI.ResultCount()) == 0
         opt.solver.point.tau[] = -1
-        Hypatia.Solvers.postprocess(opt.solver)
         opt.solver.status = Hypatia.Solvers.NumericalFailure
+        Hypatia.Solvers.postprocess(opt.solver)
         @test MOI.get(opt, MOI.ResultCount()) == 0
         @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
 
@@ -517,7 +517,7 @@ end
     end
 
     @testset "options are checked before solving" begin
-        for name in (:tol_tau_infeas, :init_tol_qr, :tol_inconsistent)
+        for name in (:tol_tau_infeas, :init_tol_qr)
             message = "ArgumentError: `$name` is -1.0 but must be nonnegative"
             @test_throws message Hypatia.Optimizer(; name => -1)
         end
@@ -534,40 +534,45 @@ end
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
 
-    @testset "no result for inconsistent equalities" begin
+    @testset "certificates of contradictory equalities" begin
         opt = Hypatia.Optimizer()
         @test MOI.get(opt, MOI.ResultCount()) == 0
         MOI.set(opt, MOI.Silent(), true)
 
-        # inconsistent primal equalities y = 1 and y = 2
+        # y = 1 and 1000 y = 2000, one of which is removed by the preprocessing
         src = MOI.Utilities.Model{Float64}()
         y = MOI.add_variable(src)
-        for b in (1.0, 2.0)
-            func = MOI.Utilities.vectorize([1.0 * y - b])
-            MOI.add_constraint(src, func, MOI.Zeros(1))
+        cis = map(((1.0, 1.0), (1000.0, 2000.0))) do (a, b)
+            func = MOI.Utilities.vectorize([a * y - b])
+            return MOI.add_constraint(src, func, MOI.Zeros(1))
         end
-        MOI.copy_to(opt, src)
+        index_map = MOI.copy_to(opt, src)
         @test MOI.get(opt, MOI.ResultCount()) == 0
         MOI.optimize!(opt)
-        @test MOI.get(opt, MOI.RawStatusString()) == "PrimalInconsistent"
+        @test MOI.get(opt, MOI.RawStatusString()) == "PrimalInfeasible"
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.INFEASIBLE
-        @test MOI.get(opt, MOI.ResultCount()) == 0
-        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
-        @test MOI.get(opt, MOI.DualStatus()) == MOI.NO_SOLUTION
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.INFEASIBLE_POINT
+        @test MOI.get(opt, MOI.DualStatus()) == MOI.INFEASIBILITY_CERTIFICATE
+        (dual1, dual2) =
+            [only(MOI.get(opt, MOI.ConstraintDual(), index_map[ci])) for ci in cis]
+        @test dual1 < 0 && dual2 ≈ -dual1 / 1000
+        @test MOI.get(opt, MOI.DualObjectiveValue()) ≈ -dual1
 
-        # inconsistent dual equalities: minimize y without constraints
+        # minimize y without constraints
         MOI.empty!(opt)
         src = MOI.Utilities.Model{Float64}()
         y = MOI.add_variable(src)
         MOI.set(src, MOI.ObjectiveSense(), MOI.MIN_SENSE)
         MOI.set(src, MOI.ObjectiveFunction{MOI.VariableIndex}(), y)
-        MOI.copy_to(opt, src)
+        index_map = MOI.copy_to(opt, src)
         MOI.optimize!(opt)
-        @test MOI.get(opt, MOI.RawStatusString()) == "DualInconsistent"
+        @test MOI.get(opt, MOI.RawStatusString()) == "DualInfeasible"
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.DUAL_INFEASIBLE
-        @test MOI.get(opt, MOI.ResultCount()) == 0
-        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.NO_SOLUTION
-        @test MOI.get(opt, MOI.DualStatus()) == MOI.NO_SOLUTION
+        @test MOI.get(opt, MOI.ResultCount()) == 1
+        @test MOI.get(opt, MOI.PrimalStatus()) == MOI.INFEASIBILITY_CERTIFICATE
+        @test MOI.get(opt, MOI.DualStatus()) == MOI.INFEASIBLE_POINT
+        @test MOI.get(opt, MOI.VariablePrimal(), index_map[y]) < 0
     end
 
     @testset "Silent takes precedence over verbose" begin

@@ -79,7 +79,7 @@ function update_max_res(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <
     # with x, y and z are divided by tau for the gap. The tolerances can be zero, but no residual
     # needs to be below the rounding errors
     max_feas = factor * tau * max(m.x_feas, m.y_feas, m.z_feas, solver.tol_feas, eps(T))
-    gap_t = max(m.gap_t, max_gap_t(solver), eps(T) * tau)
+    gap_t = max(m.gap_t, max_gap_t(solver, m, tau), eps(T) * tau)
     max_gap = max(factor * tau * gap_t, floatmin(T))
     @. max_res.x = min(max_feas / x_scale, max_gap / abs(point.x))
     @. max_res.y = min(max_feas / y_scale, max_gap / abs(point.y))
