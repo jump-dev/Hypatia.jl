@@ -147,7 +147,7 @@ has_hess_terms(::HypoPerLog) = true
 # E[1] = ζ⁻² / e and E[2] = f * v⁻² have to satisfy f = e + ζ⁻¹ v (2 ϕ - d) for two terms, which
 # are the multiples of (ζ⁻¹, e / v, 0) and (0, h / v, w⁻¹). With this e, both e and f are at least 1
 # and grow like ζ⁻¹ near the boundary, where the smaller pivot of the two added rows then decreases
-# like ζ. With the smallest e that has f >= 1, it would decrease like ζ² for H or for its inverse
+# like ζ. With the smallest e >= 1 that has f >= 1, it would decrease like ζ² for H or its inverse
 function hess_terms!(
     E::AbstractVector{T},
     x1::AbstractVector{T},

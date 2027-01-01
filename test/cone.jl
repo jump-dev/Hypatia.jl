@@ -559,7 +559,8 @@ function test_split_terms(get_cone::Function, point::Vector{T}, tol::Real) where
 end
 
 # at a relative distance t to the boundary, the terms of the Hessian have relative errors of a few
-# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
+# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more. For
+# EpiNormInf, the factor grows like the square root of the number of largest entries
 function test_split_near_boundary(T::Type{<:Real}, t::Real)
     n = 8
     α = T.(1:n) / 36
