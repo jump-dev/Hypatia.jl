@@ -830,132 +830,231 @@ end
     end
 
     if Hypatia.USE_GPL_LIBS
-        @testset "wrong pivots of a quasidefinite sparse matrix" begin
-            # for many independent models with 4 variables and 6 inequalities. The rows of the
-            # inequalities of a model are parallel, so in every order of elimination all pivots
-            # after its first one would be as small as the shift or the Hessian entries hess
+        @testset "shifts of a sparse matrix" begin
+            T = Float64
+            unit = sqrt(eps(T))
+            (x, y, z) = (1:3, 4:4, 5:14)
+            # the last variable and all rows of the second cone have no entries
+            A = sparse(T[2 -1 0])
+            G = sparse([1, 7, 5, 6, 8], [1, 1, 2, 2, 2], T[1, 1e6, 1e-6, -2, 3], 10, 3)
+            cones = Cone{T}[
+                Cones.Nonnegative{T}(1),
+                Cones.EpiNormEucl{T}(3),
+                Cones.EpiNormEucl{T}(6),
+            ]
+            # the last cone has added rows
+            @test Solvers.is_split.(cones) == [false, false, true]
+            model =
+                Hypatia.Models.Model{T}(zeros(T, 3), A, zeros(T, 1), G, zeros(T, 10), cones)
+            points = [T[0.5], T[2.0 ^ 15, 2.0 ^ 15 - 2.0 ^ -15, 0], T[4, 1, 2, 0, 1, 0]]
+
+            function load_points(solver)
+                Solvers.load(solver, model)
+                for (cone, point) in zip(cones, points)
+                    Cones.setup_data!(cone)
+                    Cones.load_point(cone, point)
+                    Cones.reset_data(cone)
+                    @test Cones.is_feas(cone)
+                    Cones.grad(cone)
+                end
+                Solvers.update(solver, model)
+                return diag(solver.lhs)
+            end
+            # a factorization with pivots only has shifts in place of zeros
+            pivoting = load_points(Solvers.Sparse{T}(; fact_cache = BunchKaufmanCache{T}()))
+            @test pivoting[1:4] == unit * [1, 1, 1, -1]
+            @test pivoting[5:8] == -reduce(vcat, diag.(Cones.inv_hess.(cones[1:2])))
+            solver = Solvers.Sparse{T}()
+            shifted = load_points(solver)
+            # absolute sums of the rows, 1 for an empty row
+            x_sums = [3 + 1e6, 1 + 1e-6 + 2 + 3, 1]
+            z_sums = [1, 1, 1, 1, 1e-6, 2, 1e6, 3, 1, 1]
+            @test shifted[x] == unit * x_sums
+            @test shifted[y] == [-unit * 3]
+            for (j, sum_j) in zip(z, z_sums)
+                @test shifted[j] == pivoting[j] - (unit * sum_j + eps(T) * abs(pivoting[j]))
+            end
+            @test shifted[15:end] == pivoting[15:end] == [1, -1]
+
+            # the block of the second cone is singular because of rounding
+            block = Matrix(Symmetric(Cones.inv_hess(cones[2]), :U))
+            @test block[1, 1] == block[1, 2] == block[2, 2]
+            @test Solvers.factorize_lhs(solver, model)
+            fact = solver.fact_cache.cholmod
+            pivots = invpermute!(diag(fact), fact.p)
+            @test all(>(0), pivots[[x; 15]]) && all(<(0), pivots[[y; z; 16]])
+        end
+
+        @testset "errors of a sparse factorization without pivots" begin
+            T = Float64
+            # many independent models with 4 variables and 6 parallel inequalities
             G = blockdiag(
                 [sparse([inv(i) * sqrt(j + k) for i in 1:6, j in 1:4]) for k in 1:40]...,
             )
             (q, n) = size(G)
-            (x, y, z) = (1:n, n .+ (1:1), (n + 1) .+ (1:q))
-            shift = sqrt(eps())
-            matrix(hess) = [
-                shift*I spzeros(n, 1 + q) # only the lower triangle
-                sparse([1], [1], [1.0], 1, n) -shift*I spzeros(1, q)
-                G spzeros(q, 1) -hess*I
-            ]
-            function has_right_signs(fact)
+            # the same data, one row that is large, and large or small units
+            one_row = Diagonal([i == 100 ? 1e6 : 1.0 for i in 1:q])
+            for D in (I, one_row, 1e6 * I, 1e-6 * I), s in (1e-8, 1e-3, 1.0)
+                cones = Cone{T}[Cones.Nonnegative{T}(q)]
+                model = Hypatia.Models.Model{T}(
+                    zeros(T, n),
+                    zeros(T, 0, n),
+                    T[],
+                    sparse(D * G),
+                    zeros(T, q),
+                    cones,
+                )
+                solver = Solvers.Sparse{T}()
+                Solvers.load(solver, model)
+                Cones.setup_data!(cones[1])
+                Cones.load_point(cones[1], fill(T(s), q))
+                Cones.reset_data(cones[1])
+                @test Cones.is_feas(cones[1])
+                Cones.grad(cones[1])
+                Solvers.update(solver, model)
+                @test Solvers.factorize_lhs(solver, model)
+                fact = solver.fact_cache.cholmod
                 pivots = invpermute!(diag(fact), fact.p)
-                return all(>(0), pivots[x]) && all(<(0), pivots[[y; z]])
-            end
-
-            A = matrix(1e-10)
-            fact = ldlt(Symmetric(A, :L), check = false)
-            @test !issuccess(fact) || !has_right_signs(fact)
-
-            cache = Hypatia.CHOLMODSymCache{Float64}()
-            @test Hypatia.update_fact(cache, A, x, y, 1:0)
-            @test has_right_signs(cache.cholmod)
-            larger_shift = cache.shift
-            @test shift < larger_shift < 1
-
-            # the larger shift stays until it is reset, and is not needed for larger Hessians
-            A = matrix(1.0)
-            b = ones(size(A, 1))
-            for shift_k in (larger_shift, shift)
-                @test Hypatia.update_fact(cache, A, x, y, 1:0)
-                @test cache.shift == shift_k
-                sol = Hypatia.inv_prod(cache, zero(b), A, b)
-                res = b - Symmetric(A, :L) * sol
-                @test res[x] ≈ (shift_k - shift) * sol[x] atol = 1e-6
-                @test res[y] ≈ (shift - shift_k) * sol[y] atol = 1e-6
-                @test norm(res[z]) < 1e-6
-                Hypatia.reset_shift(cache)
-            end
-
-            # after a failure, no matrix is factorized until the shift is reset
-            A_nan = copy(A)
-            A_nan.nzval[end] = NaN
-            @test !Hypatia.update_fact(cache, A_nan, x, y, 1:0)
-            @test !Hypatia.update_fact(cache, A, x, y, 1:0)
-            Hypatia.reset_shift(cache)
-            @test Hypatia.update_fact(cache, A, x, y, 1:0)
-            @test cache.shift == shift
-
-            # a Hessian that is indefinite or singular because of rounding. This needs no larger
-            # shift, and the change stays until it is reset
-            (x, y, z) = (1:1, 2:1, 2:3)
-            for offdiag in (1 + eps(), 1.0)
-                A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; offdiag 1])]
-                fact = ldlt(Symmetric(A, :L), check = false)
-                @test !issuccess(fact) || !has_right_signs(fact)
-                cache = Hypatia.CHOLMODSymCache{Float64}()
-                for _ in 1:2
-                    @test Hypatia.update_fact(cache, A, x, y, 1:0)
-                    @test has_right_signs(cache.cholmod)
-                    @test cache.shift == shift
-                    @test cache.is_changed
-                end
-                Hypatia.reset_shift(cache)
-                @test !cache.is_changed
-            end
-            # one that is not repaired by this
-            A = [shift*I spzeros(1, 2); spzeros(2, 1) -sparse([1 0; 2 1])]
-            @test !Hypatia.update_fact(cache, A, x, y, 1:0)
-
-            # the pivots of the rows u are not smaller than 1
-            for (pivot, is_right) in ((1.0, true), (0.3, false))
-                Hypatia.reset_shift(cache)
-                cache.analyzed = false
-                A = spdiagm([shift, -1, 1, pivot, -1])
-                @test Hypatia.update_fact(cache, A, x, y, 3:4) == is_right
+                @test all(>=(0.5), pivots[1:n] ./ solver.shifts[1:n])
+                @test all(<=(-0.5), pivots[(n + 1):end] ./ solver.shifts[(n + 1):end])
             end
         end
 
-        @testset "limits of the pivots" begin
-            # the pivots are in the order z, x, u, y
-            function wrong_row(pivots...)
-                pivots = collect(Float64, pivots)
-                return Hypatia.first_wrong_row(pivots, [3, 1, 4, 2], 1:1, 2:2, 4:4, 0.5)
-            end
-            @test isnothing(wrong_row(-1e-100, 0.25, 0.5, -0.25))
-            for x in (0, 1, NaN)
-                @test wrong_row(x, 1, 1, -1) == 3
-            end
-            for x in (0.24, -1, NaN)
-                @test wrong_row(-1, x, 1, -1) == 1
-            end
-            for x in (0.49, -1, NaN)
-                @test wrong_row(-1, 1, x, -1) == 4
-            end
-            for x in (-0.24, 1, NaN)
-                @test wrong_row(-1, 1, 1, x) == 2
-            end
-            @test wrong_row(-1, -1, -1, 1) == 1
-        end
-
-        @testset "a modified model starts with the smallest shift" begin
+        @testset "equations of the cones for a factorization with shifts" begin
+            # the Hessian of the first cone is large, so a small error of s is large in its equation
             T = Float64
+            cones = Cone{T}[
+                Cones.Nonnegative{T}(3),
+                Cones.EpiNormEucl{T}(3),
+                Cones.HypoPerLog{T}(3, use_dual = true),
+            ]
+            G = sparse(T[cos(i * j) for i in 1:9, j in 1:4])
             model = Hypatia.Models.Model{T}(
-                T[-1, -2],
-                zeros(T, 0, 2),
-                T[],
-                sparse(T[1 1; 3 1; -1 0; 0 -1]),
-                T[4, 6, 0, 0],
-                Cone{T}[Cones.Nonnegative{T}(4)],
+                ones(T, 4),
+                ones(T, 1, 4),
+                ones(T, 1),
+                G,
+                ones(T, 9),
+                cones,
             )
             syssolver = Solvers.SymIndefSparseSystemSolver{T}()
-            solver = Solvers.Solver{T}(; verbose = false, syssolver)
+            solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, syssolver)
             Solvers.load(solver, model)
             Solvers.solve(solver)
+            for (cone, scale) in zip(solver.model.cones, (1e-6, 1e-3, 1))
+                Cones.load_point(cone, scale * Cones.set_initial_point!(zeros(T, 3), cone))
+                Cones.reset_data(cone)
+                @test Cones.is_feas(cone)
+                Cones.grad(cone)
+            end
+            @test Solvers.update_lhs(syssolver, solver)
+            rhs = Solvers.Point(solver.model)
+            rhs.vec .= sin.(eachindex(rhs.vec))
+            dir = solver.stepper.dir
+            Solvers.solve_system(syssolver, solver, dir, rhs)
+            res = Solvers.apply_lhs(solver.stepper, solver).s - rhs.s
+            @test norm(res) < 1e-10 * norm(dir.vec)
+        end
+
+        @testset "failed sparse factorization" begin
+            T = Float64
+            cache = Hypatia.CHOLMODSymCache{T}()
+            for (pivot, is_success) in ((0, false), (-1, true), (0, false), (-1, true))
+                A = sparse([1, 2], [1, 2], T[1, pivot])
+                @test Hypatia.update_fact(cache, A) == is_success
+            end
+
+            G = sparse(T[1 1; 3 1; -1 0; 0 -1])
+            (c, A, b, h) = (T[-1, -2], zeros(T, 0, 2), T[], T[4, 6, 0, 0])
+            cones = Cone{T}[Cones.Nonnegative{T}(4)]
+            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            for x in (0, NaN)
+                syssolver = Solvers.SymIndefSparseSystemSolver{T}()
+                solver = Solvers.Solver{T}(; verbose = false, syssolver)
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test Solvers.get_status(solver) == Solvers.Optimal
+                # the columns of the variables are not set again for a modified model
+                Solvers.modify_c(solver, 2 * c)
+                @test solver.reuse_setup
+                (; lhs) = syssolver.block_solver
+                lhs.nzval[1:(lhs.colptr[3] - 1)] .= x
+                Solvers.solve(solver)
+                @test Solvers.get_status(solver) == Solvers.NumericalFailure
+            end
+        end
+
+        @testset "shifts of a modified model" begin
+            T = Float64
+            G = sparse(T[1 1; 3 1; -1 0; 0 -1])
+            (c, A, b, h) = (T[-1, -2], zeros(T, 0, 2), T[], T[4, 6, 0, 0])
+            get_model(G) =
+                Hypatia.Models.Model{T}(c, A, b, G, h, Cone{T}[Cones.Nonnegative{T}(4)])
+            syssolver = Solvers.SymIndefSparseSystemSolver{T}()
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, syssolver)
+            Solvers.load(solver, get_model(G))
+            Solvers.solve(solver)
             x = Solvers.get_x(solver)
-            syssolver.block_solver.fact_cache.shift = 0.1
-            Solvers.modify_c(solver, model.c)
-            @test solver.reuse_setup
+            shifts = syssolver.block_solver.shifts
+            @test shifts == sqrt(eps(T)) * [5, 3, 2, 4, 1, 1]
+
+            # the shifts depend only on A and G, and a solve does not change them
+            for c_new in (-c, c)
+                Solvers.modify_c(solver, c_new)
+                @test solver.reuse_setup
+                Solvers.solve(solver)
+                @test syssolver.block_solver.shifts === shifts
+            end
+            @test Solvers.get_x(solver) == x
+            Solvers.load(solver, get_model(2 * G))
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_x(solver) == x
+            @test syssolver.block_solver.shifts == 2 * shifts
+        end
+
+        @testset "large sparse models with tight tolerances" begin
+            # concave regression: the distance of values on d / 2 points to d observations
+            T = Float64
+            d = 2000
+            m = div(d, 2)
+            for (cone, h_cone, spread) in (
+                (Cones.EpiNormEucl{T}(1 + d), T[0], 0.7),
+                (Cones.EpiPerSquare{T}(2 + d), T[0, 1], 0.4),
+            )
+                points = [round(Int, m / 2 * (1 + spread * cos(2i) * cos(i))) for i in 1:d]
+                b = [1 - (2 * points[i] / m - 1)^2 + cos(3i) / 10 for i in 1:d]
+                second_diffs = spdiagm(
+                    m - 2,
+                    m,
+                    0 => ones(T, m - 2),
+                    1 => fill(T(-2), m - 2),
+                    2 => ones(T, m - 2),
+                )
+                G = [
+                    sparse([1], [1], T[-1], length(h_cone), 1 + m)
+                    spzeros(T, d) -sparse(1:d, points, one(T), d, m)
+                    spzeros(T, m) -sparse(one(T) * I, m, m)
+                    spzeros(T, m - 2) second_diffs
+                ]
+                model = Hypatia.Models.Model{T}(
+                    [one(T); zeros(T, m)],
+                    zeros(T, 0, 1 + m),
+                    T[],
+                    G,
+                    [h_cone; -b; zeros(T, 2m - 2)],
+                    Cone{T}[cone, Cones.Nonnegative{T}(2m - 2)],
+                )
+                solver = Solvers.Solver{T}(;
+                    verbose = false,
+                    tol_rel_opt = 1e-10,
+                    tol_abs_opt = 1e-18,
+                    tol_feas = 1e-10,
+                )
+                Solvers.load(solver, model)
+                Solvers.solve(solver)
+                @test solver.config.syssolver isa Solvers.SymIndefSparseSystemSolver{T}
+                @test Solvers.get_status(solver) == Solvers.Optimal
+            end
         end
 
         @testset "copy of a solver with a sparse factorization" begin
@@ -2233,8 +2332,9 @@ end
                 @test Matrix(get_lhs(indirect)) ≈ dense_lhs
                 if Hypatia.USE_GPL_LIBS && cones === mixed_cones
                     sparse_lhs = Matrix(get_lhs(Solvers.SymIndefSparseSystemSolver{T}()))
-                    sparse_lhs[diagind(sparse_lhs)[1:(n + p)]] .= 0 # remove the shifts
-                    @test sparse_lhs == tril(dense_lhs)
+                    @test tril(sparse_lhs, -1) == tril(dense_lhs, -1)
+                    shifts = abs.(diag(sparse_lhs - dense_lhs))
+                    @test all(0 .< shifts .< 1e-6 * (1 .+ abs.(diag(dense_lhs))))
                 end
 
                 # the directions are those of a dense LU factorization of the 6x6 system
@@ -2544,11 +2644,8 @@ end
         Solvers.load(solver, get_model(spzeros(T, 0, n), G))
         syssolver = used_syssolver(solver)
         @test syssolver isa (has_sparse ? Sparse : Dense)
-        # each solve starts with the smallest shift
-        has_sparse && (syssolver.block_solver.fact_cache.shift = 0.1)
         Solvers.modify_h(solver, fill(T(-2), n))
         @test used_syssolver(solver, 2n) === syssolver
-        @test !has_sparse || syssolver.block_solver.fact_cache.shift == sqrt(eps(T))
         G_full = T[-(i == j) - cos(i * j) / 2n for i in 1:n, j in 1:n]
         Solvers.load(solver, get_model(spzeros(T, 0, n), G_full))
         Solvers.solve(solver)

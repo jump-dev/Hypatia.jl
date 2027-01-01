@@ -84,6 +84,9 @@ include("choice.jl")
 # whether the solver uses the dual form of qrchol.jl, which solves for x, z, and s together
 uses_dual_form(::SystemSolver) = false
 
+# whether the 3x3 subsystem has shifts in the blocks of the cones
+shifts_cones(::SystemSolver) = false
+
 # eliminate s, kap, and tau, and solve the 3x3 subsystem in (x, y, z)
 function solve_system(
     syssolver::Union{SymIndefSystemSolver{T}, QRCholSystemSolver{T}},
@@ -118,7 +121,13 @@ function solve_system(
     sol.tau[] = tau
 
     # lift to get s and kap
-    if !uses_dual_form(syssolver)
+    if shifts_cones(syssolver)
+        # with s = -G*x + h*tau - zrhs, the equation of a cone with a primal barrier would have the
+        # error that the shifts cause in s, multiplied by the Hessian
+        for (k, cone_k) in enumerate(model.cones)
+            lift_s_k(syssolver, cone_k, k, rhs, sol)
+        end
+    elseif !uses_dual_form(syssolver)
         # s = -G*x + h*tau - zrhs
         @. sol.s = model.h * tau - rhs.z
         mul!(sol.s, model.G, sol.x, -1, true)

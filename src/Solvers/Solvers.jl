@@ -26,7 +26,7 @@ import Hypatia.diag_min
 import Hypatia.update_fact
 import Hypatia.inv_prod
 import Hypatia.free_memory
-import Hypatia.reset_shift
+import Hypatia.can_pivot
 import Hypatia.int_type
 import Hypatia.symm_fact_copy!
 import Hypatia.posdef_fact_copy!
@@ -722,7 +722,6 @@ function setup_stepping(solver::Solver{T}) where {T <: Real}
     solver.worst_dir_res = 0
     solver.max_ref_steps = 5
     load(solver.stepper, solver)
-    reset_shift(solver.config.syssolver)
     return
 end
 
@@ -1074,9 +1073,6 @@ include("systemsolvers/common.jl")
 
 # release memory used by sparse system solvers
 free_memory(::SystemSolver) = nothing
-
-# start with the smallest shift of the zero diagonals, if the system solver can increase it
-reset_shift(::SystemSolver) = nothing
 
 solver_name(syssolver::SystemSolver) = string(nameof(typeof(syssolver)))
 
