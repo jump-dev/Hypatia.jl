@@ -535,8 +535,8 @@ function test_near_boundary(T::Type{<:Real})
     return
 end
 
-# at a relative distance t to the boundary, the terms of the Hessian have relative errors of about
-# q * eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
+# at a relative distance t to the boundary, the terms of the Hessian have relative errors of a few
+# eps / t in the local norm. The entries of the Hessian have eps / t^2, which is about 1 or more
 function test_split_near_boundary(T::Type{<:Real}, t::Real)
     n = 8
     α = T.(1:n) / 36
@@ -566,7 +566,8 @@ function test_split_near_boundary(T::Type{<:Real}, t::Real)
             mat = Symmetric(Matrix(oracle(cone_big)))
             terms = Diagonal(big.(E)) + big.(u_term) * u_term' - big.(v_term) * v_term'
             L = cholesky(mat).L
-            @test norm(L \ (terms - mat) / L') < 10 * length(point) * eps(T) / t
+            @test norm(L \ (terms - mat) / L') < 20 * eps(T) / t
+            @test sum(big.(v_term) .^ 2 ./ big.(E)) < 1
         end
     end
 
@@ -577,6 +578,34 @@ function test_split_near_boundary(T::Type{<:Real}, t::Real)
     @test load_feas(cone, [-inv(eps(T)); ones(T, 6)])
     Cones.grad(cone)
     test_split_hess(cone, 1000 * eps(T))
+    return
+end
+
+# the same for long vectors with one large entry, where the errors of an ordinary sum add up. The
+# point x and the gradient g of the barrier have x' * H * x = g' * inv(H) * g = 2
+function test_split_long_sums(T::Type{<:Real})
+    t = sqrt(sqrt(eps(T)))^3 # about 1e-12 for Float64
+    w = vcat(T(1.2), fill(T(1.2) * sqrt(eps(T)), 10_000))
+    w2 = sum(abs2, big.(w))
+    for (C, point) in (
+        (Cones.EpiNormEucl, [(1 + t) * sqrt(w2); w]),
+        (Cones.EpiPerSquare, [1.2; (1 + t) * w2 / 2.4; w]),
+    )
+        (cone, cone_big) = (C{T}(length(point)), C{BigFloat}(length(point)))
+        point = T.(point)
+        for (c, x) in ((cone, point), (cone_big, big.(point)))
+            Cones.setup_data!(c)
+            @test load_feas(c, x)
+            Cones.grad(c)
+        end
+        terms = [zeros(T, length(point)) for _ in 1:3]
+        for (use_inv, x) in ((false, big.(point)), (true, Cones.grad(cone_big)))
+            Cones.split_hess!(terms..., cone, use_inv)
+            (E, u, v) = (big.(term) for term in terms)
+            @test sum(v .^ 2 ./ E) < 1
+            @test sum(E .* x .^ 2) + dot(u, x)^2 - dot(v, x)^2 ≈ 2 rtol = 20 * eps(T) / t
+        end
+    end
     return
 end
 

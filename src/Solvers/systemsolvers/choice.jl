@@ -69,7 +69,7 @@ end
 # block of each cone, with its added rows if it is split. If the block is full, the sum is at least
 # 1² + 2² + ... + d²
 function min_factor_ops(model::Models.Model)
-    (; n, p, q, A, G, cones) = model
+    (; n, p, A, G, cones) = model
     cone_dims = map(cone -> Cones.dimension(cone) + 2 * is_split(cone), cones)
     num_cone_nz = map(cones) do cone
         is_split(cone) && return 3.0 * Cones.dimension(cone) + 2

@@ -142,7 +142,6 @@ function hess_terms!(
     x2::AbstractVector,
     cone::HypoGeoMean,
 )
-    @assert cone.grad_updated
     @views @. x2[2:end] = cone.di / cone.point[2:end]
     s1 = inv(1 + cone.η)
     return mean_hess_terms!(E, x1, x2, cone, s1, cone.di * s1)

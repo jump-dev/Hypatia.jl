@@ -307,8 +307,10 @@ function load(solver::Sparse{T}, system::BlockSystem{T}) where {T <: Real}
         push!.(triplets, (system.tau_entry..., one(T)))
     end
     lhs = solver.lhs = sparse(triplets..., dim, dim)
-    solver.rhs = zeros(T, dim)
-    solver.sol = zeros(T, dim)
+    # without added rows, the solves use the vectors of the system
+    work_dim = (num_split == 0 ? 0 : dim)
+    solver.rhs = zeros(T, work_dim)
+    solver.sol = zeros(T, work_dim)
 
     if !isnothing(system.tau_entry)
         (row, col) = system.tau_entry

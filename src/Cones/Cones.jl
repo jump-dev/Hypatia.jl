@@ -562,9 +562,9 @@ has_hess_terms(::Cone) = false
 function hess_terms! end
 
 # set E, u and v so that Diagonal(E) + u * u' - v * v' is H or inv(H), and
-# Diagonal(E) - v * v' is positive definite. In the inner product of inv(Diagonal(E)), H has the
+# Diagonal(E) - v * v' is positive definite. With D = Diagonal(E), D^(-1/2) * H * D^(-1/2) has the
 # eigenvalues l1 >= 1 >= l2 > 0 besides 1, and the terms are the parts for l1 and l2. Near the
-# boundary of the cone l2 is tiny, so it is found from the determinant l1 * l2 of H / Diagonal(E)
+# boundary of the cone l2 is tiny, so it is found from the determinant l1 * l2 of this matrix
 function split_hess!(
     E::AbstractVector{T},
     u::AbstractVector{T},

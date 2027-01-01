@@ -2526,6 +2526,11 @@ end
                     mat[rest, rest] -= mat[rest, j] * mat[j, rest]' / mat[j, j]
                 end
             end
+
+            # without these cones, the block solver loaded again needs no larger vectors
+            filter!(block -> !Solvers.is_split(block.cone), system.cone_blocks)
+            Solvers.load(block_solver, system)
+            @test isempty(block_solver.rhs) && isempty(block_solver.sol)
         end
     end
 

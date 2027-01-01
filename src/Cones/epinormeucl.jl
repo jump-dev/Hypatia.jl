@@ -128,7 +128,7 @@ function hess_terms!(
     x1 .= 0
     x1[1] = sqrt(E[1])
     x2[1] = 0
-    w2 = sum(abs2, w; init = zero(T))
+    w2 = _add2_sum(abs2, zero(T), w)
     @views A = norm_hess_terms!(x2[2:end], w, abs2(u), w2, 2 * cone.dist, one(T))
     return (A..., one(T))
 end
