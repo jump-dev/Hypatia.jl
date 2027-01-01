@@ -24,7 +24,7 @@ include(joinpath(@__DIR__, "nativesets.jl"))
 options = (verbose = false,)
 
 @testset "HSL cache tests" begin
-    @testset "cache setup: $cache_type" for cache_type in [HSLSymCache] # TODO wrap and test a HSLNonSymCache
+    @testset "cache setup: $cache_type" for cache_type in [HSLSymCache]
         @test cache_type{Float32}().analyzed == false
         @test cache_type{Float64}().analyzed == false
         @test_throws Exception cache_type{BigFloat}()

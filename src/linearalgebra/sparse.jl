@@ -13,15 +13,9 @@ import SparseArrays
 import SparseArrays.SparseMatrixCSC
 const SparseArraysInt = typeof(Sys.WORD_SIZE)
 
-#=
-nonsymmetric
-=#
-
-abstract type SparseNonSymCache{T <: Real} end
-
 abstract type SparseSymCache{T <: Real} end
 
-# helper for symmetric solvers that need nonzero diagonal
+# helper for factorizations that need nonzero diagonal
 diag_min(::SparseSymCache{T}) where {T} = zero(T)
 
 # CHOLMOD needs nonzero diagonal
@@ -30,7 +24,7 @@ diag_min(::SparseSymCache{Float64}) = sqrt(eps())
 # sparse cache interface, also implemented by the HSL and Pardiso extensions
 function int_type end
 function update_fact end # returns whether the factorization succeeded
-function fact_ops end # only for the default symmetric cache
+function fact_ops end # only for the default cache
 function inv_prod end
 function free_memory end
 
@@ -41,55 +35,6 @@ update_fact(cache::SparseSymCache, A, x, y, u) = update_fact(cache, A)
 reset_shift(::SparseSymCache) = nothing
 
 @static if USE_GPL_LIBS
-    # only works with Float64
-    mutable struct UMFPACKNonSymCache{Float64} <: SparseNonSymCache{Float64}
-        analyzed::Bool
-        umfpack::SparseArrays.UMFPACK.UmfpackLU
-        function UMFPACKNonSymCache{Float64}()
-            cache = new{Float64}()
-            cache.analyzed = false
-            return cache
-        end
-    end
-
-    int_type(::UMFPACKNonSymCache) = SparseArraysInt
-
-    function update_fact(
-        cache::UMFPACKNonSymCache{Float64},
-        A::SparseMatrixCSC{Float64, SparseArraysInt},
-    )
-        if !cache.analyzed
-            cache.umfpack = lu(A, check = false) # symbolic and numeric factorization
-            cache.analyzed = true
-        else
-            lu!(cache.umfpack, A, check = false)
-        end
-
-        if !issuccess(cache.umfpack)
-            # shift the diagonal, which can add entries, so the next A is analyzed again
-            cache.umfpack = lu(A + sqrt(eps()) * I, check = false)
-            cache.analyzed = false
-        end
-        return issuccess(cache.umfpack)
-    end
-
-    function inv_prod(
-        cache::UMFPACKNonSymCache{Float64},
-        x::Vector{Float64},
-        A::SparseMatrixCSC{Float64, SparseArraysInt},
-        b::Vector{Float64},
-    )
-        ldiv!(x, cache.umfpack, b) # does not repeat symbolic or numeric factorization
-        return x
-    end
-
-    # default to UMFPACK
-    SparseNonSymCache{Float64}() = UMFPACKNonSymCache{Float64}()
-
-    #=
-symmetric
-=#
-
     #=
     CHOLMOD does not pivot, which is safe for a quasidefinite matrix. Here its positive definite
     block has the shift of x and the diagonal 1 of the rows u, and its negative definite block has
@@ -217,17 +162,11 @@ symmetric
     # default to CHOLMOD
     SparseSymCache{Float64}() = CHOLMODSymCache{Float64}()
 
-    #=
-helpers
-=#
-
-    const SuiteSparseCache = Union{UMFPACKNonSymCache{Float64}, CHOLMODSymCache{Float64}}
-
-    free_memory(::SuiteSparseCache) = nothing
+    free_memory(::CHOLMODSymCache) = nothing
 
     # a factorization has pointers to memory that is freed with it, so a copy of the cache gets its own
     # factorization when it needs one
-    function Base.deepcopy_internal(cache::SuiteSparseCache, copies::IdDict)
+    function Base.deepcopy_internal(cache::CHOLMODSymCache, copies::IdDict)
         return get!(() -> typeof(cache)(), copies, cache)
     end
 end # @static if USE_GPL_LIBS

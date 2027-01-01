@@ -19,7 +19,6 @@ import IterativeSolvers
 import Base.convert
 import Hypatia.Cones
 import Hypatia.Models
-import Hypatia.SparseNonSymCache
 import Hypatia.USE_GPL_LIBS
 import Hypatia.SparseSymCache
 import Hypatia.fact_ops
@@ -29,7 +28,6 @@ import Hypatia.inv_prod
 import Hypatia.free_memory
 import Hypatia.reset_shift
 import Hypatia.int_type
-import Hypatia.nonsymm_fact_copy!
 import Hypatia.symm_fact_copy!
 import Hypatia.posdef_fact_copy!
 import Hypatia.outer_prod!
@@ -617,8 +615,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
     solver.y_residual = zero(model.b)
     solver.z_residual = zero(model.h)
 
-    # setup_modified only updates these system solvers, which just need set_point_sub_rhs
-    # TODO support the others
+    # setup_modified only updates our system solvers, which just need set_point_sub_rhs
     (; syssolver, reduce) = solver.config
     can_update = syssolver isa Union{QRCholSystemSolver{T}, SymIndefSystemSolver{T}}
     # nor does it look for a contradiction in the removed equalities, which depends on b or c

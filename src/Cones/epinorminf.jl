@@ -540,14 +540,6 @@ function alloc_hess!(cone::EpiNormInf{T, Complex{T}}) where {T <: Real}
     return
 end
 
-function hess_nz_idxs_col(cone::EpiNormInf{<:Real, <:Real}, j::Int)
-    return (j == 1 ? (1:(cone.dim)) : [1, j])
-end
-
-function hess_nz_idxs_col(cone::EpiNormInf{<:Real, <:Complex}, j::Int)
-    return (j == 1 ? (1:(cone.dim)) : (iseven(j) ? [1, j, j + 1] : [1, j - 1, j]))
-end
-
 function hess_nz_idxs_col_tril(cone::EpiNormInf{<:Real, <:Real}, j::Int)
     return (j == 1 ? (1:(cone.dim)) : [j])
 end

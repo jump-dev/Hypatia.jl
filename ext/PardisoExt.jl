@@ -17,18 +17,6 @@ import Pardiso
 import Hypatia
 import SparseArrays.SparseMatrixCSC
 
-mutable struct PardisoNonSymCache <: Hypatia.SparseNonSymCache{Float64}
-    analyzed::Bool
-    pardiso::Pardiso.MKLPardisoSolver
-    function PardisoNonSymCache()
-        cache = new()
-        cache.analyzed = false
-        cache.pardiso = Pardiso.MKLPardisoSolver()
-        Pardiso.set_matrixtype!(cache.pardiso, Pardiso.REAL_NONSYM)
-        return cache
-    end
-end
-
 mutable struct PardisoSymCache <: Hypatia.SparseSymCache{Float64}
     analyzed::Bool
     pardiso::Pardiso.MKLPardisoSolver
@@ -41,11 +29,9 @@ mutable struct PardisoSymCache <: Hypatia.SparseSymCache{Float64}
     end
 end
 
-const PardisoSparseCache = Union{PardisoSymCache, PardisoNonSymCache}
+Hypatia.int_type(::PardisoSymCache) = Int32
 
-Hypatia.int_type(::PardisoSparseCache) = Int32
-
-function Hypatia.update_fact(cache::PardisoSparseCache, A::SparseMatrixCSC{Float64, Int32})
+function Hypatia.update_fact(cache::PardisoSymCache, A::SparseMatrixCSC{Float64, Int32})
     # NaN from the Hessian of a cone that cannot be factorized
     all(isfinite, A.nzval) || return false
 
@@ -66,7 +52,7 @@ function Hypatia.update_fact(cache::PardisoSparseCache, A::SparseMatrixCSC{Float
 end
 
 function Hypatia.inv_prod(
-    cache::PardisoSparseCache,
+    cache::PardisoSymCache,
     x::Vector{Float64},
     A::SparseMatrixCSC{Float64, Int32},
     b::Vector{Float64},
@@ -79,7 +65,7 @@ function Hypatia.inv_prod(
     return x
 end
 
-function Hypatia.free_memory(cache::PardisoSparseCache)
+function Hypatia.free_memory(cache::PardisoSymCache)
     Pardiso.set_phase!(cache.pardiso, Pardiso.RELEASE_ALL)
     Pardiso.pardiso(cache.pardiso)
     cache.analyzed = false

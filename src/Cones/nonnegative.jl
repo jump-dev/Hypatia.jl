@@ -116,9 +116,7 @@ function dder3(cone::Nonnegative, dir::AbstractVector)
     return cone.dder3
 end
 
-hess_nz_idxs_col(cone::Nonnegative, j::Int) = [j]
 hess_nz_idxs_col_tril(cone::Nonnegative, j::Int) = [j]
-inv_hess_nz_idxs_col(cone::Nonnegative, j::Int) = [j]
 inv_hess_nz_idxs_col_tril(cone::Nonnegative, j::Int) = [j]
 
 # nonnegative is not primitive, so sum and max proximity measures differ

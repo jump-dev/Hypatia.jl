@@ -545,10 +545,8 @@ function update_inv_hess_from_prod(cone::Cone{T}) where {T <: Real}
     return cone.inv_hess
 end
 
-# row indices of nonzero elements in column j of the Hessian and inverse
-hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
+# row indices of nonzero elements in column j of the lower triangle of the Hessian and inverse
 hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
-inv_hess_nz_idxs_col(cone::Cone, j::Int) = 1:dimension(cone)
 inv_hess_nz_idxs_col_tril(cone::Cone, j::Int) = j:dimension(cone)
 
 # whether the cone has a method of hess_terms!. HypoPerLog could also have one, but with it the
