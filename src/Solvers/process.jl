@@ -285,8 +285,11 @@ function variable_sizes(
     return (xs[1:n], xs[(n + 1):end], yz[G_idxs])
 end
 
-# rescale the rows and columns of the conic data to get an equivalent conic problem, and choose
-# tau of the initial point, both from estimates of the sizes of the unknowns
+# the quotient of the scales is the size of the terms of an equation with entry v[i]
+rescale_vector(v, scale, data_scale) = v ./ (scale ./ data_scale)
+
+# rescale the rows and columns of the conic data, and c, b and h by a common factor, to get an
+# equivalent conic problem, from estimates of the sizes of the unknowns
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
     (A, G) = (solver.model.A, solver.model.G)
@@ -304,55 +307,66 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
     R = promote_type(T, float(eltype(A)), float(eltype(G)))
     (x, s, z) = variable_sizes(model, A, G, R(max_change))
 
-    # mu is the geometric mean of the products of the sizes of s and z, over the cones in the
-    # dual equations. Its weights are the barrier parameters, divided equally between the rows
+    # geometric means over the cones in the dual equations, which have a size of z. The weights are
+    # the barrier parameters, divided equally between the rows of a cone
     nus = zeros(R, model.q)
     for (cone, idxs) in zip(model.cones, model.cone_idxs)
         nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
     end
     ks = findall(>(0), z)
-    log_mu = dot(nus[ks], log.(s[ks]) + log.(z[ks])) / max(sum(nus[ks]), one(R))
-    tau = exp(-log_mu / 2)
-    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free,
-    # and we make mu one. If both are free, they change evenly
+    sum_nus = max(sum(nus[ks]), one(R))
+    (s_mean, z_mean) = map(v -> exp(dot(nus[ks], log.(v[ks])) / sum_nus), (s, z))
+
+    # without c, or without b and h, the data do not fix a common factor of the sizes of (y, z) or
+    # (x, s). It only changes data_scale, so the unit of an objective that is zero, and we choose
+    # equal means of s and z. If the data fix neither, both change evenly to make mu one
+    (s_factor, z_factor) = (one(R), one(R))
     (no_c, no_bh) = (iszero(c), iszero(b) && iszero(h))
-    if no_c || no_bh
-        factor = (no_c && no_bh ? tau : tau^2)
-        no_c && (z .*= factor)
-        no_bh && foreach(v -> v .*= factor, (x, s))
-        tau = one(R)
+    if no_c && no_bh
+        s_factor = z_factor = inv(sqrt(s_mean) * sqrt(z_mean))
+    elseif no_c
+        z_factor = s_mean / z_mean
+    elseif no_bh
+        s_factor = z_mean / s_mean
     end
+    foreach(v -> v .*= s_factor, (x, s))
+    z .*= z_factor
+
+    # the start is the central point with mu = 1. So we multiply c, b and h by the number for which
+    # mu, the mean of s times that of z, is one. It multiplies the solutions too
+    data_scale = inv(sqrt(s_mean * s_factor) * sqrt(z_mean * z_factor))
 
     to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
-    # a cone in no dual equation gets mu / s as the size of z, and sqrt(s / (mu / s)) = s * tau
-    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * tau))
-    # the scales of x and y mainly matter for rounding errors. With x in units of its size times
-    # tau, the largest entry of each row of A becomes one. The factor tau is there since it is in
-    # h_scale too, which is about s * tau. Then the largest entry of each column of [A; G] becomes
+    # a cone in no dual equation gets mu / s as the size of z, and then sqrt(s / z) is s / sqrt(mu)
+    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * data_scale))
+    # the scales of x and y mainly matter for rounding errors. With x in units of its size, the
+    # largest entry of each row of A becomes one, and with the factor data_scale, which b has too,
+    # so does about the largest part of b. Then the largest entry of each column of [A; G] becomes
     # one
-    b_scale = to_scale.(tau * max_abs(A * Diagonal(x), 2, zero(R)))
+    b_scale = to_scale.(data_scale * max_abs(A * Diagonal(x), 2, zero(R)))
     # multiply by inverses, since a division by a Diagonal is an error if a scale is zero in T
     (new_A, new_G) = (Diagonal(inv.(b_scale)) * A, Diagonal(inv.(h_scale)) * G)
     c_scale = to_scale.(max.(max_abs(new_A, 1, zero(R)), max_abs(new_G, 1, zero(R))))
     rmul!(new_A, Diagonal(inv.(c_scale)))
     rmul!(new_G, Diagonal(inv.(c_scale)))
-    (new_c, new_b, new_h) = (c ./ c_scale, b ./ b_scale, h ./ h_scale)
+    data_scale = T(data_scale)
+    new_c = rescale_vector(c, c_scale, data_scale)
+    new_b = rescale_vector(b, b_scale, data_scale)
+    new_h = rescale_vector(h, h_scale, data_scale)
 
-    # keep the data unchanged if a number in the setup of the initial point would be not finite,
-    # or if an entry would be not finite, or zero where the data are not
-    tau = T(tau)
-    starts = (tau, inv(tau), tau * new_c, tau * new_b, tau * new_h)
+    # keep the data unchanged if the factor of the objective or its inverse would be not finite, or
+    # if an entry would be zero where the data are not, or its square not finite. The square is
+    # a margin for the initial point, which solves linear systems with A and G
     entries(M) = (M isa SparseMatrixCSC ? nonzeros(M) : M)
-    is_kept((old, new)) = isfinite(T(new)) && (iszero(T(old)) || !iszero(T(new)))
+    is_kept((old, new)) = isfinite(T(new)^2) && (iszero(T(old)) || !iszero(T(new)))
     all_kept(old, new) = all(is_kept, zip(entries(old), entries(new)))
     new_data = (new_c, new_b, new_h, new_A, new_G)
-    is_valid =
-        all(v -> all(isfinite, v), starts) && all(all_kept.((c, b, h, A, G), new_data))
+    is_valid = (0 < inv(data_scale^2) < Inf) && all(all_kept.((c, b, h, A, G), new_data))
     is_valid || return false
 
     (model.c, model.b, model.h, model.A, model.G) = new_data
     (solver.c_scale, solver.b_scale, solver.h_scale) = (c_scale, b_scale, h_scale)
-    solver.init_tau = tau
+    solver.data_scale = data_scale
     return true
 end
 
@@ -425,15 +439,14 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
 end
 
 # update data for b, c, h from dual equality preprocessing/reduction
-# and return initial x as least squares solution to Ax = b tau, Gx = h tau - s
+# and return initial x as least squares solution to Ax = b, Gx = h - s
 function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     model = solver.model
 
     model.c = model.c[solver.x_keep_idxs]
     iszero(model.n) && return zeros(T, 0)
 
-    tau = solver.init_tau
-    rhs_x = vcat(tau * model.b, tau * model.h - init_s)
+    rhs_x = vcat(model.b, model.h - init_s)
 
     if solver.init_use_indirect ||
        !isa(model.A, AbstractMatrix) ||
@@ -528,7 +541,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 end
 
 # update data for b, c, h from primal equality preprocessing/reduction
-# and return initial y as least squares solution to A'y = -c tau - G'z
+# and return initial y as least squares solution to A'y = -c - G'z
 function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real}
     model = solver.model
     isempty(model.b) && return zeros(T, 0) # model.p may already be zero
@@ -537,7 +550,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
-        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -solver.init_tau)
+        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
         if solver.init_use_indirect
             # use indirect method TODO pick lsqr or lsmr
             return IterativeSolvers.lsqr(model.A', rhs_y)
@@ -557,7 +570,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     @views copyto!(Rpib0, model.b[solver.y_keep_idxs])
     ldiv!(solver.Ap_fact.R', Rpib0)
     # offset = offset0 + cQ1 * (R' \ b0)
-    model.obj_offset += dot(cQ1, Rpib0)
+    model.obj_offset += dot(cQ1, Rpib0) / solver.data_scale^2
 
     model.b = zeros(T, 0)
 
@@ -641,10 +654,11 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     is_unproved && undo_preprocessing(solver, true)
     (; c, b, h) = full_model
     offset = (solver.status in certificate_statuses ? zero(T) : full_model.obj_offset)
-    primal_obj = dot(c, result.x) + offset
-    dual_obj = -dot(b, result.y) - dot(h, result.z) + offset
+    primal_obj = dot(c, result.x) / solver.data_scale^2 + offset
+    dual_obj = (-dot(b, result.y) - dot(h, result.z)) / solver.data_scale^2 + offset
 
     if solver.used_rescaling
+        result.vec ./= solver.data_scale
         result.s .*= solver.h_scale
         result.z ./= solver.h_scale
         result.y ./= solver.b_scale
