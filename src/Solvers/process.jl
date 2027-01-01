@@ -177,60 +177,43 @@ function is_zero_nearby(
     end
 end
 
-# call f(i, j, a) for the entries a of [A; G], except zeros that a SparseMatrixCSC does not store
-function foreach_entry(f::F, A::AbstractMatrix, G::AbstractMatrix) where {F}
-    foreach_entry(f, A, 0)
-    return foreach_entry(f, G, size(A, 1))
-end
-
-function foreach_entry(f::F, M::AbstractMatrix, offset::Int) where {F}
-    for j in axes(M, 2), i in axes(M, 1)
-        f(offset + i, j, M[i, j])
-    end
-end
-
-function foreach_entry(f::F, M::SparseMatrixCSC, offset::Int) where {F}
-    (rows, vals) = (rowvals(M), nonzeros(M))
-    for j in axes(M, 2), k in nzrange(M, j)
-        f(offset + rows[k], j, vals[k])
-    end
-end
-
 # Estimate the sizes of the unknowns of linear equations. Each equation has up to three parts:
 # for A x = b and G x + s = h, the terms with x, the term with s, and the right side, and for
 # A'y + G'z = -c, the terms with y, the terms with z, and the right side. The parts of an
 # equation should be equally large, and so should the terms of a part.
 #
-# foreach_term(f) calls f(i, part, j, a) for each term in equation i, where a >= 0 is the
-# absolute value of the coefficient of unknown j. The last unknown is the factor of the right
-# sides. Each part has weight 1, which its nonzero terms share equally. We find u and v for which
-# the sums of u[i] a v[j] over each equation and over each unknown are the sums of the weights w.
-# They exist and the products u[i] a v[j] are unique, since u and v minimize the sum of
-# u[i] a v[j] - w log(u[i] v[j]), which is convex in log(u[i] v[j]) and tends to infinity with
-# its absolute value.
+# Let M have the absolute values of the coefficients, and of the right sides in one more column.
+# Each part has weight 1, which its nonzero terms share equally. We find u and v for which the
+# row and column sums of u[i] M[i, j] v[j] are those of the weights w[i, j]. They exist and the
+# matrix is unique, since u and v minimize the sum, over the nonzeros of M, of
+# u[i] M[i, j] v[j] - w[i, j] log(u[i] v[j]). Each summand is strictly convex in log(u[i] v[j])
+# and tends to infinity with its absolute value, since w[i, j] > 0.
 #
-# The sizes are v divided by its last entry. They change exactly as the units of the unknowns do,
-# if the equations connect the unknowns with a nonzero right side. We alternate between u and v
-# until no size changes by more than 10%. An unknown in no equation has size 0
-function find_sizes(foreach_term, num_eqs::Int, num_unknowns::Int, T::Type{<:Real})
-    nums = zeros(T, num_eqs, 3)
-    foreach_term((i, part, j, a) -> nums[i, part] += !iszero(a))
-    u_sums = vec(sum(sign, nums; dims = 2))
-    v_sums = zeros(T, num_unknowns)
-    foreach_term((i, part, j, a) -> iszero(a) || (v_sums[j] += inv(nums[i, part])))
-
+# The sizes are v divided by its entry for the right side. They change exactly as the units of
+# the unknowns do, if the equations connect the unknowns with a nonzero right side. We alternate
+# between u and v until no size changes by more than the factor max_change, at most 100 times.
+# An unknown in no equation has size 0.
+#
+# mul_M!(u, v) and adj_M!(v, u) are products with M and its adjoint without the right side, and
+# u_sums and v_sums are the sums of the weights
+function find_sizes(
+    mul_M!,
+    adj_M!,
+    u_sums::Vector{Int},
+    v_sums::Vector{T},
+    rhs::Vector{T},
+    max_change::T,
+) where {T <: Real}
     ratio(sum, prod) = (prod > 0 ? sum / prod : zero(T))
-    (u, v) = (zeros(T, num_eqs), ones(T, num_unknowns))
+    (u, v, v_prev) = (zero.(rhs), one.(v_sums), zero.(v_sums))
     for _ in 1:100
-        u .= 0
-        foreach_term((i, part, j, a) -> u[i] += a * v[j])
-        u .= ratio.(u_sums, u)
-        v_prev = copy(v)
-        v .= 0
-        foreach_term((i, part, j, a) -> v[j] += a * u[i])
+        mul_M!(u, v)
+        u .= ratio.(u_sums, u .+ rhs)
+        copyto!(v_prev, v)
+        adj_M!(v, u)
         v .= ratio.(v_sums, v)
-        v[end] > 0 && (v ./= v[end])
-        all(@. abs(v - v_prev) <= v_prev / 10) && break
+        iszero(rhs) || (v .*= dot(rhs, u) / count(!iszero, rhs))
+        all(j -> abs(v[j] - v_prev[j]) <= max_change * v_prev[j], eachindex(v)) && break
     end
     return v
 end
@@ -247,85 +230,121 @@ function rescale_data(solver::Solver{T}) where {T <: Real}
 end
 
 # separate method so that A and G have concrete types
-function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
+function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Real}
     model = solver.model
-    (; c, b, h, n, p, q) = model
+    (; n, p, q) = model
     # entries of A and G can have a wider type
     R = promote_type(T, float(eltype(A)), float(eltype(G)))
+    # absolute values of the right sides
+    (abs_bh, abs_c) = (abs.(R[model.b; model.h]), abs.(R.(model.c)))
 
-    # groups of rows of [A; G] with a common scale: each equality, each cone, and each row of a
-    # nonnegative cone. nus has the barrier parameters, and 0 for an equality
-    (groups, nus) = (collect(1:p), zeros(R, p))
-    for cone in model.cones
-        dim = Cones.dimension(cone)
-        is_split = cone isa Cones.Nonnegative
-        append!(groups, length(nus) .+ (is_split ? (1:dim) : fill(1, dim)))
-        append!(nus, is_split ? ones(R, dim) : R[Cones.get_nu(cone)])
+    # the rows of a cone have a common scale, except those of a nonnegative cone. nus has the
+    # barrier parameter of each cone, divided equally between its rows
+    nus = ones(R, q)
+    shared_idxs = UnitRange{Int}[]
+    for (cone, idxs) in zip(model.cones, model.cone_idxs)
+        cone isa Cones.Nonnegative && continue
+        push!(shared_idxs, idxs)
+        nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
     end
-    num_groups = length(nus)
-    rhs = abs.(R[b; h])
+    function sum_shared!(w)
+        foreach(idxs -> w[idxs] .= sum(view(w, idxs)), shared_idxs)
+        return w
+    end
 
-    function foreach_primal_term(f::F) where {F}
-        foreach_entry((i, j, a) -> f(i, 1, j, abs_float(a)), A, G)
-        foreach(i -> f(i, 2, n + groups[i], one(R)), (p + 1):(p + q))
-        return foreach(i -> f(i, 3, n + num_groups + 1, rhs[i]), 1:(p + q))
-    end
-    sizes = find_sizes(foreach_primal_term, p + q, n + num_groups + 1, R)
-    (x, s) = (sizes[1:n], sizes[(n + 1):(end - 1)])
+    # the weights, from ones in place of the nonzeros of A and G
+    num_nonzeros(M, dims) = vec(count(!iszero, M; dims))
+    x_nums = [num_nonzeros(A, 2); num_nonzeros(G, 2)]
+    (y_nums, z_nums) = (num_nonzeros(A, 1), num_nonzeros(G, 1))
+    weights(nums) = inv.(R.(max.(nums, 1)))
+    (A_idxs, G_idxs) = (1:p, (p + 1):(p + q))
+    primal_row_sums = (x_nums .> 0) + (1:(p + q) .> p) + (abs_bh .> 0)
+    dual_row_sums = (y_nums .> 0) + (z_nums .> 0) + (abs_c .> 0)
+    (abs_A, abs_G) = (similar(A, R), similar(G, R))
+    abs_A .= .!iszero.(A)
+    abs_G .= .!iszero.(G)
+    x_sums = abs_A' * weights(x_nums[A_idxs]) + abs_G' * weights(x_nums[G_idxs])
+    primal_col_sums = [x_sums; sum_shared!(ones(R, q))]
+    dual_col_sums = [abs_A * weights(y_nums); sum_shared!(abs_G * weights(z_nums))]
+    abs_A .= abs.(R.(A))
+    abs_G .= abs.(R.(G))
 
-    function foreach_dual_term(f::F) where {F}
-        foreach_entry((i, j, a) -> f(j, (i <= p ? 1 : 2), groups[i], abs_float(a)), A, G)
-        return foreach(j -> f(j, 3, num_groups + 1, R(abs(c[j]))), 1:n)
+    # products for the unknowns [x; s]
+    @views function mul_primal!(u, v)
+        mul!(u[A_idxs], abs_A, v[1:n])
+        mul!(u[G_idxs], abs_G, v[1:n])
+        return u[G_idxs] .+= v[(n + 1):end]
     end
-    yz = find_sizes(foreach_dual_term, n, num_groups + 1, R)[1:(end - 1)]
+    @views function adj_primal!(v, u)
+        mul!(v[1:n], abs_A', u[A_idxs])
+        mul!(v[1:n], abs_G', u[G_idxs], true, true)
+        v[(n + 1):end] .= u[G_idxs]
+        return sum_shared!(v[(n + 1):end])
+    end
+    xs = find_sizes(
+        mul_primal!,
+        adj_primal!,
+        primal_row_sums,
+        primal_col_sums,
+        abs_bh,
+        R(max_change),
+    )
+    (x, s) = (xs[1:n], xs[(n + 1):end])
 
-    # mu is the mean of the product of the sizes of s and z, over the cones in the dual equations
-    ks = findall(@. nus > 0 && yz > 0)
-    mu = exp(dot(nus[ks], log.(s[ks]) + log.(yz[ks])) / max(sum(nus[ks]), one(R)))
-    tau = inv(sqrt(mu))
-    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free, and
-    # we make mu one
-    if iszero(c) || (iszero(b) && iszero(h))
-        foreach(v -> v ./= mu, (iszero(c) ? (yz,) : (x, s)))
-        mu = tau = one(R)
+    # products for the unknowns [y; z]
+    @views function mul_dual!(u, v)
+        mul!(u, abs_A', v[A_idxs])
+        return mul!(u, abs_G', v[G_idxs], true, true)
     end
-    z = @. ifelse(yz > 0, yz, mu / s)
-    h_scale = sqrt.(s ./ z)[groups[(p + 1):end]]
+    @views function adj_dual!(v, u)
+        mul!(v[A_idxs], abs_A, u)
+        mul!(v[G_idxs], abs_G, u)
+        return sum_shared!(v[G_idxs])
+    end
+    yz =
+        find_sizes(mul_dual!, adj_dual!, dual_row_sums, dual_col_sums, abs_c, R(max_change))
+    z = yz[G_idxs]
+
+    # mu is the geometric mean, with the weights nus, of the products of the sizes of s and z,
+    # over the cones in the dual equations
+    ks = findall(>(0), z)
+    log_mu = dot(nus[ks], log.(s[ks]) + log.(z[ks])) / max(sum(nus[ks]), one(R))
+    tau = exp(-log_mu / 2)
+    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free,
+    # and we make mu one. If both are free, they change evenly
+    if iszero(abs_c) || iszero(abs_bh)
+        factor = (iszero(abs_c) && iszero(abs_bh) ? tau : tau^2)
+        iszero(abs_c) && (z .*= factor)
+        iszero(abs_bh) && foreach(v -> v .*= factor, (x, s))
+        tau = one(R)
+    end
+    to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
+    # for a cone in no dual equation, take mu / s as the size of z
+    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * tau))
 
     # the scales of x and y mainly matter for rounding errors. With x in units of its size, the
     # largest entry of each row of A becomes one, and then that of each column of [A; G]
-    or_one(v) = (v > 0 ? v : one(v))
-    row_max = zeros(R, p)
-    foreach_entry((i, j, a) -> row_max[i] = max(row_max[i], abs_float(a) * x[j]), A, 0)
-    b_scale = tau * or_one.(row_max)
-    row_scale = vcat(b_scale, h_scale)
-    col_max = zero(x)
-    foreach_entry(
-        (i, j, a) -> col_max[j] = max(col_max[j], abs_float(a) / row_scale[i]),
-        A,
-        G,
-    )
-    c_scale = or_one.(col_max)
+    rmul!(abs_A, Diagonal(x))
+    b_scale = to_scale.(tau * max_abs(abs_A, 2, zero(R)))
+    # multiply by inverses, since a division by a Diagonal is an error if a scale is zero in T
+    (new_A, new_G) = (Diagonal(inv.(b_scale)) * A, Diagonal(inv.(h_scale)) * G)
+    c_scale = to_scale.(max.(max_abs(new_A, 1, zero(R)), max_abs(new_G, 1, zero(R))))
+    rmul!(new_A, Diagonal(inv.(c_scale)))
+    rmul!(new_G, Diagonal(inv.(c_scale)))
+    (c, b, h) = (model.c, model.b, model.h)
+    old_data = (c, b, h, A, G)
+    new_data = (c ./ c_scale, b ./ b_scale, h ./ h_scale, new_A, new_G)
 
-    # if a scale is zero or not finite in T, keep the data unchanged, since a division by it
-    # could turn entries into zeros, which the check of the data does not find
-    (c_scale, b_scale, h_scale, tau) = (T.(c_scale), T.(b_scale), T.(h_scale), T(tau))
-    all(v -> 0 < v < Inf, Iterators.flatten((c_scale, b_scale, h_scale, tau))) ||
-        return false
+    # keep the data unchanged if tau would be zero or not finite in T, or an entry would be not
+    # finite, or zero where the data are not
+    entries(M) = (M isa SparseMatrixCSC ? nonzeros(M) : M)
+    is_kept((old, new)) = isfinite(T(new)) && (iszero(T(old)) || !iszero(T(new)))
+    all_kept(old, new) = all(is_kept, zip(entries(old), entries(new)))
+    (0 < T(tau) < Inf && all(all_kept.(old_data, new_data))) || return false
+
+    (model.c, model.b, model.h, model.A, model.G) = new_data
     (solver.c_scale, solver.b_scale, solver.h_scale) = (c_scale, b_scale, h_scale)
     solver.init_tau = tau
-
-    c_diag = Diagonal(c_scale)
-    model.c = c_diag \ c
-    model.A = A / c_diag
-    model.G = G / c_diag
-    b_diag = Diagonal(b_scale)
-    model.b = b_diag \ b
-    ldiv!(b_diag, model.A)
-    h_diag = Diagonal(h_scale)
-    model.h = h_diag \ h
-    ldiv!(h_diag, model.G)
-
     return true
 end
 

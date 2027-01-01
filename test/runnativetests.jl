@@ -223,6 +223,7 @@ end
         @test nnz(A_sparse) == count(!iszero, A) + 1
         for (Am, Gm) in ((A_sparse, sparse(G)), (A_sparse, G), (A, sparse(G)))
             solver = rescale(c, Am, b, Gm, h, cones)
+            Am === A || @test nnz(solver.model.A) == nnz(A_sparse)
             @test solver.model.A ≈ old.model.A
             @test solver.model.G ≈ old.model.G
             @test solver.init_tau ≈ old.init_tau
@@ -277,26 +278,97 @@ end
         @test solver.init_tau == 1
     end
 
-    @testset "equality with a small dual variable, $T" for T in all_reals
-        # x[1] = 1 and y[1] is about as small as c[1], but its equality is as important as others
-        c = T[10 * eps(T), -1]
+    @testset "other units give the same iterates, $T" for T in all_reals
+        # the sizes are found accurately here, by the keyword argument max_change
+        function get_scaled(c, A, b, G, h, cones)
+            solver = Solvers.Solver{T}(verbose = false)
+            solver.model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+            @test Solvers.rescale_data(solver, A, G, max_change = 10 * eps(T))
+            return (solver.model, solver.init_tau)
+        end
+        # the iterates for a scaled model from a given tau. If the setup is used again after
+        # modifying c, it keeps tau
+        function get_iterates(model, tau; options...)
+            solver = Solvers.Solver{T}(; verbose = false, rescale = false, options...)
+            Solvers.load(solver, model)
+            solver.iter_limit = 0
+            Solvers.solve(solver)
+            solver.init_tau = tau
+            return map((0, 1, 3)) do iter_limit
+                solver.iter_limit = iter_limit
+                Solvers.modify_c(solver, copy(model.c))
+                Solvers.solve(solver)
+                @test Solvers.get_num_iters(solver) == iter_limit
+                return deepcopy(solver.point)
+            end
+        end
+
+        Random.seed!(1)
+        (n, p, q) = (5, 2, 12)
+        cones = Cone{T}[
+            Cones.Nonnegative{T}(3),
+            Cones.EpiNormEucl{T}(3),
+            Cones.PosSemidefTri{T, T}(6),
+        ]
+        groups = [1, 2, 3, 4, 4, 4, 5, 5, 5, 5, 5, 5]
+        (c, A, b, G, h) =
+            (randn(T, n), randn(T, p, n), randn(T, p), randn(T, q, n), randn(T, q))
+        units(k) = Diagonal(T(8) .^ (2 * rand(T, k) .- 1))
+        (x_unit, y_unit, z_unit) = (units(n), units(p), Diagonal(units(5).diag[groups]))
+        (obj_unit, rhs_unit) = T.((50, 2))
+        d = sqrt(obj_unit * rhs_unit)
+        (model1, tau1) = get_scaled(c, A, b, G, h, cones)
+        (model2, tau2) = get_scaled(
+            obj_unit * x_unit * c,
+            y_unit * A * x_unit,
+            rhs_unit * y_unit * b,
+            z_unit * G * x_unit,
+            rhs_unit * z_unit * h,
+            cones,
+        )
+        tol = cbrt(eps(T))
+        @test model2.A ≈ model1.A rtol = tol
+        @test model2.G ≈ model1.G rtol = tol
+        @test model2.c ≈ d * model1.c rtol = tol
+        @test model2.b ≈ d * model1.b rtol = tol
+        @test model2.h ≈ d * model1.h rtol = tol
+        @test tau2 ≈ tau1 / d rtol = tol
+        for reduce in (false, true)
+            points1 = get_iterates(model1, tau1; reduce)
+            points2 = get_iterates(model2, tau2; reduce)
+            for (point1, point2) in zip(points1, points2)
+                for k in (:x, :y, :z, :s)
+                    @test getfield(point2, k) ≈ getfield(point1, k) rtol = 10 * tol
+                end
+                @test point2.tau[] ≈ point1.tau[] / d rtol = 10 * tol
+                @test point2.kap[] ≈ point1.kap[] * d rtol = 10 * tol
+            end
+        end
+    end
+
+    @testset "equality with a small dual variable, $T" for T in (Float32, Float64)
+        # x[1] = 1 and y[1] is about as small as c[1], but its equality is as important as others.
+        # The size of the other product of s and z is 4, so tau is 1 / 2
+        c = T[10 * eps(T), -4]
         h = T[1]
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
         for reduce in (false, true), is_sparse in (false, true)
             is_sparse && !(Hypatia.USE_GPL_LIBS && T == Float64) && continue
             (A, G) = (T[1 0], T[0 1])
-            model = Hypatia.Models.Model{T}(c, A, T[1], G, h, cones)
-            if is_sparse
-                (model.A, model.G) = (sparse(A), sparse(G))
-            end
-            solver = Solvers.Solver{T}(; verbose = false, reduce)
-            Solvers.load(solver, model)
+            is_sparse && ((A, G) = sparse.((A, G)))
+            solver = Solvers.Solver{T}(;
+                verbose = false,
+                reduce,
+                syssolver = Solvers.QRCholDenseSystemSolver{T}(),
+                use_dense_model = !is_sparse,
+            )
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, T[1], G, h, cones))
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_x(solver) ≈ ones(2) atol = 1e-3
-            # tau is kept with the scales if the setup is used again, and not for another model
             tau = solver.init_tau
-            @test tau != 1
+            @test tau ≈ 0.5 rtol = 0.1
+            # tau is kept with the scales if the setup is used again, and not for another model
             Solvers.modify_h(solver, T[2])
             Solvers.solve(solver)
             @test solver.init_tau == tau
@@ -309,6 +381,54 @@ end
         end
     end
 
+    @testset "rescaling near the limits of the number type" begin
+        T = Float32
+        no_cones = Cone{T}[]
+        for t in T[2.0 ^ 70, 2.0 ^ -80], is_sparse in (false, true)
+            # the scaled c[2] would be t^2 / 2, which is infinite or zero, so nothing is scaled
+            (c, A, b) = (T[0, t], T[1 1; 1 -1], T[t, t])
+            is_sparse && (A = sparse(A))
+            G = zeros(T, 0, 2)
+            solver = Solvers.Solver{T}(; verbose = false, use_dense_model = !is_sparse)
+            solver.model = Hypatia.Models.Model{T}(c, A, b, G, T[], no_cones)
+            solver.init_tau = 1
+            @test !Solvers.rescale_data(solver)
+            @test solver.init_tau == 1
+            @test solver.model.c == c
+            @test solver.model.A == A
+            @test solver.model.b == b
+            Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, T[], no_cones))
+            Solvers.solve(solver)
+            @test !solver.used_rescaling
+            @test Solvers.get_x(solver) ≈ [t, 0]
+        end
+        # the scale t of the cone is the square root of t / (1 / t), which is not finite
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        for t in T[2.0 ^ 80, 2.0 ^ -80]
+            solver = Solvers.Solver{T}(verbose = false)
+            solver.model =
+                Hypatia.Models.Model{T}([inv(t)], zeros(T, 0, 1), T[], T[-1;;], [-t], cones)
+            @test Solvers.rescale_data(solver)
+            @test solver.h_scale ≈ [t]
+            @test solver.c_scale ≈ [inv(t)]
+            @test solver.init_tau ≈ 1
+        end
+        # the scale and tau would be 1e-50, which is zero in T
+        solver = Solvers.Solver{T}(verbose = false)
+        solver.model =
+            Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], [-1e-100;;], T[-1], cones)
+        @test !Solvers.rescale_data(solver)
+        # an integer that is not a Float64
+        T = BigFloat
+        k = 2^53 + 1
+        cones = Cone{T}[Cones.Nonnegative{T}(1)]
+        solver = Solvers.Solver{T}(verbose = false)
+        solver.model =
+            Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], [-k;;], T[-1], cones)
+        @test Solvers.rescale_data(solver)
+        @test solver.c_scale .* solver.h_scale ≈ [k]
+    end
+
     @testset "rescaling with wider entries" begin
         # the square root of an entry beyond floatmax(Float32) is representable
         T = Float32
@@ -316,10 +436,12 @@ end
             solver = Solvers.Solver{T}(verbose = false)
             cones = [Cones.Nonnegative{T}(1)]
             solver.model =
-                Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], G, T[-1], cones)
+                Hypatia.Models.Model{T}(T[0], zeros(T, 0, 1), T[], G, T[0], cones)
             Hypatia.Models.convert_matrices!(solver.model, false)
             @test Solvers.rescale_data(solver)
-            @test solver.c_scale ≈ solver.h_scale ≈ T[1e20]
+            @test solver.c_scale ≈ T[sqrt(2e40)]
+            @test solver.h_scale ≈ T[sqrt(5e39)]
+            @test solver.model.G ≈ [-1;;] rtol = 1e-6
         end
         # the absolute value of typemin(Int32) is not an Int32
         for G in (sparse(fill(typemin(Int32), 1, 1)), fill(typemin(Int32), 1, 1))
