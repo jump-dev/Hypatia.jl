@@ -152,14 +152,14 @@ nothing # hide
 
 For some large models, factorizations take too much time or memory, but products with the constraint matrices are fast.
 `SymIndefIndirectSystemSolver` uses only these products, in a conjugate gradient method, although some cones still factorize matrices of their own size.
-So the matrices can be linear operators, such as a fast Fourier transform, that are never converted to matrices.
+So the matrices can be linear operators, such as a fast Fourier transform, that are never converted to matrices unless `use_dense_model = true`.
 This system solver is never chosen automatically:
 
 - It can be much faster if the products are fast and the method needs few steps, for example to recover a sparse signal from some entries of its transform, or to complete a matrix by minimizing its nuclear norm.
 - It is usually much slower for models that `SymIndefSparseSystemSolver` solves fast, for dense matrices, and for semidefinite models with many constraints.
 - The number of steps usually increases near the solution, so a solve can take very long or stop at the time limit. Looser tolerances such as `1e-4` can help.
 - It does not remove dependent equality constraints, and does not always find a proof if they contradict each other.
-- If `A` or `G` is a linear operator, its entries are not known, so Hypatia does not rescale the model. Choose units in which the rows and columns of `A` and `G` and the vectors `c`, `b` and `h` have largest absolute values near one. Hypatia also cannot test whether a proof of infeasibility only holds because small entries count as zero, so a model with a solution can be reported as infeasible within `tol_infeas`.
+- If `A` or `G` stays a linear operator, its entries are not known, so Hypatia does not rescale the model. Choose units in which the rows and columns of `A` and `G` and the vectors `c`, `b` and `h` have largest absolute values near one. Hypatia also cannot test whether a proof of infeasibility only holds because small entries count as zero, so a model with a solution can be reported as infeasible within `tol_infeas`.
 
 ### Floating point types
 

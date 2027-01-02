@@ -1921,6 +1921,7 @@ end
         for (A, b, G, h, status) in (
             (op(1), T[1], T[-1;;], 0, Solvers.Optimal),
             (op(0), T[1], T[-1;;], 0, Solvers.PrimalInfeasible),
+            (T[1;;], T[1], op(-1), 0, Solvers.Optimal),
             (no_A, no_b, op(-1), -1, Solvers.Optimal),
             (no_A, no_b, op(0), 1, Solvers.DualInfeasible),
         )

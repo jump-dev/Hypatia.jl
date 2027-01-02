@@ -19,7 +19,7 @@ and the system in (x, y) is
 H*x + A'*y = xrhs + G'*zrhs, where H = G'*W*G
 A*x = yrhs
 
-H is positive semidefinite for every cone, so x minimizes the energy
+H is positive semidefinite for every cone, so if the system has a solution, x minimizes the energy
 x'*H*x/2 - (xrhs + G'*zrhs)'*x
 subject to A*x = yrhs. Conjugate gradients do this from a solution of A*x = yrhs with directions in
 the kernel of A. So each residual r of the first equation is projected onto this kernel: LSQR finds
@@ -141,8 +141,8 @@ end
 # update x and y, and their residual r, until r is small enough, the time limit is reached (not
 # checked in LSQR), or rounding errors dominate: the curvature dir'*H*dir or the step is inaccurate,
 # r is below the rounding errors of H*x, or r is not orthogonal to dir after a step along it. These
-# tests do not bound the number of steps. A larger r is no reason to end, since only the energy
-# decreases in every step
+# tests do not bound the number of steps. A larger r is no reason to end, since even with exact
+# projections, only the energy decreases in every step
 function conjugate_gradients!(
     x::Vector{T},
     y::Vector{T},
@@ -192,14 +192,15 @@ function project!(r::Vector{T}, y::Vector{T}, block_solver::Indirect{T}) where {
 end
 
 # rhs - M * v, with the number type of rhs, which can differ from that of an operator M. Adding the
-# terms of the product to rhs instead would have larger rounding errors
+# terms of the product to rhs instead can have larger rounding errors
 function residual(rhs::AbstractVector, M, v::AbstractVector)
     prod = mul!(similar(rhs), M, v)
     return prod .= rhs .- prod
 end
 
-# the smallest v that minimizes norm(M * v - rhs). The tolerance is the default of init_tol_qr,
-# since LSQR must not treat rows or columns that only differ by rounding errors as independent
+# the smallest v that minimizes norm(M * v - rhs). The tolerance is relative to the norm of M and
+# equals the default of init_tol_qr, since LSQR must not treat rows or columns that only differ by
+# rounding errors as independent
 function least_squares(M, rhs::Vector{T}; tol::T = 1000 * eps(T)) where {T <: Real}
     v = zeros(T, size(M, 2))
     iszero(rhs) && return v
