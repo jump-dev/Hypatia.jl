@@ -27,38 +27,24 @@ function Random.randn(::Type{Complex{BigFloat}}, dims::Integer...)
     return Complex{BigFloat}.(randn(ComplexF64, dims...))
 end
 
-# a cone with fixed gradient and inverse Hessian action, to test check_numerics directly
+# a cone with a fixed gradient, to test check_numerics directly
 struct HomogeneityProbe <: Cones.Cone{Float64}
     point::Vector{Float64}
-    vec1::Vector{Float64}
     nu::Int
     grad::Vector{Float64}
-    inv_hess_grad::Vector{Float64}
 end
 
-function HomogeneityProbe(g::Float64, Hg::Float64, x::Float64 = 1.0)
-    return HomogeneityProbe([x], [0.0], 1, [g], [Hg])
-end
+HomogeneityProbe(g::Float64, x::Float64 = 1.0) = HomogeneityProbe([x], 1, [g])
 
 Cones.grad(cone::HomogeneityProbe) = cone.grad
 
-function Cones.inv_hess_prod!(
-    prod::AbstractVecOrMat,
-    ::AbstractVecOrMat,
-    cone::HomogeneityProbe,
-)
-    return copyto!(prod, cone.inv_hess_grad)
-end
-
 # a NaN homogeneity error must fail the check, not pass it
 function test_check_numerics()
-    @test Cones.check_numerics(HomogeneityProbe(-1.0, -1.0), 0.0, 0.0)
-    @test Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 1.0, 1.0)
-    @test !Cones.check_numerics(HomogeneityProbe(-2.0, -1.0), 0.5, 1.0)
-    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -2.0), 1.0, 0.5)
-    @test !Cones.check_numerics(HomogeneityProbe(NaN, -1.0), 1.0, 1.0)
-    @test !Cones.check_numerics(HomogeneityProbe(-1.0, NaN), 1.0, 1.0)
-    @test !Cones.check_numerics(HomogeneityProbe(-1.0, -1.0, NaN), 1.0, 1.0)
+    @test Cones.check_numerics(HomogeneityProbe(-1.0), 0.0)
+    @test Cones.check_numerics(HomogeneityProbe(-2.0), 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-2.0), 0.5)
+    @test !Cones.check_numerics(HomogeneityProbe(NaN), 1.0)
+    @test !Cones.check_numerics(HomogeneityProbe(-1.0, NaN), 1.0)
     return
 end
 
@@ -2191,7 +2177,8 @@ function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
     point = vcat(u0, T.(fill(sqrt(z * (1 - big(1e-12)) / dw), dw)))
     cone = C(α, dw)
     @test maximum(inv_hess_errors(cone, s -> barrier(s, β), point)) < 1e-6
-    @test Cones.check_numerics(cone)
+    g = Cones.grad(cone)
+    @test dot(Cones.inv_hess_prod!(zero(g), g, cone), g) ≈ Cones.get_nu(cone) rtol = 1e-2
     point = vcat(u0, T.(fill(sqrt(z * (1 - big(1e-7)) / dw), dw)))
     @test local_norm_errors(cone, s -> barrier(s, β), point).dder3 < 1e-6
     return
@@ -2257,7 +2244,8 @@ function test_barrier(C::Type{Cones.HypoPowerMean{T}}) where {T}
     u0 = T(exp(sum(β .* log.(big.(w0)))) * (1 - big(1e-12)))
     cone = C(α)
     @test maximum(inv_hess_errors(cone, s -> barrier(s, β), vcat(u0, w0))) < 1e-6
-    @test Cones.check_numerics(cone)
+    g = Cones.grad(cone)
+    @test dot(Cones.inv_hess_prod!(zero(g), g, cone), g) ≈ Cones.get_nu(cone) rtol = 1e-2
     return
 end
 

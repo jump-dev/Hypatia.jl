@@ -2658,7 +2658,9 @@ end
             @test Cones.is_feas(cone)
             @test all(isnan, Cones.inv_hess_prod!(zero(point), Cones.grad(cone), cone))
             @test all(isnan, Cones.inv_hess(cone))
-            @test !Cones.check_numerics(cone)
+            # so the line search accepts no point
+            Cones.load_dual_point(cone, -2 * Cones.grad(cone))
+            @test isnan(Cones.get_proxsqr(cone, one(T), true))
 
             # a solve ends with a status, which depends on the rounding
             (c, A, G) = (T[1], zeros(T, 0, 1), -point[:, :])
@@ -2733,6 +2735,31 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ 0 atol = 1e-6
+        end
+    end
+
+    @testset "centered points near the boundary" begin
+        # minimize x₂ subject to x₁ = x₃ = 1 and x - (1, 0, 1) in the dual of the doubly nonnegative
+        # cone. Near the solution the product with the inverse Hessian is inaccurate along the
+        # gradient, which must not stop the steps, for any rounding of the data
+        for seed in 1:50
+            rng = Random.Xoshiro(seed)
+            round_data(v) = v .* (1 .+ 4 * eps() .* randn(rng, 3))
+            (c, h) = (round_data([0, 1, 0]), round_data([1, 0, 1]))
+            cones = Cone{Float64}[Cones.DoublyNonnegativeTri{Float64}(3, use_dual = true)]
+            model = Hypatia.Models.Model{Float64}(
+                c,
+                [1 0 0; 0 0 1],
+                ones(2),
+                -1.0 * I,
+                h,
+                cones,
+            )
+            solver = Solvers.Solver{Float64}(; verbose = false)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == Solvers.Optimal
+            @test Solvers.get_num_iters(solver) <= 10
         end
     end
 
