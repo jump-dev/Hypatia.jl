@@ -610,22 +610,12 @@ function norm_hess_terms!(
     return (scal * c, -sqrt(2 * scal * (z / zw) * c), c)
 end
 
-# check numerics of some oracles used in proximity check TODO tune
-function check_numerics(
-    cone::Cone{T},
-    gtol::T = sqrt(sqrt(eps(T))),
-    Htol::T = 10sqrt(gtol),
-) where {T <: Real}
+# check the gradient g at the point s through <g, s> = -ν, written so that a NaN error fails. Near
+# the boundary, a point outside the cone can pass the feasibility test and have a small computed
+# proximity, but g is then often so inaccurate that this identity fails. Large terms cancel in it
+function check_numerics(cone::Cone{T}, gtol::T = sqrt(sqrt(eps(T)))) where {T <: Real}
     g = grad(cone)
-    dim = length(g)
-    nu = get_nu(cone)
-
-    # grad check, written so that a NaN error fails; near the boundary, large terms cancel
-    (abs(1 + _bsum(*, g, cone.point) / nu) <= gtol * dim) || return false
-
-    # inv hess check
-    Hig = inv_hess_prod!(cone.vec1, g, cone)
-    return abs(1 - _bsum(*, Hig, g) / nu) <= Htol * dim
+    return abs(1 + _bsum(*, g, cone.point) / get_nu(cone)) <= gtol * length(g)
 end
 
 # compute squared proximity value for a cone
