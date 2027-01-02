@@ -2739,9 +2739,9 @@ end
     end
 
     @testset "centered points near the boundary" begin
-        # minimize x₂ subject to x₁ = x₃ = 1 and x - (1, 0, 1) in the dual of the doubly nonnegative
+        # minimize x₂ subject to x₁ = x₃ = 1 and x + (1, 0, 1) in the dual of the doubly nonnegative
         # cone. Near the solution the product with the inverse Hessian is inaccurate along the
-        # gradient, which must not stop the steps, for any rounding of the data
+        # gradient, which must not stop the steps
         for seed in 1:50
             rng = Random.Xoshiro(seed)
             round_data(v) = v .* (1 .+ 4 * eps() .* randn(rng, 3))

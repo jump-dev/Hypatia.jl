@@ -2179,6 +2179,7 @@ function test_barrier(C::Type{Cones.GeneralizedPower{T}}) where {T}
     @test maximum(inv_hess_errors(cone, s -> barrier(s, β), point)) < 1e-6
     g = Cones.grad(cone)
     @test dot(Cones.inv_hess_prod!(zero(g), g, cone), g) ≈ Cones.get_nu(cone) rtol = 1e-2
+    @test Cones.check_numerics(cone)
     point = vcat(u0, T.(fill(sqrt(z * (1 - big(1e-7)) / dw), dw)))
     @test local_norm_errors(cone, s -> barrier(s, β), point).dder3 < 1e-6
     return
@@ -2246,6 +2247,7 @@ function test_barrier(C::Type{Cones.HypoPowerMean{T}}) where {T}
     @test maximum(inv_hess_errors(cone, s -> barrier(s, β), vcat(u0, w0))) < 1e-6
     g = Cones.grad(cone)
     @test dot(Cones.inv_hess_prod!(zero(g), g, cone), g) ≈ Cones.get_nu(cone) rtol = 1e-2
+    @test Cones.check_numerics(cone)
     return
 end
 
