@@ -22,10 +22,6 @@ default_options = (
     verbose = false,
 )
 
-# instances with relaxed default tolerances. hyporootdettri3 has no strictly feasible point, and the
-# line search can reject good steps close to the solution of doublynonnegativetri1
-inst_relaxed = Dict("hyporootdettri3" => 100, "doublynonnegativetri1" => 10)
-
 all_reals = [Float32, Float64, BigFloat]
 diff_reals = [Float64, BigFloat]
 
@@ -2792,7 +2788,8 @@ end
         println("starting default options tests")
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
         for inst_name in inst_defaults
-            default_tol_relax = get(inst_relaxed, inst_name, nothing)
+            # this instance has no strictly feasible point
+            default_tol_relax = (inst_name == "hyporootdettri3" ? 100 : nothing)
             options = (; default_options..., default_tol_relax)
             test_instance_solver(inst_name, Float64, options)
         end
@@ -3227,8 +3224,7 @@ end
             use_dual_form in (false, true)
 
             syssolver = Solvers.QRCholDenseSystemSolver{T}(; use_dual_form)
-            default_tol_relax = get(inst_relaxed, inst_name, nothing)
-            options = (; default_options..., default_tol_relax, syssolver)
+            options = (; default_options..., syssolver)
             test_instance_solver(inst_name, T, options, "use_dual_form = $use_dual_form")
         end
     end
