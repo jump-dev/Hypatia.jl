@@ -17,7 +17,6 @@ using Hypatia
 ```
 
 Hypatia is an experimental solver and a work in progress, and may not run with older releases of Julia.
-Default options/parameters are not well-tuned, so we encourage you to experiment with these.
 
 ## Usage
 

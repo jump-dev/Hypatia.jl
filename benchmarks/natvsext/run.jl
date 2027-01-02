@@ -51,10 +51,7 @@ hyp_solver = (
         verbose = verbose,
         iter_limit = iter_limit,
         time_limit = optimizer_time_limit,
-        tol_abs_opt = tol_tight,
-        tol_rel_opt = tol_loose,
-        tol_feas = tol_loose,
-        tol_infeas = tol_tight,
+        tol = tol_loose,
         use_dense_model = true,
     ),
 )

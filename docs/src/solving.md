@@ -56,20 +56,38 @@ Every solution or certificate passes the tests for its status on the rescaled mo
 The preprocessing can already find a certificate from contradictory equality constraints, after 0 iterations.
 The iterations do not correct rounding errors in the eliminated constraints, so if the solver stops early or with a near status, the option `reduce = false` can help.
 
-The status `PrimalInfeasible` means that `z` and `y` prove that a model close to the rescaled one is infeasible.
-`DualInfeasible` means that `x` and `s` prove that the dual of a close model is infeasible, so the close model itself is infeasible or unbounded.
-Each entry of `A` and `G` changes by at most the option `tol_feas` times the smaller of the largest absolute values in its row and in its column of `[A; G]`.
-A row or column of zeros does not count, so only the other one limits its entries, and if both are zero, the largest absolute value in `A` and `G` does.
-Up to rounding errors, `c`, `b` and `h` do not change.
-The residuals of the proof must also be at most `tol_infeas` times the absolute value of its objective value.
-The near statuses `NearPrimalInfeasible` and `NearDualInfeasible` allow `near_factor` times as much.
-The given model may have a solution, for example if a small coefficient matters only because `b` or `h` is very large.
-If the solver keeps `A` or `G` as a linear operator, only the residuals relative to the objective value are tested.
+The meaning of each status below is for the rescaled model.
+It holds up to the rounding errors of the computed residuals and objective values, and if `s` and `z` are in their cones, which the solver can only test in the number type that it uses.
+
+The option `tol`, which is `sqrt(eps(T))` by default and so `1.5e-8` for `Float64`, is the accuracy of a solution. It must be between 0 and 1.
+The status `Optimal` means that the solution is feasible for a close model, and that both objective values are close to the optimal value of that model:
+
+- Each entry of `c`, `b` and `h` changes by at most `tol` times the sum of one and the largest absolute value in that vector.
+- The difference between the objective values and the optimal value is at most `tol` times the smaller absolute value of the two objective values, or `tol` if that is less than one. These are the objective values of the given model, not of the rescaled one, but without the constant term of the objective. So if the constant nearly cancels the rest of the objective, the objective value can be much less accurate relative to its own size.
+
+If the absolute values of the objective are smaller than one, `tol` is an absolute accuracy.
+For example, if `2^-30 x` is minimized subject to `x >= 1`, the solution `x = 2` is accurate enough with the default `tol` for `Float64`.
+To make the accuracy relative, multiply the objective by a factor that makes its absolute values about one. Once they are above one, a larger factor does not tighten the relative gap that is allowed.
+
+`NearOptimal` means the same with `sqrt(tol)` instead of `tol`, which is half of the digits.
+The solver only tests whether `NearOptimal` or another near status holds if it stops because of slow progress, a limit, or a numerical failure.
+
+The status `PrimalInfeasible` means that `z` and `y` prove two statements:
+
+- The rescaled model has no solution `x` for which the sum of the absolute values is less than `eps(T)^(-3/4)`, which is `5.5e11` for `Float64`. So it may have larger solutions, and then the status is still `PrimalInfeasible`.
+- A close model is infeasible. Each entry of `A` and `G` changes by at most `tol` times the smaller of the largest absolute values in its row and in its column of `[A; G]`. A row or column of zeros does not count, so only the other one limits its entries, and if both are zero, the largest absolute value in `A` and `G` does.
+
+`DualInfeasible` means that `x` and `s` prove the same for the dual solutions `y` and `z`, so the close model itself is infeasible or unbounded.
+The size does not depend on `tol`.
+It is chosen because for larger solutions, the rounding errors of the constraints can exceed even what `NearOptimal` allows with the default `tol`.
+For the near statuses `NearPrimalInfeasible` and `NearDualInfeasible`, the size is only `eps(T)^(-1/2)`, or `6.7e7` for `Float64`.
+A model has such large solutions, for example, if a small coefficient matters because `b` or `h` is very large. Then choose other units, or a number type with more digits.
+If the solver keeps `A` or `G` as a linear operator, the second statement is not tested.
 
 The status `PrimalIllPosed` means that `z` and `y` prove that a model close to the rescaled one has no strictly feasible point.
-Up to rounding errors in the data, each entry of `G` changes by at most the option `tol_illposed` times the largest absolute value in its row, so zero rows stay zero, and each entry of `h` by at most `tol_illposed` times the larger of that and its own absolute value.
+Up to rounding errors in the data, each entry of `G` changes by at most `eps(T)^(3/4)`, or `1.8e-12` for `Float64`, times the largest absolute value in its row, so zero rows stay zero, and each entry of `h` by at most this value times the larger of that and its own absolute value.
 `DualIllPosed` means the same for the dual of a close model, with the proof `x` and `s`: `A` and `G` change relative to the largest absolute values in the columns of `[A; G]`, and each entry of `c` relative to the larger of that and its own absolute value.
-The near statuses `NearPrimalIllPosed` and `NearDualIllPosed` allow `near_factor` times as much.
+For the near statuses `NearPrimalIllPosed` and `NearDualIllPosed`, this value is `sqrt(eps(T))`.
 The close model may have no optimal solution, or different primal and dual optimal values, although the given model may have a solution.
 The result is this proof, with the rescaling and preprocessing undone, and not a solution, as for an infeasible model.
 If the data are near the limits of the number type, undoing the rescaling can round entries of the proof, even all of them, to zero.
@@ -125,11 +143,11 @@ value.(x)
 
 ### Options
 
-The options of the solver, such as its tolerances and limits, are listed under [`Solvers.Solver`](@ref).
-They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and all except `default_tol_power` and `default_tol_relax` can also be set on a JuMP model, for the next solve:
+The options of the solver, such as its tolerance and limits, are listed under [`Solvers.Solver`](@ref).
+They are keyword arguments of `Hypatia.Optimizer`, like `verbose` above, and can also be set on a JuMP model, for the next solve:
 
 ```@example jump
-set_attribute(model, "tol_feas", 1e-9)
+set_attribute(model, "tol", 1e-9)
 set_attribute(model, "iter_limit", 200)
 nothing # hide
 ```
@@ -157,9 +175,9 @@ This system solver is never chosen automatically:
 
 - It can be much faster if the products are fast and the method needs few steps, for example to recover a sparse signal from some entries of its transform, or to complete a matrix by minimizing its nuclear norm.
 - It is usually much slower for models that `SymIndefSparseSystemSolver` solves fast, for dense matrices, and for semidefinite models with many constraints.
-- The number of steps usually increases near the solution, so a solve can take very long or stop at the time limit. Looser tolerances such as `1e-4` can help.
+- The number of steps usually increases near the solution, so a solve can take very long or stop at the time limit. A looser `tol` such as `1e-4` can help.
 - It does not remove dependent equality constraints, and does not always find a proof if they contradict each other.
-- If `A` or `G` stays a linear operator, its entries are not known, so Hypatia does not rescale the model. Choose units in which the rows and columns of `A` and `G` and the vectors `c`, `b` and `h` have largest absolute values near one. Hypatia also cannot test whether a proof of infeasibility only holds because small entries count as zero, so a model with a solution can be reported as infeasible within `tol_infeas`.
+- If `A` or `G` stays a linear operator, its entries are not known, so Hypatia does not rescale the model. Choose units in which the rows and columns of `A` and `G` and the vectors `c`, `b` and `h` have largest absolute values near one. Hypatia also cannot test whether a proof of infeasibility only holds because small entries count as zero, so a model with a large solution can be reported as infeasible.
 
 ### Floating point types
 

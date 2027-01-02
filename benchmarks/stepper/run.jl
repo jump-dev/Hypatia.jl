@@ -30,7 +30,7 @@ script_verbose = false
 default_options = (
     verbose = false,
     # verbose = true,
-    default_tol_relax = 10,
+    tol = 10 * sqrt(eps()),
     iter_limit = 10000,
     time_limit = 10000,
 )

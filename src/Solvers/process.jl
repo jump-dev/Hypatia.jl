@@ -82,7 +82,7 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
 end
 
 # whether a solution may violate equalities with the right-hand side r by this much
-is_allowed(solver, violation, r) = (violation <= solver.tol_feas * (1 + norm(r, Inf)))
+is_allowed(solver, violation, r) = (violation <= solver.tol * (1 + norm(r, Inf)))
 
 # find a contradiction in the equalities M' v = r, where M consists of blocks of rows Ms and F is
 # the QR factorization of its independent columns idxs. If the removed equality j that is violated
