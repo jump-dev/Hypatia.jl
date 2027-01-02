@@ -832,6 +832,41 @@ end
         end
     end
 
+    @testset "numbers of independent equalities, $T" for T in all_reals
+        # the last primal or dual equality is the sum of two others, up to a distance relative to
+        # their size. Small and large entries are not rescaled. In the dual case with `reduce`, one
+        # variable is left, and its coefficients are zero up to rounding errors relative to G
+        M = T[cospi(T(i^2 * j) / 7 + T(i * j) / 5) for i in 1:12, j in 1:5]
+        min_distance = max(T(1e-10), 10^5 * eps(T))
+        for scale in (eps(T), one(T), inv(eps(T))),
+            distance in (zero(T), min_distance),
+            is_dual in (false, true),
+            type in (Matrix, sparse),
+            reduce in (false, true)
+
+            (A, G) = (M[1:4, :], M[5:12, :])
+            if is_dual
+                foreach(N -> N[:, 5] = N[:, 1] + N[:, 2] + distance * N[:, 5], (A, G))
+            else
+                A[4, :] = A[1, :] + A[2, :] + distance * A[4, :]
+            end
+            (A, G) = (type(scale * A), type(scale * G))
+            (c, b) = (-A' * ones(T, 4) - G' * ones(T, 8), A * ones(T, 5))
+            cones = Cone{T}[Cones.Nonnegative{T}(8)]
+            model = Hypatia.Models.Model{T}(c, A, b, G, ones(T, 8), cones)
+            syssolver = Solvers.QRCholDenseSystemSolver{T}()
+            options = (; syssolver, reduce, rescale = false, use_dense_model = false)
+            solver = Solvers.Solver{T}(; default_options..., options..., iter_limit = 0)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            (num_y, num_x) = length.((solver.y_keep_idxs, solver.x_keep_idxs))
+            reduce && (num_x += num_y) # the variables that were eliminated
+            num_dependent = Int(iszero(distance))
+            @test num_y == (is_dual ? 4 : 4 - num_dependent)
+            @test num_x == (is_dual ? 5 - num_dependent : 5)
+        end
+    end
+
     @testset "queries without a result" begin
         T = Float64
         solver = Solvers.Solver{T}(verbose = false)
