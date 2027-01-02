@@ -149,11 +149,9 @@ function setup_iterative(solver::Solver, init_z::Vector, init_s::Vector)
     (solver.x_keep_idxs, solver.y_keep_idxs) = (1:(model.n), 1:(model.p))
     AG = (isempty(b) ? G : vcat(LinearMaps.LinearMap(A), LinearMaps.LinearMap(G)))
 
-    if solver.preprocess
-        solver.verbose && println("looking for contradictions in the equality constraints")
-        prove_contradiction(solver, A, b, result.y) && return nothing
-        prove_contradiction(solver, AG', c, result.x) && return nothing
-    end
+    solver.verbose && println("looking for contradictions in the equality constraints")
+    prove_contradiction(solver, A, b, result.y) && return nothing
+    prove_contradiction(solver, AG', c, result.x) && return nothing
 
     init_x = IterativeSolvers.lsqr(AG, vcat(b, h - init_s))
     init_y = IterativeSolvers.lsqr(A', mul!(copy(c), G', init_z, -1, -1))
@@ -430,15 +428,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
         end
     AG_rank = get_rank_est(AG_fact, tol_qr)
 
-    if !solver.preprocess || (AG_rank == n)
-        if AG_rank < n
-            @warn(
-                "some dual equalities appear to be dependent " *
-                "(possibly inconsistent); try using preprocess = true"
-            )
-        end
-        return
-    end
+    AG_rank == n && return
 
     # preprocess
     (AG_fact, x_keep_idxs) = independent_qr(AG_fact, AG_rank)
@@ -503,16 +493,6 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
             qr!(Ap, ColumnNorm())
         end
     Ap_rank = get_rank_est(Ap_fact, tol_qr)
-
-    if !solver.preprocess
-        if Ap_rank < p
-            @warn(
-                "some primal equalities appear to be dependent " *
-                "(possibly inconsistent); try using preprocess = true"
-            )
-        end
-        return
-    end
 
     # preprocess
     (Ap_fact, y_keep_idxs) = independent_qr(Ap_fact, Ap_rank)

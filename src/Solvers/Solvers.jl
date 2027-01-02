@@ -165,35 +165,32 @@ above the iteration log.
     row and column, unless `A` or `G` is kept as a linear operator. It only excludes
     solutions up to a size, which does not depend on `tol`, but is fixed for `T`. For the
     exact statements, see the meaning of each status in the documentation.
-  - `preprocess::Bool = true`: remove dependent primal and dual equality
-    constraints before solving. Every solution or certificate must still pass the
-    tests for all constraints of the rescaled model, also for the removed ones and
-    those that a `QRCholDenseSystemSolver` eliminates. With a
-    `SymIndefIndirectSystemSolver`, nothing is removed, and this only looks for
-    constraints that contradict each other.
   - `rescale::Bool = true`: rescale the rows and columns of the model data, and `c`, `b`
     and `h` by a common factor, from estimates of the sizes of the variables. A solve
     after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
     change them by many orders of magnitude, load the changed model instead. Nothing is
     rescaled if `A` or `G` is a linear operator that is not converted to a matrix.
-  - `init_tol_qr::Real = 1000 * eps(T)`: in the QR factorizations used in preprocessing and
-    finding the initial point, pivots at most this times the largest norm of an equality
-    count as zero. These norms are those of the rows of `A` for the primal equalities, and
-    of the columns of `[A; G]` for the dual ones, or of `G` if the primal ones are
-    eliminated, in the rescaled model. A larger value also removes primal and dual
-    equalities that are only nearly dependent, which can change the result, even to
-    `Optimal` for an infeasible model.
+  - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for dependent primal and dual equality
+    constraints, which are removed before solving. If they contradict the others, this is
+    usually proved without iterations. In the QR factorizations for this and for the
+    initial point, pivots at most this times the largest norm of an equality, after
+    rescaling, count as zero. A larger value also removes equalities that are only nearly
+    dependent, which can change the result, even to `Optimal` for an infeasible model. With
+    a much smaller value, dependent equalities can be kept, and then the solver can fail. A
+    `SymIndefIndirectSystemSolver` does not use this. It also looks for contradictions, but
+    keeps all equalities.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::Union{Nothing, SystemSolver{T}} = nothing`: linear system solver for
     the search directions. When `nothing`, this is `SymIndefSparseSystemSolver{T}()` if its
     factorizations are expected to be much faster than dense ones. Otherwise it is
-    `QRCholDenseSystemSolver{T}()`, or `SymIndefDenseSystemSolver{T}()` if
-    `preprocess = false`.
-    `QRCholDenseSystemSolver` requires `preprocess`. It converts `A` and `G` to dense
-    matrices and is the only one that eliminates the primal equality constraints from the
-    model. It factorizes the smaller of two matrices, for the primal or the dual form of the
-    linear system, unless its keyword argument `use_dual_form` is `true` or `false`.
+    `QRCholDenseSystemSolver{T}()`.
+    `QRCholDenseSystemSolver` converts `A` and `G` to dense matrices and is the only one
+    that eliminates the primal equality constraints from the model. It factorizes the
+    smaller of two matrices, for the primal or the dual form of the linear system, unless
+    its keyword argument `use_dual_form` is `true` or `false`.
+    `SymIndefDenseSystemSolver` factorizes a larger dense matrix, keeps the independent
+    equality constraints, and is never chosen automatically.
     `SymIndefIndirectSystemSolver` is iterative and uses only products with `A` and `G`,
     for models where these are fast. For all other system solvers, a linear operator `A` or
     `G` is converted to a dense matrix, which can need much more memory.
@@ -204,7 +201,6 @@ mutable struct Solver{T <: Real}
     iter_limit::Int
     time_limit::Float64
     tol::T
-    preprocess::Bool
     rescale::Bool
     init_tol_qr::T
     stepper::Stepper{T}
@@ -279,7 +275,6 @@ mutable struct Solver{T <: Real}
         iter_limit::Int = 1000,
         time_limit::Real = Inf,
         tol::Real = sqrt(eps(T)),
-        preprocess::Bool = true,
         rescale::Bool = true,
         init_tol_qr::Real = 1000 * eps(T),
         stepper::Stepper{T} = CombinedStepper{T}(),
@@ -291,7 +286,6 @@ mutable struct Solver{T <: Real}
         solver.iter_limit = iter_limit
         solver.time_limit = time_limit
         solver.tol = tol
-        solver.preprocess = preprocess
         solver.rescale = rescale
         solver.init_tol_qr = init_tol_qr
         solver.stepper = stepper
@@ -303,20 +297,8 @@ mutable struct Solver{T <: Real}
     end
 end
 
-# check that the options are consistent; they can be changed after construction
-function check_options(solver::Solver{T}) where {T <: Real}
-    is_qrchol = solver.syssolver isa QRCholSystemSolver{T}
-
-    if is_qrchol && !solver.preprocess # TODO only need primal eq preprocessing
-        throw(
-            ArgumentError(
-                "the `QRChol` system solvers require `preprocess = true`; otherwise use " *
-                "another `syssolver`, such as " *
-                "`Hypatia.Solvers.SymIndefDenseSystemSolver{$T}()`",
-            ),
-        )
-    end
-
+# check the values of the options; they can be changed after construction
+function check_options(solver::Solver)
     (; tol, init_tol_qr) = solver
     0 <= tol <= 1 || throw(ArgumentError("`tol` is $tol but must be between 0 and 1"))
     init_tol_qr >= 0 ||
@@ -403,7 +385,7 @@ function solve(solver::Solver{T}) where {T <: Real}
     reuse_setup = (init_status == Modified && solver.reuse_setup)
     if !reuse_setup
         # if the sparse system solver is better, setup_loaded changes this
-        solver.used_syssolver = @something(solver.syssolver, dense_syssolver(solver))
+        solver.used_syssolver = @something(solver.syssolver, QRCholDenseSystemSolver{T}())
     end
 
     setup_solver(solver)
