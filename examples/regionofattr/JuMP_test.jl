@@ -16,10 +16,6 @@ insts["fast"] = [
 ]
 insts["various"] = vcat(
     insts["fast"],
-    [
-        ((8, false), :SOCExpPSD),
-        ((10, true), nothing, (default_tol_relax = 1000,)),
-        ((10, false), :SOCExpPSD),
-    ],
+    [((8, false), :SOCExpPSD), ((10, true),), ((10, false), :SOCExpPSD)],
 )
 return (RegionOfAttrJuMP, insts)

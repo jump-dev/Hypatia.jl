@@ -5,7 +5,6 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] = [((2, 2),), ((2, 2), :SOCExpPSD), ((:motzkin3,),)]
 insts["fast"] = [
@@ -18,7 +17,7 @@ insts["fast"] = [
     ((:CS16ex12,),),
     ((:CS16ex13,),),
     ((:MCW19ex1_mod,),),
-    ((:MCW19ex8,), nothing, (default_tol_relax = 10,)),
+    ((:MCW19ex8,),),
     ((:MCW19ex8,), :SOCExpPSD),
     ((3, 2),),
     ((3, 2), :SOCExpPSD),
@@ -35,10 +34,10 @@ insts["various"] = [
     ((:CS16ex12,),),
     ((:CS16ex13,),),
     ((:MCW19ex1_mod,),),
-    ((:MCW19ex8,), nothing, relaxed_tols),
+    ((:MCW19ex8,),),
     ((6, 3),),
     ((6, 3), :SOCExpPSD),
-    ((20, 3), nothing, relaxed_tols),
-    ((20, 3), :SOCExpPSD, relaxed_tols),
+    ((20, 3),),
+    ((20, 3), :SOCExpPSD),
 ]
 return (SignomialMinJuMP, insts)

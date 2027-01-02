@@ -5,12 +5,7 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] = [((2, 2),)]
-insts["various"] = [
-    ((2, 2), nothing, relaxed_tols),
-    ((1, 4), nothing, relaxed_tols),
-    ((4, 1), nothing, relaxed_tols),
-]
+insts["various"] = [((2, 2),), ((1, 4),), ((4, 1),)]
 return (EntanglementAssisted, insts)

@@ -5,7 +5,6 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 1000,)
 insts = OrderedDict()
 insts["minimal"] = [
     ((2, 4, true, true),),
@@ -27,15 +26,15 @@ insts["fast"] = [
     ((30, 30, false, true),),
 ]
 insts["various"] = [
-    ((6, 6, true, true), nothing, relaxed_tols),
-    ((6, 6, true, false), nothing, relaxed_tols),
+    ((6, 6, true, true),),
+    ((6, 6, true, false),),
     ((6, 6, false, true),),
     ((6, 6, false, false),),
-    ((12, 12, true, true), nothing, relaxed_tols),
+    ((12, 12, true, true),),
     ((12, 12, false, true),),
     ((12, 12, false, false),),
-    ((24, 24, true, true), nothing, relaxed_tols),
-    ((24, 24, false, true), nothing, relaxed_tols),
-    ((24, 24, false, false), nothing, relaxed_tols),
+    ((24, 24, true, true),),
+    ((24, 24, false, true),),
+    ((24, 24, false, false),),
 ]
 return (LyapunovStabilityJuMP, insts)

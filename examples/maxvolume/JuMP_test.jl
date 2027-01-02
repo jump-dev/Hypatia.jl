@@ -5,7 +5,6 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] =
     [((2, true, false),), ((2, false, true),), ((2, false, true), :SOCExpPSD)]
@@ -26,7 +25,7 @@ insts["various"] = [
     ((1000, true, false),),
     ((1000, false, true),),
     ((1000, true, false), :SOCExpPSD),
-    ((1000, false, true), :SOCExpPSD, relaxed_tols),
+    ((1000, false, true), :SOCExpPSD),
     ((2000, true, false),),
     ((2000, false, true),),
     ((2000, true, false), :SOCExpPSD),

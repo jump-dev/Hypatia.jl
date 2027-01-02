@@ -74,7 +74,7 @@ insts["various"] = [
     ((80, true, MatLogdetCone()),),
     ((100, false, MatNegLog()),),
     ((50, true, MatNegLog()),),
-    ((18, false, MatNegLogEigOrd()), nothing, (default_tol_relax = 1000,)),
+    ((18, false, MatNegLogEigOrd()),),
     ((80, false, MatNegLogDirect()),),
     ((40, true, MatNegLogDirect()),),
     ((75, false, MatNegEntropy()),),
