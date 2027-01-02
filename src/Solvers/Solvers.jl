@@ -33,7 +33,6 @@ import Hypatia.posdef_fact_copy!
 import Hypatia.outer_prod!
 import Hypatia.HYPATIA_VERSION
 
-const RealOrNothing = Union{Real, Nothing}
 const BoolOrNothing = Union{Bool, Nothing}
 
 include("point.jl")
@@ -79,6 +78,15 @@ const check_near_statuses = (SlowProgress, IterationLimit, TimeLimit, NumericalF
 
 # iterations in a row without progress that stop a solve, which right solves very rarely have
 const max_stalled_iters = 10
+
+# tolerance for the residuals of a certificate. One of infeasibility proves only that the sum of the
+# absolute values of a solution is at least the inverse, 5.5e11 for Float64. For a solution of this
+# size, the rounding errors of the constraints are about eps(T) times the size, which is eps(T)^(1/4),
+# as large as a near status allows with the default `tol`
+proof_tol(::Type{T}) where {T <: Real} = eps(T)^T(0.75)
+
+# the same for a near status, with half of the digits of eps(T): 6.7e7 for Float64
+near_proof_tol(::Type{T}) where {T <: Real} = sqrt(eps(T))
 
 convert(::Type{String}, status::Status) = string(status)
 
@@ -130,12 +138,10 @@ stay as large. `SlowProgress` proves nothing about the model. Centering steps of
 # Options
 
 The options are keyword arguments of the constructor `Solver{T}(; options...)`.
-Except for `default_tol_power` and `default_tol_relax`, each option is also a
-field of the solver that can be changed after construction; load the model again
-after changing an option that affects the setup, such as `syssolver`. With JuMP
-or MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword
-arguments or, except for these two, set as raw optimizer attributes, and no reload is
-needed.
+Each option is also a field of the solver that can be changed after construction; load
+the model again after changing an option that affects the setup, such as `syssolver`. With
+JuMP or MathOptInterface, options are passed to `Hypatia.Optimizer` as keyword arguments
+or set as raw optimizer attributes, and no reload is needed.
 
 For `syssolver`, `reduce` and `use_dense_model`, `nothing` means that the value is
 chosen automatically when the model is set up, and kept when a modified model reuses
@@ -145,43 +151,23 @@ change. The values used are printed above the iteration log.
   - `verbose::Bool = true`: print the iteration log and status messages.
   - `iter_limit::Int = 1000`: maximum number of iterations.
   - `time_limit::Real = Inf`: time limit in seconds.
-  - `tol_rel_opt`: tolerance for the largest difference between the primal and dual
-    objective values `p` and `d` of the solution, without the offset, and its values for a
-    nearby model, relative to `max(1, min(|p|, |d|))`; default `eps(T)^p`. The nearby model
-    is the rescaled model with `c`, `b` and `h` changed by the residuals, so that the
-    solution is feasible. `Optimal` requires this tolerance or `tol_abs_opt`, and then `p`
-    and `d` are as close to the optimal value of the nearby model.
-  - `tol_abs_opt`: absolute tolerance for this difference; default `eps(T)^(1.5 p)`. In the
-    iteration log, `abs_gap` is the difference for the model without the constraints that are
-    removed or eliminated.
-  - `tol_feas`: primal and dual feasibility tolerance; default `eps(T)^p`.
-  - `tol_infeas`: tolerance for the residuals of a certificate of primal or dual
-    infeasibility relative to the absolute value of its objective value; default
-    `eps(T)^(1.5 p)`. Up to rounding errors, the certificate must also be exact for a model
-    close to the rescaled one, in which each entry of `A` and `G` changes by at most
-    `tol_feas` times the smaller of the largest absolute values in its row and in its
-    column of `[A; G]`. If one of these is zero, only the other one counts, and if both are,
-    the largest absolute value in `A` and `G`. This second condition is not tested if the
-    solver keeps `A` or `G` as a linear operator.
-  - `tol_tau_infeas`: infeasibility is only detected when the homogenizing
-    variable `tau` is at most this value (times `near_factor` when checking for
-    near convergence); default `1e-2`.
-  - `tol_illposed`: with `PrimalIllPosed`, the result proves that a model close to the
-    rescaled one has no strictly feasible point; with `DualIllPosed`, that the dual of such
-    a model has none. Up to rounding errors in the data, each entry of `G`
-    changes by at most this value times the largest absolute value in its row, so a zero row
-    stays zero, and `h` by at most this value times the larger of that and its own absolute
-    value. For `DualIllPosed`, the same holds for the columns of `A` and `G`, and `c`. The
-    near statuses allow `near_factor` times as much. This is not tested if the solver keeps
-    `A` or `G` as a linear operator; default `eps(T)^(1.5 p)`.
-  - `default_tol_power`: the power `p` in the default tolerances above; default
-    `0.5` if `T` is `Float32` or `Float64`, and `0.4` otherwise.
-  - `default_tol_relax`: if given, a factor multiplying the default tolerances
-    that depend on `p`.
-  - `near_factor::Real = 1000`: factor, at least 1, by which the tolerances are
-    relaxed to check for near convergence (statuses such as `NearOptimal`) when
-    the solve stops early because of slow progress, a limit, or a numerical
-    failure.
+  - `tol::Real = sqrt(eps(T))`: accuracy of a solution, between 0 and 1, for example `1e-4`
+    for a faster solve.
+    `Optimal` requires that the solution is feasible for a nearby model and that both
+    objective values are as close as this to the optimal value of that model. The nearby
+    model is the rescaled model with `c`, `b` and `h` changed by the residuals, each by at
+    most `tol * (1 + norm(v, Inf))` for the vector `v`. The largest difference between the
+    objective values `p` and `d` and their values for the nearby model is at most
+    `tol * max(1, min(|p|, |d|))`, where the objective is that of the given model, without the
+    offset. In the iteration log, `abs_gap` is the difference for the model without the
+    constraints that are removed or eliminated. `NearOptimal` requires `sqrt(tol)` instead,
+    half of the digits, and is only tested if the solver stops because of slow progress, a
+    limit, or a numerical failure.
+    A certificate of infeasibility must also be exact, up to rounding errors, for a model in
+    which the entries of `A` and `G` change by at most `tol` relative to the sizes of their
+    row and column. It only excludes solutions up to a size, which does not depend on `tol`,
+    but is fixed for `T`. For the exact statements, see the meaning of each status in the
+    documentation.
   - `preprocess::Bool = true`: remove dependent primal and dual equality
     constraints before solving. Every solution or certificate must still pass the
     tests for all constraints of the rescaled model, also for the removed ones and
@@ -228,13 +214,7 @@ mutable struct Solver{T <: Real}
     verbose::Bool
     iter_limit::Int
     time_limit::Float64
-    tol_rel_opt::T
-    tol_abs_opt::T
-    tol_feas::T
-    tol_infeas::T
-    tol_tau_infeas::T
-    tol_illposed::T
-    near_factor::T
+    tol::T
     preprocess::Bool
     reduce::BoolOrNothing
     rescale::Bool
@@ -312,15 +292,7 @@ mutable struct Solver{T <: Real}
         verbose::Bool = true,
         iter_limit::Int = 1000,
         time_limit::Real = Inf,
-        tol_rel_opt::RealOrNothing = nothing,
-        tol_abs_opt::RealOrNothing = nothing,
-        tol_feas::RealOrNothing = nothing,
-        tol_infeas::RealOrNothing = nothing,
-        tol_tau_infeas::RealOrNothing = nothing,
-        tol_illposed::RealOrNothing = nothing,
-        default_tol_power::RealOrNothing = nothing,
-        default_tol_relax::RealOrNothing = nothing,
-        near_factor::Real = 1000,
+        tol::Real = sqrt(eps(T)),
         preprocess::Bool = true,
         rescale::Bool = true,
         init_tol_qr::Real = 1000 * eps(T),
@@ -329,46 +301,12 @@ mutable struct Solver{T <: Real}
         reduce::BoolOrNothing = nothing,
         use_dense_model::BoolOrNothing = nothing,
     ) where {T <: Real}
-        if isnothing(default_tol_power)
-            default_tol_power = (T <: LinearAlgebra.BlasReal ? 0.5 : 0.4)
-        end
-        default_tol_power = T(default_tol_power)
-        default_tol_loose = eps(T)^default_tol_power
-        default_tol_tight = eps(T)^(T(1.5) * default_tol_power)
-        if !isnothing(default_tol_relax)
-            default_tol_loose *= T(default_tol_relax)
-            default_tol_tight *= T(default_tol_relax)
-        end
-        if isnothing(tol_rel_opt)
-            tol_rel_opt = default_tol_loose
-        end
-        if isnothing(tol_abs_opt)
-            tol_abs_opt = default_tol_tight
-        end
-        if isnothing(tol_feas)
-            tol_feas = default_tol_loose
-        end
-        if isnothing(tol_infeas)
-            tol_infeas = default_tol_tight
-        end
-        if isnothing(tol_tau_infeas)
-            tol_tau_infeas = T(1e-2)
-        end
-        if isnothing(tol_illposed)
-            tol_illposed = default_tol_tight
-        end
         solver = new{T}()
 
         solver.verbose = verbose
         solver.iter_limit = iter_limit
         solver.time_limit = time_limit
-        solver.tol_rel_opt = tol_rel_opt
-        solver.tol_abs_opt = tol_abs_opt
-        solver.tol_feas = tol_feas
-        solver.tol_infeas = tol_infeas
-        solver.tol_tau_infeas = tol_tau_infeas
-        solver.tol_illposed = tol_illposed
-        solver.near_factor = near_factor
+        solver.tol = tol
         solver.preprocess = preprocess
         solver.reduce = reduce
         solver.rescale = rescale
@@ -413,23 +351,10 @@ function check_options(solver::Solver{T}) where {T <: Real}
         )
     end
 
-    if !(solver.near_factor >= 1)
-        throw(
-            ArgumentError("`near_factor` is $(solver.near_factor) but must be at least 1"),
-        )
-    end
-    for name in (
-        :tol_rel_opt,
-        :tol_abs_opt,
-        :tol_feas,
-        :tol_infeas,
-        :tol_tau_infeas,
-        :tol_illposed,
-        :init_tol_qr,
-    )
-        tol = getfield(solver, name)
-        tol >= 0 || throw(ArgumentError("`$name` is $tol but must be nonnegative"))
-    end
+    (; tol, init_tol_qr) = solver
+    0 <= tol <= 1 || throw(ArgumentError("`tol` is $tol but must be between 0 and 1"))
+    init_tol_qr >= 0 ||
+        throw(ArgumentError("`init_tol_qr` is $init_tol_qr but must be nonnegative"))
     return
 end
 
@@ -774,7 +699,7 @@ function run_iterations(solver::Solver{T}) where {T <: Real}
             # the gap is what optimality needs most, a smaller absolute gap is progress too. feas
             # is NaN if the residuals and their tolerance are zero
             m = solver.measures
-            feas = max(m.x_feas, m.y_feas, m.z_feas) / abs(solver.tol_feas)
+            feas = max(m.x_feas, m.y_feas, m.z_feas) / abs(solver.tol)
             abs_gap = (feas >= solver.claim_ratios[1] ? T(Inf) : m.gap_t / point.tau[])
             ratios = (solver.claim_ratios..., abs_gap)
             is_closer = (ratios .< best_ratios)
@@ -818,7 +743,7 @@ function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <:
     # tau_residual = c'*x + b'*y + h'*z + kap
     solver.tau_residual = measures.primal_obj_t - measures.dual_obj_t + point.kap[]
     solver.measures = measures
-    solver.claim_ratios = claim_ratios(solver, model, point, measures, solver.sizes)
+    solver.claim_ratios = claim_ratios(solver, model, point, measures, solver.sizes, false)
     return measures
 end
 
@@ -884,18 +809,19 @@ end
 
 # largest gap_t that meets the convergence criteria, which are for the original objective. So its
 # unit is tau * data_scale^2
-function max_gap_t(solver::Solver, measures::Measures, tau::Real)
+function max_gap_t(solver::Solver, measures::Measures, tau::Real, tol::Real = solver.tol)
     (; primal_obj_t, dual_obj_t) = measures
     obj_unit = tau * solver.data_scale^2
-    max_obj_t = max(obj_unit, min(abs(primal_obj_t), abs(dual_obj_t)))
-    return max(solver.tol_abs_opt * obj_unit, solver.tol_rel_opt * max_obj_t)
+    return tol * max(obj_unit, min(abs(primal_obj_t), abs(dual_obj_t)))
 end
 
 # status that is proved by the result set from the current iterate if the iterate meets the
-# convergence criteria, with relaxed tolerances if near. Otherwise nothing
+# convergence criteria, with half of the digits if near. Otherwise nothing
 function convergence_status(solver::Solver; near::Bool = false)
-    (; model, point, claim_ratios, sizes) = solver
-    status = point_status(solver, model, point, claim_ratios, sizes, near)
+    (; model, point, sizes) = solver
+    ratios = solver.claim_ratios
+    near && (ratios = claim_ratios(solver, model, point, solver.measures, sizes, near))
+    status = point_status(solver, model, point, ratios, sizes, near)
     isnothing(status) && return nothing
     is_certificate = (status in certificate_statuses)
     undo_preprocessing(solver, !is_certificate)
@@ -910,24 +836,26 @@ function result_status(solver::Solver{T}, near::Bool) where {T <: Real}
     residuals = zero.((full_model.c, full_model.b, full_model.h))
     feas_scales = get_feas_scales(full_model)
     measures = calc_measures(full_model, result, residuals, feas_scales, solver.data_scale)
-    ratios = claim_ratios(solver, full_model, result, measures, full_sizes)
+    ratios = claim_ratios(solver, full_model, result, measures, full_sizes, near)
     return point_status(solver, full_model, result, ratios, full_sizes, near)
 end
 
 # for each of the claims Optimal, PrimalInfeasible, DualInfeasible, PrimalIllPosed and DualIllPosed,
 # the largest ratio of a tested value of the point to its tolerance, or NaN if a test is impossible.
-# The claim holds if this is at most 1, or near_factor for the near status; infeasibility has a
-# second test in point_status
+# The claim holds if this is at most 1; infeasibility has a second test in point_status
 function claim_ratios(
     solver::Solver{T},
     model::Models.Model{T},
     point::Point{T},
     m::Measures{T},
     sizes::Union{Nothing, NTuple{2, Vector{T}}},
+    near::Bool,
 ) where {T <: Real}
     (; primal_obj_t, dual_obj_t) = m
     (tau, kap) = (point.tau[], point.kap[])
     yz_res = max(m.y_norm_res_t, m.z_norm_res_t)
+    (tol, cert_tol) =
+        (near ? (sqrt(solver.tol), near_proof_tol(T)) : (solver.tol, proof_tol(T)))
 
     # tolerances can be 0.0 or -0.0. A value relative to a size of 0 or Inf proves nothing
     ratio(val, tol) = (iszero(val) ? val : val / abs(tol))
@@ -936,23 +864,24 @@ function claim_ratios(
     # both objectives are within gap_t / tau of the optimal value of the nearby model; this is
     # tested without dividing by tau, which could overflow, and only for finite values
     is_finite = all(isfinite, (m.primal_obj, m.dual_obj, m.gap_t))
-    feas = ratio(max(m.x_feas, m.y_feas, m.z_feas), solver.tol_feas)
-    gap = (is_finite ? ratio(m.gap_t, max_gap_t(solver, m, tau)) : T(NaN))
+    feas = ratio(max(m.x_feas, m.y_feas, m.z_feas), tol)
+    gap = (is_finite ? ratio(m.gap_t, max_gap_t(solver, m, tau, tol)) : T(NaN))
 
     # a certificate of primal or dual infeasibility has small residuals relative to its objective
-    # value, which must be larger than rounding errors
-    infeas_tau = ratio(tau, solver.tol_tau_infeas)
+    # value, which must be larger than rounding errors. While tau is larger than 0.01, which is a
+    # choice, the point can still become a solution. A near status relaxes both tests by the same
+    # factor
+    infeas_tau = ratio(tau, T(0.01) * (cert_tol / proof_tol(T)))
     dual_val = (dual_obj_t > eps(T) ? dual_obj_t : zero(T))
     primal_val = (primal_obj_t < -eps(T) ? -primal_obj_t : zero(T))
-    primal_infeas = max(infeas_tau, rel_ratio(m.x_norm_res_t, dual_val, solver.tol_infeas))
-    dual_infeas = max(infeas_tau, rel_ratio(yz_res, primal_val, solver.tol_infeas))
+    primal_infeas = max(infeas_tau, rel_ratio(m.x_norm_res_t, dual_val, cert_tol))
+    dual_infeas = max(infeas_tau, rel_ratio(yz_res, primal_val, cert_tol))
 
     primal_illposed = dual_illposed = T(NaN)
     if !isnothing(sizes)
         # tau and kappa must both be small, since otherwise the point can still become a solution
         # or a certificate of infeasibility
-        tol = solver.tol_illposed
-        max_tau_kap = ratio(max(tau, kap), tol)
+        max_tau_kap = ratio(max(tau, kap), cert_tol)
         (x_sizes, z_sizes) = (sizes[1], @view(sizes[2][(model.p + 1):end]))
         (abs_x, abs_z) = (abs.(point.x), abs.(point.z))
         # apart from underflow, the computed products below are exact after a relative change of
@@ -964,8 +893,8 @@ function claim_ratios(
         # residual divided by the sum of these sizes * |z|. A zero row of G does not change
         primal_illposed = max(
             max_tau_kap,
-            rel_ratio(m.x_norm_res_t, dot(z_sizes, abs_z), tol),
-            rel_ratio(abs(dual_obj_t), dot(max.(z_sizes, abs.(model.h)), abs_z), tol),
+            rel_ratio(m.x_norm_res_t, dot(z_sizes, abs_z), cert_tol),
+            rel_ratio(abs(dual_obj_t), dot(max.(z_sizes, abs.(model.h)), abs_z), cert_tol),
         )
 
         # if Ax = 0, -Gx = s and c'x = 0, every dual feasible z has s'z = 0. These become exact
@@ -974,8 +903,12 @@ function claim_ratios(
         # the computed -Gx close to s
         dual_illposed = max(
             max_tau_kap,
-            rel_ratio(yz_res, min(dot(x_sizes, abs_x), norm(point.s, Inf)), tol),
-            rel_ratio(abs(primal_obj_t), dot(max.(x_sizes, abs.(model.c)), abs_x), tol),
+            rel_ratio(yz_res, min(dot(x_sizes, abs_x), norm(point.s, Inf)), cert_tol),
+            rel_ratio(
+                abs(primal_obj_t),
+                dot(max.(x_sizes, abs.(model.c)), abs_x),
+                cert_tol,
+            ),
         )
     end
 
@@ -991,9 +924,8 @@ function point_status(
     sizes::Union{Nothing, NTuple{2, Vector{T}}},
     near::Bool,
 ) where {T <: Real}
-    near_factor = (near ? solver.near_factor : one(T))
     (is_optimal, is_primal_infeas, is_dual_infeas, is_primal_illposed, is_dual_illposed) =
-        (ratios .<= near_factor)
+        (ratios .<= 1)
     is_optimal && return (near ? NearOptimal : Optimal)
 
     # small residuals of a certificate of infeasibility only prove that every feasible x, or
@@ -1003,19 +935,18 @@ function point_status(
     # row, so the residuals have own storage
     (; c, A, G) = model
     (; x, y, z, s) = point
-    tol_feas = near_factor * solver.tol_feas
     if is_primal_infeas
         if !isnothing(sizes)
             res = mul!(similar(c), G', z)
             mul!(res, A', y, true, true)
-            is_primal_infeas = is_zero_nearby(res, sizes..., vcat(y, z), tol_feas)
+            is_primal_infeas = is_zero_nearby(res, sizes..., vcat(y, z), solver.tol)
         end
         is_primal_infeas && return (near ? NearPrimalInfeasible : PrimalInfeasible)
     end
     if is_dual_infeas
         if !isnothing(sizes)
             res = vcat(mul!(similar(y), A, x), mul!(copy(s), G, x, true, true))
-            is_dual_infeas = is_zero_nearby(res, reverse(sizes)..., x, tol_feas)
+            is_dual_infeas = is_zero_nearby(res, reverse(sizes)..., x, solver.tol)
         end
         is_dual_infeas && return (near ? NearDualInfeasible : DualInfeasible)
     end

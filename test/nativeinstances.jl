@@ -58,21 +58,19 @@ function rescaled_result(solver::Solvers.Solver)
     return solver.data_scale .* (x .* c_scale, y .* b_scale, z .* h_scale, s ./ h_scale)
 end
 
-# test that the result of a solver is optimal for the rescaled model with all constraints, with
-# tolerances that are larger by a factor
-function test_optimal(solver::Solvers.Solver, factor::Real)
+# test that the result of a solver is optimal for the rescaled model with all constraints
+function test_optimal(solver::Solvers.Solver, tol::Real)
     (; c, A, b, G, h) = solver.full_model
     (x, y, z, s) = rescaled_result(solver)
     (res_x, res_y, res_z) = (A' * y + G' * z + c, A * x - b, G * x + s - h)
     for (res, v) in ((res_x, c), (res_y, b), (res_z, h))
-        @test norm(res, Inf) <= factor * solver.tol_feas * (1 + norm(v, Inf))
+        @test norm(res, Inf) <= tol * (1 + norm(v, Inf))
     end
     (p_obj, d_obj) = (dot(c, x), -dot(b, y) - dot(h, z))
     nearby_objs = (p_obj - dot(x, res_x), d_obj - dot(y, res_y) - dot(z, res_z))
     (min_obj, max_obj) = extrema((p_obj, d_obj, nearby_objs...))
     unit = solver.data_scale^2 # of the objective
-    tol_rel = solver.tol_rel_opt * max(unit, min(abs(p_obj), abs(d_obj)))
-    @test max_obj - min_obj <= factor * max(solver.tol_abs_opt * unit, tol_rel)
+    @test max_obj - min_obj <= tol * max(unit, min(abs(p_obj), abs(d_obj)))
 end
 
 # test that the result of a solver with a primal or dual ill-posed status, or a near one, proves it
@@ -83,7 +81,7 @@ function test_illposed(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
     (x, y, z, s) = map(v -> big.(v), rescaled_result(solver))
     status = Solvers.get_status(solver)
     is_near = status in (Solvers.NearPrimalIllPosed, Solvers.NearDualIllPosed)
-    model_tol = (is_near ? solver.near_factor : 1) * solver.tol_illposed
+    model_tol = (is_near ? Solvers.near_proof_tol(T) : Solvers.proof_tol(T))
     # the solver computes the residuals with rounding errors
     model_tol += 2 * (model.n + model.p + model.q) * eps(T)
     if status in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)

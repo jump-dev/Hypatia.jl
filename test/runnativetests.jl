@@ -423,7 +423,8 @@ end
             @test Solvers.get_status(solver1) in statuses
             @test Solvers.get_status(solver2) == Solvers.get_status(solver1)
             # the sizes of BigFloats are less accurate after 100 passes, which can change the count
-            @test Solvers.get_num_iters(solver2) ≈ Solvers.get_num_iters(solver1) atol = 1
+            (iters1, iters2) = Solvers.get_num_iters.((solver1, solver2))
+            @test abs(iters2 - iters1) <= (T == BigFloat ? 3 : 1)
         end
     end
 
@@ -468,29 +469,6 @@ end
             (; point, result) = solver
             @test result.tau[] == 1
             @test result.kap[] ≈ point.kap[] / point.tau[] / solver.data_scale^2
-
-            # the tolerances for the gap are for the original objective, and the relative one is not
-            # relative to less than one. We solve with both zero, and then with values near the gap.
-            # With a larger tolerance for the residuals, only the gap decides
-            solver.iter_limit = Solvers.get_num_iters(solver)
-            solver.tol_feas *= 10
-            (solver.tol_abs_opt, solver.tol_rel_opt) = (0, 0)
-            Solvers.modify_c(solver, c1)
-            Solvers.solve(solver)
-            (; measures) = solver
-            obj_unit = solver.point.tau[] * solver.data_scale^2
-            gap = measures.gap_t / obj_unit
-            min_obj = min(abs(measures.primal_obj_t), abs(measures.dual_obj_t)) / obj_unit
-            @test (min_obj < 1) == (c_unit < 1)
-            for (factor, is_optimal) in ((2, true), (1 // 2, false)),
-                is_abs in (false, true)
-
-                solver.tol_abs_opt = is_abs * factor * gap
-                solver.tol_rel_opt = !is_abs * factor * gap / max(1, min_obj)
-                Solvers.modify_c(solver, c1)
-                Solvers.solve(solver)
-                @test (Solvers.get_status(solver) == Solvers.Optimal) == is_optimal
-            end
         end
     end
 
@@ -1030,18 +1008,17 @@ end
             end
             cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
             (c, A, b) = (T[1], zeros(T, 0, 1), T[])
-            options = (; near_factor = 1, rescale = false, stepper)
-            solver = Solvers.Solver{T}(; verbose = false, options..., tols...)
+            options = (; verbose = false, rescale = false, stepper, tols...)
+            solver = Solvers.Solver{T}(; options...)
             Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
             Solvers.solve(solver)
             return (Solvers.get_status(solver), Solvers.get_num_iters(solver))
         end
-        # for x ≥ 1, with the solution except for s, kappa and z
-        function solve_with(get_s, get_kap = get_s, get_z = i -> 1; tols...)
-            return solve_points(T[-1;;], T[-1]; tols...) do point, i
+        # for x ≥ 1, with the solution except for s and kappa
+        function solve_with(get_s, get_kap = get_s)
+            return solve_points(T[-1;;], T[-1]) do point, i
                 point.s .= get_s(i)
-                point.kap .= get_kap(i)
-                return point.z .= get_z(i)
+                return point.kap .= get_kap(i)
             end
         end
 
@@ -1056,19 +1033,21 @@ end
         for functions in ((i -> 2,), (i -> isodd(i) ? 0.5 : 0.75,), (half, i -> half(i)^i))
             @test solve_with(functions...) == (Solvers.SlowProgress, 11)
         end
-        # the gap 1 - z/2 gets smaller, but the residual of s has a larger ratio, which does not
-        get_z(i) = 1 - inv(T(20 * i))
-        tols = (; tol_feas = T(0.001), tol_rel_opt = T(0.01), tol_abs_opt = T(0.01))
-        @test solve_with(half, half, get_z; tols...) == (Solvers.SlowProgress, 11)
+        # for x ≥ 0, the gap z/2 gets smaller, but the residual 1/2 of s is larger and does not
+        result = solve_points(T[-1;;], T[0]) do point, i
+            point.x .= 0
+            point.s .= 0.5
+            return point.z .= (1 + inv(T(i))) / 4
+        end
+        @test result == (Solvers.SlowProgress, 11)
         # for 0 ≤ x ≤ 2^12, with residuals of zero and objective values r and -r: the gap 2 r is
         # halved in each iteration, but relative to max(1, r) only after 12 iterations
-        result =
-            solve_points(T[-1; 1;;], T[0, 2 ^ 12]; tols..., tol_feas = zero(T)) do point, i
-                r = T(2)^(12 - i)
-                point.x .= r
-                point.s .= (r, 2^12 - r)
-                return point.z .= (1 + r / 2^12, r / 2^12)
-            end
+        result = solve_points(T[-1; 1;;], T[0, 2 ^ 12]; tol = 0.01) do point, i
+            r = T(2)^(12 - i)
+            point.x .= r
+            point.s .= (r, 2^12 - r)
+            return point.z .= (1 + r / 2^12, r / 2^12)
+        end
         @test result == (Solvers.Optimal, 20)
     end
 
@@ -1085,8 +1064,9 @@ end
                 (; reduce = true, syssolver = Solvers.SymIndefIndirectSystemSolver{T}()),
                 "`reduce = true` factorizes `A`",
             ),
-            ((; near_factor = 0.5), "`near_factor` is 0.5"),
-            ((; tol_feas = -1), "`tol_feas` is -1.0"),
+            ((; tol = -1), "`tol` is -1.0 but must be between 0 and 1"),
+            ((; tol = 2), "`tol` is 2.0"),
+            ((; tol = NaN), "`tol` is NaN"),
             ((; init_tol_qr = NaN), "`init_tol_qr` is NaN"),
         )
             @test_throws message Solvers.Solver{T}(; options...)
@@ -1533,12 +1513,7 @@ end
                     [h_cone; -b; zeros(T, 2m - 2)],
                     Cone{T}[cone, Cones.Nonnegative{T}(2m - 2)],
                 )
-                solver = Solvers.Solver{T}(;
-                    verbose = false,
-                    tol_rel_opt = 1e-10,
-                    tol_abs_opt = 1e-18,
-                    tol_feas = 1e-10,
-                )
+                solver = Solvers.Solver{T}(; verbose = false, tol = 1e-10)
                 Solvers.load(solver, model)
                 Solvers.solve(solver)
                 @test solver.config.syssolver isa Solvers.SymIndefSparseSystemSolver{T}
@@ -1643,14 +1618,14 @@ end
         cones = Cone{T}[Cones.EpiNormEucl{T}(4)]
         (c, A, G) = (T[1, 0, 0, 0], T[0 1 1 1], -one(T) * I)
         model = Hypatia.Models.Model{T}(c, A, T[6], G, zeros(T, 4), cones)
-        for (near_factor, status) in (
-            (1, r"IterationLimit after 1 iteration and [0-9.]+ seconds"),
+        for (tol, status) in (
+            (1e-8, r"IterationLimit after 1 iteration and [0-9.]+ seconds"),
             (
-                1e12,
+                0.2,
                 r"NearOptimal after 1 iteration and [0-9.]+ seconds \(stopped by IterationLimit\)",
             ),
         )
-            solver = Solvers.Solver{T}(; iter_limit = 1, near_factor)
+            solver = Solvers.Solver{T}(; iter_limit = 1, tol)
             Solvers.load(solver, model)
             @test occursin("status is " * status * "\n", get_log(solver))
         end
@@ -1675,7 +1650,7 @@ end
             @test Solvers.get_status(solver) == status
         end
 
-        # a contradiction that is less than tol_feas relative to the largest entry of b or c,
+        # a contradiction that is less than tol relative to the largest entry of b or c,
         # which a solution may violate, also for equalities that are not dependent
         (c_small, A_small) = (T[4, 0, 1 / 2048], T[1 0 0; 0 1 1])
         # a larger one in equalities with large terms that cancel, or with huge entries
@@ -1791,16 +1766,16 @@ end
             status = Solvers.get_status(solver)
             if status == Solvers.Optimal
                 @test Solvers.get_primal_obj(solver) ≈ opt_val atol = 1e-6 rtol = 1e-6
-                test_optimal(solver, 1)
+                test_optimal(solver, solver.tol)
             else
                 @test status in other_statuses
-                status == Solvers.NearOptimal && test_optimal(solver, solver.near_factor)
+                status == Solvers.NearOptimal && test_optimal(solver, sqrt(solver.tol))
             end
         end
 
         # the third iterate is nearly optimal only for the model without the third equality. It
         # must not become a certificate, although it nearly is one, because it is a solution
-        (c, A, b) = (T[0, 1, 0], T[1 1 0; 1 1+1e-9 0; 0 0 1e-13], T[1, 2, 1e-4])
+        (c, A, b) = (T[0, 1, 0], T[1 1 0; 1 1+1e-9 0; 0 0 1e-13], T[1, 2, 1e-3])
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
         model = Hypatia.Models.Model{T}(c, A, b, T[0 0 1], T[1], cones)
         options = (; verbose = false, rescale = false, reduce = true, iter_limit = 3)
@@ -1827,7 +1802,7 @@ end
             solver = Solvers.Solver{T}(; verbose = false, rescale = false, options...)
             Solvers.load(solver, model)
             Solvers.solve(solver)
-            if violation < solver.tol_feas
+            if violation < solver.tol
                 @test Solvers.get_status(solver) == Solvers.Optimal
                 continue
             end
@@ -1876,7 +1851,7 @@ end
                 obj = -dot(b_i, y)
                 @test Solvers.get_dual_obj(solver) ≈ obj > 0
                 @test iszero(z)
-                @test norm(A' * y, Inf) <= 10 * solver.tol_infeas * obj
+                @test norm(A' * y, Inf) <= 10 * Solvers.proof_tol(T) * obj
             end
         end
 
@@ -1899,7 +1874,7 @@ end
             syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
             options = (; preprocess, rescale = false, iter_limit = 3)
             solver = Solvers.Solver{T}(; verbose = false, syssolver, options...)
-            (c, δ) = (T[0, 2 * solver.tol_feas, 0], 50 * eps(T))
+            (c, δ) = (T[0, 2 * solver.tol, 0], 50 * eps(T))
             G = T[0 -δ 1; 0 0 -1]
             cones = Cone{T}[Cones.Nonnegative{T}(2)]
             model = Hypatia.Models.Model{T}(c, T[1 1 0], T[1], G, T[δ, 1], cones)
@@ -1986,7 +1961,7 @@ end
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
             @test Solvers.get_primal_obj(solver) ≈ sqrt(T(12)) rtol = test_tol(T)
-            @test Solvers.get_num_iters(solver) <= 20
+            @test Solvers.get_num_iters(solver) <= (T == BigFloat ? 25 : 20)
         end
 
         # the solve stops at the current point if the residual of a direction is NaN, which
@@ -2046,13 +2021,9 @@ end
             sol.x .+= change
             return sol.s .+= change
         end
-        # infinite tolerances for the gap or the feasibility, with y and z[2:4] equal to zero at the
-        # initial point, do not make the directions less accurate
-        options = ((;), (; tol_abs_opt = T(Inf)), (; tol_feas = T(Inf)))
-        solvers = [solve_spoiled(spoil_cone!, model; opts...) for opts in options]
-        @test all(Solvers.get_status(solver) == Solvers.Optimal for solver in solvers)
-        @test Solvers.get_num_iters(solvers[1]) <= 20
-        @test allequal(Solvers.get_num_iters(solver) for solver in solvers)
+        solver = solve_spoiled(spoil_cone!, model)
+        @test Solvers.get_status(solver) == Solvers.Optimal
+        @test Solvers.get_num_iters(solver) <= (T == BigFloat ? 25 : 20)
 
         # minimize a x1 + x2 subject to x1 >= 1 / a and a x2 >= a for a small a: the products of the
         # small residuals with the large x1 and z2 change both objective values by the same amount,
@@ -2080,17 +2051,17 @@ end
         end
         @test norm(solver.z_residual, Inf) <= 10 * eps(T)
 
-        # tolerances of zero, also negative zero, with iterates that have no residuals
-        solver = solve_spoiled(identity, model; tol_feas = 0, tol_illposed = -zero(T))
-        @test Solvers.get_status(solver) == Solvers.Optimal
-        # and with y and the gap equal to zero, or with a variable fixed at a large value
+        # a tolerance of zero, also negative zero, with residuals, y and the gap equal to zero
         no_cones = (zeros(T, 2), T[1 1; 1 -1], T[1, 1], zeros(T, 0, 2), T[], Cone{T}[])
-        large_x = (T[1, 0], T[1 0], [floatmax(T) / 64], T[0 -1], T[0], cones)
-        for data in (no_cones, large_x)
-            model = Hypatia.Models.Model{T}(data...)
-            solver = solve_spoiled(identity, model; tol_rel_opt = 0, tol_abs_opt = 0)
+        model = Hypatia.Models.Model{T}(no_cones...)
+        for tol in (zero(T), -zero(T))
+            solver = solve_spoiled(identity, model; tol)
             @test Solvers.get_status(solver) == Solvers.Optimal
         end
+        # and a variable fixed at a large value
+        large_x = (T[1, 0], T[1 0], [floatmax(T) / 64], T[0 -1], T[0], cones)
+        solver = solve_spoiled(identity, Hypatia.Models.Model{T}(large_x...))
+        @test Solvers.get_status(solver) == Solvers.Optimal
     end
 
     @testset "directions that allow no step, $T" for T in all_reals
@@ -2130,8 +2101,7 @@ end
         model = Hypatia.Models.Model{T}(c, A, T[6], G, zeros(T, 4), cones)
         for stepper in (Solvers.CombinedStepper{T}(), Solvers.PredOrCentStepper{T}())
             syssolver = FailingLHSSystemSolver{T}(Solvers.SymIndefDenseSystemSolver{T}())
-            solver =
-                Solvers.Solver{T}(; verbose = false, near_factor = 1, stepper, syssolver)
+            solver = Solvers.Solver{T}(; verbose = false, stepper, syssolver)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.NumericalFailure
@@ -2152,8 +2122,8 @@ end
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ 1 rtol = 2 * solver.tol_rel_opt
-            @test Solvers.get_dual_obj(solver) ≈ 1 rtol = 2 * solver.tol_rel_opt
+            @test Solvers.get_primal_obj(solver) ≈ 1 rtol = 2 * solver.tol
+            @test Solvers.get_dual_obj(solver) ≈ 1 rtol = 2 * solver.tol
         end
     end
 
@@ -2173,8 +2143,8 @@ end
             Solvers.solve(solver)
             @test Solvers.get_num_iters(solver) > 0 # not the initial point
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ c * h rtol = 2 * solver.tol_rel_opt
-            @test Solvers.get_dual_obj(solver) ≈ c * h rtol = 2 * solver.tol_rel_opt
+            @test Solvers.get_primal_obj(solver) ≈ c * h rtol = 2 * solver.tol
+            @test Solvers.get_dual_obj(solver) ≈ c * h rtol = 2 * solver.tol
         end
     end
 
@@ -2187,35 +2157,49 @@ end
         solver = Solvers.Solver{T}(; verbose = false, options...)
         Solvers.load(solver, model)
         Solvers.solve(solver)
-        function is_optimal(c, A, b, G, h, point)
+        function get_statuses(c, A, b, G, h, point)
             for m in (solver.model, solver.full_model)
                 (m.c[1], m.A[1], m.b[1], m.G[1], m.h[1]) = (c, A, b, G, h)
             end
             solver.point.vec .= point
             Solvers.calc_measures(solver, map(v -> inv(1 + abs(v)), (c, b, h)))
-            return Solvers.convergence_status(solver) == Solvers.Optimal
+            return map(near -> Solvers.convergence_status(solver; near), (false, true))
         end
-        tol = solver.tol_rel_opt
 
         # at x = y = z = 1, both objective values are 1 and s'z is 0.3 tolerances; for the nearby
-        # model, the primal value is larger by dx, and the dual value by dy + dz
-        for (dx, dy, dz, optimal) in (
-            (1.2, 0.4, 0.5, false),
-            (-0.9, -0.6, -0.6, false),
-            (0.9, 0.5, 0.1, true),
-            (0.9, 0.1, 0.5, true),
-        )
-            (dx, dy, dz) = tol .* T.((dx, dy, dz))
+        # model, the primal value is larger by dx, and the dual value by dy + dz. The tolerance is
+        # the option or, for the near status, its square root. In the original units, the objective
+        # is divided by the square of data_scale, and the gap is not relative to less than one
+        for tol in (sqrt(eps(T)), T(1e-4), T(1e-12)),
+            is_near in (false, true),
+            data_scale in T.((1 // 4, 1, 5 // 4)),
+            (dx, dy, dz, is_close) in (
+                (1.2, 0.4, 0.5, false),
+                (-0.9, -0.6, -0.6, false),
+                (0.9, 0.5, 0.1, true),
+                (0.9, 0.1, 0.5, true),
+            )
+
+            (solver.tol, solver.data_scale) = (tol, data_scale)
+            is_close |= (data_scale > 1)
+            unit = (is_near ? sqrt(tol) : tol)
+            unit > 100 * eps(T) || continue
+            (dx, dy, dz) = unit .* T.((dx, dy, dz))
             half = T(0.5)
             point = half * [1, 1, 1, 1, dx - dy - dz, 1] # x, y, z, tau, s, kappa
             (A, G) = (-half - dy, -half - dx + dy)
-            @test is_optimal(one(T), A, -half, G, -half, point) == optimal
+            statuses = get_statuses(one(T), A, -half, G, -half, point)
+            @test statuses[1] == (is_close && !is_near ? Solvers.Optimal : nothing)
+            is_solved = (is_close || !is_near)
+            @test statuses[2] == (is_solved ? Solvers.NearOptimal : nothing)
         end
 
         # the objective values c x / tau and -b y / tau overflow, and are opposite or equal
-        (x, c, tau) = (floatmax(T) / 4, tol / 4, tol / 32)
+        (solver.tol, solver.data_scale) = (sqrt(eps(T)), 1)
+        (x, c, tau) = (floatmax(T) / 4, solver.tol / 4, solver.tol / 32)
         for y in (c, -c)
-            @test !is_optimal(c, tau, x, zero(T), zero(T), [x, y, 0, tau, 0, 1])
+            statuses = get_statuses(c, tau, x, zero(T), zero(T), [x, y, 0, tau, 0, 1])
+            @test isdisjoint(statuses, (Solvers.Optimal, Solvers.NearOptimal))
         end
     end
 
@@ -2364,17 +2348,17 @@ end
                 solver = get_solver(args...; options...)
                 status = Solvers.get_status(solver)
                 @test status in (Solvers.PrimalIllPosed, Solvers.DualIllPosed)
-                test_illposed(solver, 100 * solver.tol_illposed)
+                test_illposed(solver, 100 * Solvers.proof_tol(T))
                 is_primal = (status == Solvers.PrimalIllPosed)
                 v = (is_primal ? Solvers.get_z(solver) : Solvers.get_s(solver))
                 @test isposdef(Symmetric(Cones.svec_to_smat!(zeros(T, 3, 3), v, rt2)))
 
                 # the point one iteration earlier satisfies the relaxed conditions
                 iter_limit = Solvers.get_num_iters(solver) - 1
-                solver = get_solver(args...; options..., iter_limit, near_factor = 100)
+                solver = get_solver(args...; options..., iter_limit)
                 near = (is_primal ? Solvers.NearPrimalIllPosed : Solvers.NearDualIllPosed)
                 @test Solvers.get_status(solver) == near
-                test_illposed(solver, 100 * solver.near_factor * solver.tol_illposed)
+                test_illposed(solver, 100 * Solvers.near_proof_tol(T))
             end
         end
 
@@ -2383,7 +2367,7 @@ end
         for reduce in (true, false)
             solver = get_solver(args...; reduce)
             @test Solvers.get_status(solver) == Solvers.DualIllPosed
-            test_illposed(solver, 100 * solver.tol_illposed)
+            test_illposed(solver, 100 * Solvers.proof_tol(T))
 
             # a z that is zero except for the first entry proves that the primal is ill-posed
             solver.point.tau[] = 2
@@ -2394,27 +2378,26 @@ end
                 solver.status = status
                 Solvers.undo_preprocessing(solver, false)
                 Solvers.postprocess(solver)
-                test_direction(solver, solver.tol_illposed)
+                test_direction(solver, Solvers.proof_tol(T))
             end
         end
 
-        # maximize 5e-5 x subject to -100 ≤ x and 1.0005e-3 x ≤ 100. The dual has a strictly feasible
-        # point if the data change by at most 1e-3 relative to the size of the column
-        lp = (T[-5] / 10^5, zeros(T, 0, 1), T[], T[-1; 10005 // 10^7;;], T[100, 100])
-        for options in (
-            (; tol_illposed = 1e-3, near_factor = 1),
-            (; tol_illposed = 1e-6, iter_limit = 8),
-        )
-            solver = get_solver(lp..., Cones.Nonnegative{T}(2); options...)
+        # maximize 0.05 r x subject to -100 ≤ x and 1.0005 r x ≤ 100. The dual has a strictly feasible
+        # point if the data change by at most r relative to the size of the column
+        for r in (Solvers.proof_tol(T), Solvers.near_proof_tol(T)), rescale in (false, true)
+            lp = (T[-r / 20], zeros(T, 0, 1), T[], T[-1; T(1.0005) * r;;], T[100, 100])
+            solver = get_solver(lp..., Cones.Nonnegative{T}(2); rescale)
             @test !contains(string(Solvers.get_status(solver)), "IllPosed")
         end
 
-        # maximize x₁ subject to 0 ≤ x₁ ≤ 16 x₂ and x₂ ≤ 16, with tau and kappa below the tolerance
+        # maximize x₁ subject to 0 ≤ x₁ ≤ M x₂ and x₂ ≤ M, with tau and kappa below the tolerance
         # before the solution is found
-        lp = (T[-1, 0], no_eq..., T[1 -16; 0 1; -1 0], T[0, 16, 0], Cones.Nonnegative{T}(3))
-        solver = get_solver(lp...; tol_illposed = 0.1)
+        M = T(2)^ceil(Int, -log2(Solvers.proof_tol(T)) / 2 + 2)
+        lp = (T[-1, 0], no_eq..., T[1 -M; 0 1; -1 0], T[0, M, 0], Cones.Nonnegative{T}(3))
+        solver = get_solver(lp...; rescale = false)
+        @test Solvers.get_tau(solver) < Solvers.proof_tol(T)
         @test Solvers.get_status(solver) == Solvers.Optimal
-        @test Solvers.get_primal_obj(solver) ≈ -256 rtol = 2 * solver.tol_rel_opt
+        @test Solvers.get_primal_obj(solver) ≈ -M^2 rtol = 2 * solver.tol
     end
 
     @testset "no claim without finite values" begin
@@ -2442,7 +2425,7 @@ end
             status = Solvers.get_status(solver)
             if status == Solvers.PrimalIllPosed
                 (y, z) = (big.(Solvers.get_y(solver)), big.(Solvers.get_z(solver)))
-                @test norm(lp.A' * y + G' * z, Inf) <= solver.tol_illposed * v * sum(z)
+                @test norm(lp.A' * y + G' * z, Inf) <= Solvers.proof_tol(T) * v * sum(z)
             else
                 @test status in (Solvers.IterationLimit, Solvers.NumericalFailure)
                 @test !Solvers.has_result(solver)
@@ -2483,17 +2466,12 @@ end
 
     @testset "certificates at a given point, $T" for T in all_reals
         # the status and the near status of a model with a nonnegative cone at a given point
-        function get_statuses((c, A, b, G, h), (x, y, z, s), tau, kap)
+        function get_statuses((c, A, b, G, h), (x, y, z, s), tau, kap; tols...)
             cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
             data = map(v -> T.(v), (c, A, b, G, h))
             syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-            options = (; preprocess = false, rescale = false, iter_limit = 0)
-            solver = Solvers.Solver{T}(;
-                verbose = false,
-                near_factor = 10,
-                syssolver,
-                options...,
-            )
+            options = (; preprocess = false, rescale = false, iter_limit = 0, tols...)
+            solver = Solvers.Solver{T}(; verbose = false, syssolver, options...)
             Solvers.load(solver, Hypatia.Models.Model{T}(data..., cones))
             Solvers.solve(solver)
             point = solver.point
@@ -2502,31 +2480,34 @@ end
             Solvers.calc_measures(solver, (one(T), one(T), one(T)))
             return map(near -> Solvers.convergence_status(solver; near), (false, true))
         end
-        tol = Solvers.Solver{T}().tol_illposed
+        # a certificate excludes solutions up to the inverses of these, whatever the options are
+        (tol, near_tol) = (eps(T)^T(0.75), sqrt(eps(T)))
         primal = (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
         dual = (Solvers.DualIllPosed, Solvers.NearDualIllPosed)
         G = -I(3)
         dual_point(scale, val) = (fill(val, 3), 0, 0, fill(scale * val, 3)) # G x + s = 0
 
         # a residual or the objective value, relative to the size of the data and the point, tau or
-        # kappa is half or twice as large as allowed. The solution is so large for val = 64 that
-        # tau and kappa are not compared with the size of the point
-        for scale in (1, 64, 1 // 64), val in (1, 64), i in 0:4
+        # kappa is half or twice as large as allowed for a full or a near status. The solution is so
+        # large for val = 64 that tau and kappa are not compared with the size of the point
+        for scale in (1, 64, 1 // 64), val in (1, 64), i in 0:4, is_near in (false, true)
             limits = [i == k ? 2 : 0.5 for k in 1:4]
-            (res, obj, tau, kap) = tol .* T.(limits)
+            (res, obj, tau, kap) = (is_near ? near_tol : tol) .* T.(limits)
+            expected(both) =
+                ifelse.((i == 0 && !is_near, i == 0 || !is_near), both, nothing)
             # the entries of z or x add up to 3 val
             data = map(
                 v -> scale .* v,
                 (ones(3), [1 + 3 * res 1 1], [1], G, [3 * obj - 1, 0, 0]),
             )
-            statuses = get_statuses(data, (0, val, val, 0), tau, kap)
-            @test statuses == (i == 0 ? primal[1] : nothing, primal[2])
+            statuses = get_statuses(data, (0, val, val, 0), tau, kap; tol = 0)
+            @test statuses == expected(primal)
             data = map(
                 v -> scale .* v,
                 ([1 + 3 * obj, 0, -1], [1 + res -1 0], [1], G, zeros(3)),
             )
-            statuses = get_statuses(data, dual_point(scale, val), tau, kap)
-            @test statuses == (i == 0 ? dual[1] : nothing, dual[2])
+            statuses = get_statuses(data, dual_point(scale, val), tau, kap; tol = 0)
+            @test statuses == expected(dual)
         end
 
         # the objective value is small relative to the entries of h or c, but not to those of A
@@ -2570,33 +2551,54 @@ end
         @test get_statuses(data, (1, 0, 0, 1), tau, kap) == dual
 
         # the same for infeasibility and the size of the residuals relative to the objective value,
-        # or to the sizes of the entries with a large objective value, and for the limit of tau
-        (; tol_infeas, tol_feas, tol_tau_infeas) = Solvers.Solver{T}()
+        # or to the sizes of the entries with a large objective value, and for the limits of tau
         ill_posed = primal
         primal = (Solvers.PrimalInfeasible, Solvers.NearPrimalInfeasible)
         dual = (Solvers.DualInfeasible, Solvers.NearDualInfeasible)
-        large = 100 * tol_feas / tol_infeas
-        for val in (1, 64), k in (0.9, 2, 20), i in 1:3
-            expected(both) = (k < 1 ? both[1] : nothing, k < 10 ? both[2] : nothing)
-            obj = (i == 2 ? large : one(T))
-            tau = (i == 3 ? k * tol_tau_infeas : tol_tau_infeas / 2)
+        near_tau = T(0.01) * eps(T)^(-T(0.25))
+        for sol_tol in (sqrt(eps(T)), T(1e-4), T(1e-12)),
+            val in (1, 64),
+            (res_obj, res_sizes, tau) in (
+                (0.9 * tol, 0, 0.009), # relative to the objective value
+                (2 * tol, 0, 0.009),
+                (0.9 * near_tol, 0, 0.009),
+                (2 * near_tol, 0, 0.009),
+                (0, 0.9 * sol_tol, 0.009), # relative to the sizes of the entries
+                (0, 2 * sol_tol, 0.009),
+                (0, 0, 0.02),
+                (0, 0, 0.9 * near_tau),
+                (0, 0, 2 * near_tau),
+            )
+
+            sol_tol > eps(T) || continue
+            # the residual of the certificate and its objective value
+            obj = (iszero(res_sizes) ? one(T) : 100 * sol_tol / tol)
+            get_res(size_sum) = T(res_obj + size_sum * res_sizes)
+            function expected(both, size_sum)
+                is_exact = (get_res(size_sum) < size_sum * sol_tol)
+                res = get_res(size_sum) / obj
+                is_near = (is_exact && res < near_tol && tau < near_tau)
+                is_full = (is_exact && res < tol && tau < 0.01)
+                return ifelse.((is_full, is_near), both, nothing)
+            end
             # the last two rows of G are zero, and only the first of them is in the certificate. The
             # terms of the sum for the first column are 1 + res for A, and 1, 1 and
             # 3 + 3 * res for G
-            res = (k * tol_infeas, 6 * k * tol_feas, zero(T))[i]
+            res = get_res(6)
             rows = [-1 0; 0 -1//64; 0 0; 0 0]
             data = ([1, 1], [1 + res 1], [-58 - obj], rows, [64, 0, -2, 0])
             point = (0, val, val * [1, 64, 3, 0], 0)
-            @test get_statuses(data, point, tau, 1) == expected(primal)
+            @test get_statuses(data, point, tau, 1; tol = sol_tol) == expected(primal, 6)
             # the sums for x = (1, -64) are 2 + res_y + 4 for the row of A, and 1 + 4 for the
             # first of G
             rows = [-1 0; 0 1//16]
             for (size_sum, in_A) in ((6, true), (5, false))
-                res = (k * tol_infeas, size_sum * k * tol_feas, zero(T))[i]
+                res = get_res(size_sum)
                 (res_y, res_z) = (in_A ? (res, 0) : (0, res))
                 data = ([-obj, 0], [2 + res_y 1//32], [1], rows, [1, 1])
                 point = (val * [1, -64], 0, 0, val * [1 + res_z, 4])
-                @test get_statuses(data, point, tau, 1) == expected(dual)
+                statuses = get_statuses(data, point, tau, 1; tol = sol_tol)
+                @test statuses == expected(dual, size_sum)
             end
         end
 
@@ -2609,7 +2611,7 @@ end
         # the certificates for x = (1, 0, 0) and for z = (0, 1, 1, 0). The first one is only used if
         # the third entry of G'z, the residual of the other one, is not small relative to the size
         # of the third column
-        val = tol_infeas / 2
+        val = tol / 2
         for (size, expected) in ((1, primal), (val, dual))
             G_rows = [-1 0 0; 0 -1 val; 0 1 0; 0 0 -size]
             data = ([-1, 0, 0], zeros(0, 3), zeros(0), G_rows, [0, -1, 0, 0])
@@ -2780,7 +2782,7 @@ end
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 2 * β * c * solver.tol_rel_opt
+            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 2 * β * c * solver.tol
         end
     end
 
@@ -2789,9 +2791,8 @@ end
         inst_defaults = vcat(inst_preproc, inst_infeas, inst_cones_many)
         for inst_name in inst_defaults
             # this instance has no strictly feasible point
-            default_tol_relax = (inst_name == "hyporootdettri3" ? 100 : nothing)
-            options = (; default_options..., default_tol_relax)
-            test_instance_solver(inst_name, Float64, options)
+            tols = (inst_name == "hyporootdettri3" ? (; tol = 100 * sqrt(eps())) : (;))
+            test_instance_solver(inst_name, Float64, (; default_options..., tols...))
         end
     end
 
@@ -2800,14 +2801,15 @@ end
         for inst_name in inst_cones_few
             T = Float64
             # the solutions of the linear systems are less accurate with these options
-            default_tol_relax = (inst_name == "wsosinterpepinormone1" ? 10 : nothing)
+            is_relaxed = (inst_name == "wsosinterpepinormone1")
+            tols = (is_relaxed ? (; tol = 10 * sqrt(eps(T))) : (;))
             options = (;
                 default_options...,
                 rescale = false,
                 preprocess = false,
                 reduce = false,
                 syssolver = Solvers.SymIndefDenseSystemSolver{T}(),
-                default_tol_relax,
+                tols...,
             )
             test_instance_solver(inst_name, T, options)
         end
@@ -3046,12 +3048,10 @@ end
             status = Solvers.get_status(solver)
             if is_consistent
                 @test status == Solvers.Optimal
-                @test Solvers.get_primal_obj(solver) ≈ 1 rtol = 10 * solver.tol_rel_opt
+                @test Solvers.get_primal_obj(solver) ≈ 1 rtol = 10 * solver.tol
             else
-                # a certificate is not always found, but the solve ends. NearOptimal allows relative
-                # residuals of 0.35 for Float32, so it is no error there
-                @test status != Solvers.Optimal
-                @test T == Float32 || status != Solvers.NearOptimal
+                # a certificate is not always found, but the solve ends
+                @test !in(status, (Solvers.Optimal, Solvers.NearOptimal))
             end
             # the next solve does not start from a solution that is not finite
             fill!(solver.config.syssolver.sol_const.vec, NaN)

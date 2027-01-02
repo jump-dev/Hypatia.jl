@@ -90,9 +90,16 @@ function MOI.supports(::Optimizer, param::MOI.RawOptimizerAttribute)
     return Symbol(param.name) in Solvers.option_names
 end
 
+function unsupported_option(param::MOI.RawOptimizerAttribute)
+    return MOI.UnsupportedAttribute(
+        param,
+        "The options are $(join(Solvers.option_names, ", ")).",
+    )
+end
+
 function MOI.set(opt::Optimizer, param::MOI.RawOptimizerAttribute, value)
     if !MOI.supports(opt, param)
-        throw(MOI.UnsupportedAttribute(param))
+        throw(unsupported_option(param))
     end
     setproperty!(opt.solver, Symbol(param.name), value)
     opt.solver.reuse_setup = false # the setup may depend on the option
@@ -101,7 +108,7 @@ end
 
 function MOI.get(opt::Optimizer, param::MOI.RawOptimizerAttribute)
     if !MOI.supports(opt, param)
-        throw(MOI.UnsupportedAttribute(param))
+        throw(unsupported_option(param))
     end
     return getproperty(opt.solver, Symbol(param.name))
 end

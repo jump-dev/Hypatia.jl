@@ -508,10 +508,8 @@ end
     end
 
     @testset "options are checked before solving" begin
-        for name in (:tol_tau_infeas, :init_tol_qr)
-            message = "ArgumentError: `$name` is -1.0 but must be nonnegative"
-            @test_throws message Hypatia.Optimizer(; name => -1)
-        end
+        message = "ArgumentError: `init_tol_qr` is -1.0 but must be nonnegative"
+        @test_throws message Hypatia.Optimizer(; init_tol_qr = -1)
         opt = Hypatia.Optimizer()
         MOI.copy_to(opt, first(lp_src()))
         MOI.set(opt, MOI.Silent(), true)
@@ -587,18 +585,45 @@ end
         @test MOI.get(opt, verbose)
     end
 
+    @testset "solve again with another tolerance" begin
+        # maximize x + y for (1, x, y) in the second-order cone
+        T = Float64
+        (src, opt) = (MOI.Utilities.Model{T}(), Hypatia.Optimizer())
+        xy = MOI.add_variables(src, 2)
+        func = MOI.Utilities.operate(vcat, T, one(T), (one(T) .* xy)...)
+        MOI.add_constraint(src, func, MOI.SecondOrderCone(3))
+        MOI.set(src, MOI.ObjectiveSense(), MOI.MAX_SENSE)
+        obj = one(T) * xy[1] + one(T) * xy[2]
+        MOI.set(src, MOI.ObjectiveFunction{typeof(obj)}(), obj)
+        MOI.set(opt, MOI.Silent(), true)
+        MOI.copy_to(opt, src)
+        num_iters = map((1e-4, 1e-8, 1e-12)) do tol
+            MOI.set(opt, MOI.RawOptimizerAttribute("tol"), tol)
+            MOI.optimize!(opt)
+            @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
+            for attr in (MOI.ObjectiveValue(), MOI.DualObjectiveValue())
+                @test MOI.get(opt, attr) ≈ sqrt(2) atol = 3 * tol
+            end
+            return MOI.get(opt, MOI.BarrierIterations())
+        end
+        @test issorted(num_iters, lt = <=)
+    end
+
     @testset "RawOptimizerAttribute" begin
         opt = Hypatia.Optimizer()
-        tol_feas = MOI.RawOptimizerAttribute("tol_feas")
-        @test MOI.supports(opt, tol_feas)
-        MOI.set(opt, tol_feas, 1e-5)
-        @test MOI.get(opt, tol_feas) == 1e-5
-        @test opt.solver.tol_feas == 1e-5
-        for name in ("not_an_option", "status", "default_tol_relax")
+        tol = MOI.RawOptimizerAttribute("tol")
+        @test MOI.supports(opt, tol)
+        MOI.set(opt, tol, 1e-5)
+        @test MOI.get(opt, tol) == 1e-5
+        @test opt.solver.tol == 1e-5
+        # the error for another name lists the options
+        message = "The options are verbose, iter_limit, time_limit, tol, "
+        for name in ("not_an_option", "status", "tol_feas")
             attr = MOI.RawOptimizerAttribute(name)
             @test !MOI.supports(opt, attr)
-            @test_throws MOI.UnsupportedAttribute(attr) MOI.get(opt, attr)
-            @test_throws MOI.UnsupportedAttribute(attr) MOI.set(opt, attr, 1)
+            @test_throws MOI.UnsupportedAttribute{typeof(attr)} MOI.get(opt, attr)
+            @test_throws message MOI.get(opt, attr)
+            @test_throws message MOI.set(opt, attr, 1)
         end
 
         # every option is a constructor keyword argument and can be set
