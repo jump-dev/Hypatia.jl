@@ -165,9 +165,9 @@ change. The values used are printed above the iteration log.
     limit, or a numerical failure.
     A certificate of infeasibility must also be exact, up to rounding errors, for a model in
     which the entries of `A` and `G` change by at most `tol` relative to the sizes of their
-    row and column. It only excludes solutions up to a size, which does not depend on `tol`,
-    but is fixed for `T`. For the exact statements, see the meaning of each status in the
-    documentation.
+    row and column, unless `A` or `G` is kept as a linear operator. It only excludes
+    solutions up to a size, which does not depend on `tol`, but is fixed for `T`. For the
+    exact statements, see the meaning of each status in the documentation.
   - `preprocess::Bool = true`: remove dependent primal and dual equality
     constraints before solving. Every solution or certificate must still pass the
     tests for all constraints of the rescaled model, also for the removed ones and
