@@ -33,7 +33,7 @@ abstract type QRCholSystemSolver{T <: Real} <: SystemSolver{T} end
 
 # per-cone part of the subsystem 3 right-hand side, separate so the cone has a concrete type
 function setup_rhs3_k(
-    ::QRCholSystemSolver{T},
+    ::Union{QRCholSystemSolver{T}, SymIndefIndirectSystemSolver{T}},
     cone_k::Cones.Cone{T},
     k::Int,
     rhs::Point{T},

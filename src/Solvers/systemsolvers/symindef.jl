@@ -19,7 +19,8 @@ see S7.4 of http://www.seas.ucla.edu/~vandenbe/publications/coneprog.pdf
 TODO inverse Hessians could be avoided with w_k = (mu*H_k)\z_k in place of z_k, and the rows of
 z_k multiplied by mu*H_k
 
-SymIndefDense, SymIndefSparse and SymIndefIndirect differ in how they store and solve this system
+SymIndefDense and SymIndefSparse factorize the matrix of this system. SymIndefIndirect in indirect.jl
+eliminates z too, and is iterative
 =#
 
 # the block of z_k is -B_k, where B_k is the inverse Hessian, or the Hessian for a dual barrier
@@ -256,46 +257,6 @@ end
 free_memory(::BlockSolver) = nothing
 free_memory(solver::Sparse) = free_memory(solver.fact_cache)
 
-# MINRES, using only products with the blocks, where A and G can be linear operators
-# TODO precondition, tune tolerances, start from a good guess
-mutable struct Indirect{T <: Real} <: BlockSolver{T}
-    lhs::LinearMaps.LinearMap{T}
-    Indirect{T}() where {T <: Real} = new{T}()
-end
-
-function load(solver::Indirect{T}, model::Models.Model{T}) where {T <: Real}
-    (; n, p, q, A, G) = model
-    (x, y, z) = (1:n, n .+ (1:p), (n + p) .+ (1:q))
-    @views function mul_lhs!(b::AbstractVector, a::AbstractVector)
-        for (cone_k, idxs_k) in zip(model.cones, model.cone_idxs)
-            z_k = z[idxs_k]
-            if Cones.use_dual_barrier(cone_k)
-                Cones.hess_prod!(b[z_k], a[z_k], cone_k)
-            else
-                Cones.inv_hess_prod!(b[z_k], a[z_k], cone_k)
-            end
-        end
-        mul!(b[z], G, a[x], true, -1)
-        mul!(b[y], A, a[x])
-        mul!(b[x], A', a[y])
-        mul!(b[x], G', a[z], true, true)
-        return b
-    end
-    solver.lhs =
-        LinearMaps.LinearMap{T}(mul_lhs!, n + p + q; ismutating = true, issymmetric = true)
-    return
-end
-
-# the products use the cones at the current point, and there is no factorization
-update(::Indirect{T}, ::Models.Model{T}) where {T <: Real} = nothing
-factorize_lhs(::Indirect, ::Models.Model) = true
-
-function solve_blocks(solver::Indirect, sol::Vector, rhs::Vector)
-    fill!(sol, 0)
-    IterativeSolvers.minres!(sol, solver.lhs, rhs; initially_zero = true)
-    return
-end
-
 #=
 the system solvers
 =#
@@ -313,7 +274,6 @@ end
 
 const SymIndefDenseSystemSolver{T} = SymIndefSystemSolver{T, Dense{T}}
 const SymIndefSparseSystemSolver{T} = SymIndefSystemSolver{T, Sparse{T}}
-const SymIndefIndirectSystemSolver{T} = SymIndefSystemSolver{T, Indirect{T}}
 
 function solver_name(::SymIndefSystemSolver{T, S}) where {T, S}
     return "SymIndef$(nameof(S))SystemSolver"
