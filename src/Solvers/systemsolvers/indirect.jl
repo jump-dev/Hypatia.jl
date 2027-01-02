@@ -18,27 +18,17 @@ z = W*G*x - zrhs
 and the system in (x, y) is
 H*x + A'*y = xrhs + G'*zrhs, where H = G'*W*G
 A*x = yrhs
-so z has only rounding errors, and the residuals of an inaccurate solution are those of the two
-equations that determine x and y
 
 H is positive semidefinite for every cone, so x minimizes the energy
 x'*H*x/2 - (xrhs + G'*zrhs)'*x
-subject to A*x = yrhs. Conjugate gradients do this if they start from a solution of A*x = yrhs and
-all their directions are in the kernel of A. For this, each residual r of the first equation is
-projected onto the kernel: r - A'*v for the v that makes this smallest, which is also the residual
-for y + v instead of y. LSQR solves these least squares problems, also if rows of A are dependent
+subject to A*x = yrhs. Conjugate gradients do this from a solution of A*x = yrhs with directions in
+the kernel of A. So each residual r of the first equation is projected onto this kernel: LSQR finds
+the v that makes r - A'*v smallest, which is also the residual for y + v instead of y
 
-rounding errors make the residual that conjugate gradients update differ from that of their
-solution, and move the solution away from A*x = yrhs. So an outer loop repeats:
-- correct x if the residual of A*x = yrhs is too large, then compute z from x, and y from both
-- compute the residuals xrhs - A'*y - G'*z and yrhs - A*x from this solution. End if they are small
-  enough, or not smaller than the last time
-- run conjugate gradients from this solution, until the residual that they update is small enough
-  or rounding errors dominate. End if they do not change x
-
-the result is the solution with the smallest computed residuals. If these are not small enough, for
-example because there is no solution, it is still used, and the refinement of the direction can
-improve it, as for the other system solvers
+rounding errors move x away from A*x = yrhs, and r away from the residual of x and y. So an outer
+loop corrects x, computes z from it and then the residuals of these two equations, and restarts
+conjugate gradients, until the residuals are small enough or stop decreasing. The best solution is
+used even if its residuals are too large, since the refinement of the direction can improve it
 
 TODO precondition H
 =#
@@ -58,15 +48,14 @@ const SymIndefIndirectSystemSolver{T} = SymIndefSystemSolver{T, Indirect{T}}
 
 function load(block_solver::Indirect{T}, model::Models.Model{T}) where {T <: Real}
     (; n, p, q, A) = model
+    (block_solver.scaled_A, block_solver.row_scale) = (A, ones(T, p))
     if A isa AbstractMatrix
-        # LSQR needs fewer steps if the rows have norm 1, and only one if they are also orthogonal.
-        # A zero row is not scaled, nor one for which the sum of squares overflows or underflows
+        # LSQR needs one step if the rows are orthonormal. Norms of 1 save over 90% of the products
+        # with A for matrix completion, up to a third for network flows, and nothing for most small
+        # models. A zero row is not scaled, nor one whose sum of squares overflows or underflows
         scale = vec(inv.(sqrt.(sum(abs2, A, dims = 2))))
         block_solver.row_scale = ifelse.(0 .< scale .< Inf, scale, one(T))
         block_solver.scaled_A = Diagonal(block_solver.row_scale) * A
-    else
-        block_solver.row_scale = ones(T, p)
-        block_solver.scaled_A = A
     end
     block_solver.Gx = zeros(T, q)
     block_solver.WGx = zeros(T, q)
@@ -103,13 +92,9 @@ function solve_subsystem3(
     return sol
 end
 
-#=
-solve the system starting from the x and y in sol, until the residuals multiplied by tau are at
-most half of the largest ones that the refinement allows for the direction, which is the sum of two
-solutions. Return the largest ratio of a residual of sol to this limit, which is at most 1 if this
-succeeds. If z or the residuals of the start are not finite, then sol is NaN, and the ratio is
-infinite
-=#
+# solve the system from the x and y in sol, until the residuals multiplied by tau are at most half
+# of the largest ones allowed for the direction, which is the sum of two solutions. Return the
+# largest ratio of a residual to this limit, or Inf and a sol of NaN if the start is not finite
 function solve_iterative(
     block_solver::Indirect{T},
     solver::Solver{T},
@@ -127,17 +112,17 @@ function solve_iterative(
     fill!(sol.vec, NaN)
     best_ratio = T(Inf)
     while true
-        y_res = rhs.y - model.A * x
+        y_res = residual(rhs.y, model.A, x)
         if max_ratio(y_res, max_y_res) > 1
             x .+= least_squares(scaled_A, row_scale .* y_res)
-            y_res = rhs.y - model.A * x
+            y_res = residual(rhs.y, model.A, x)
         end
         z = mul_WG!(block_solver, model, x) - rhs.z
-        x_rhs = mul!(copy(rhs.x), model.G', z, -1, true)
-        r = x_rhs - model.A' * y
+        x_rhs = residual(rhs.x, model.G', z)
+        r = residual(x_rhs, model.A', y)
         project!(r, y, block_solver)
         # r still has the rounding errors for the y before the projection
-        x_res = (isempty(y) ? r : x_rhs - model.A' * y)
+        x_res = (isempty(y) ? r : residual(x_rhs, model.A', y))
 
         ratio = max(max_ratio(x_res, max_x_res), max_ratio(y_res, max_y_res))
         (ratio < best_ratio && all(isfinite, z)) || break
@@ -153,18 +138,11 @@ function solve_iterative(
     return best_ratio
 end
 
-#=
-update x and y, and their residual r, until r is small enough. This ends before if
-- the time limit is reached, which is not checked during the steps of LSQR
-- the curvature dir'*H*dir or the length of the step is zero, not finite, or too small to be
-  accurate, for example because the energy has no minimum along dir
-- r is below the rounding errors of H*x, so a smaller r does not show that x is more accurate. If
-  the system has no solution, this happens because x diverges
-- r'*dir is large after a step along dir. It would be zero without rounding errors and with exact
-  projections
-there is no proof that one of these tests ends this after some number of steps. A larger r is no
-reason to end, since r can increase for many steps, although the energy decreases in every step
-=#
+# update x and y, and their residual r, until r is small enough, the time limit is reached (not
+# checked in LSQR), or rounding errors dominate: the curvature dir'*H*dir or the step is inaccurate,
+# r is below the rounding errors of H*x, or r is not orthogonal to dir after a step along it. These
+# tests do not bound the number of steps. A larger r is no reason to end, since only the energy
+# decreases in every step
 function conjugate_gradients!(
     x::Vector{T},
     y::Vector{T},
@@ -185,8 +163,8 @@ function conjugate_gradients!(
         mul!(H_dir, model.G', mul_WG!(block_solver, model, dir))
         curvature = dot(dir, H_dir)
         alpha = r_sqr / curvature
-        is_late = (time() - solver.solve_time >= solver.time_limit)
-        (curvature >= floatmin(T) && 0 < alpha < Inf && !is_late) || break
+        (curvature >= floatmin(T) && 0 < alpha < Inf) || break
+        time() - solver.solve_time >= solver.time_limit && break
 
         H_norm = max(H_norm, norm(H_dir) / norm(dir))
         x_norm = max(x_norm, norm(x))
@@ -213,20 +191,23 @@ function project!(r::Vector{T}, y::Vector{T}, block_solver::Indirect{T}) where {
     return
 end
 
-# the smallest v that minimizes norm(M * v - rhs). If rows or columns are dependent except for
-# rounding errors, LSQR must stop before it treats them as independent, which would make v huge. The
-# tolerance is the default of init_tol_qr, which is for the ranks in the preprocessing
+# rhs - M * v, with the number type of rhs, which can differ from that of an operator M. Adding the
+# terms of the product to rhs instead would have larger rounding errors
+function residual(rhs::AbstractVector, M, v::AbstractVector)
+    prod = mul!(similar(rhs), M, v)
+    return prod .= rhs .- prod
+end
+
+# the smallest v that minimizes norm(M * v - rhs). The tolerance is the default of init_tol_qr,
+# since LSQR must not treat rows or columns that only differ by rounding errors as independent
 function least_squares(M, rhs::Vector{T}; tol::T = 1000 * eps(T)) where {T <: Real}
-    iszero(rhs) && return zeros(T, size(M, 2))
-    return IterativeSolvers.lsqr(M, rhs; atol = tol, btol = 0, conlim = 0)
+    v = zeros(T, size(M, 2))
+    iszero(rhs) && return v
+    return IterativeSolvers.lsqr!(v, M, rhs; atol = tol, btol = 0, conlim = 0)
 end
 
 # W*G*x, without products for the usual start of a solve, which is zero
-function mul_WG!(
-    block_solver::Indirect{T},
-    model::Models.Model{T},
-    x::Vector{T},
-) where {T <: Real}
+function mul_WG!(block_solver::Indirect, model::Models.Model, x::Vector)
     (; Gx, WGx) = block_solver
     iszero(x) && return fill!(WGx, 0)
     mul!(Gx, model.G, x)
@@ -236,9 +217,7 @@ function mul_WG!(
     return WGx
 end
 
-# largest ratio of an entry to its limit. It is not finite only if an entry is not, and zero for a
-# zero entry, even if the limit is zero. Solutions with ratios above floatmax count as equally bad,
-# so the first of them is kept
+# largest ratio of an entry to its limit, at most floatmax if all entries are finite, and 0 / 0 is 0
 function max_ratio(res::Vector{T}, max_res::Vector{T}) where {T <: Real}
     return maximum(zip(res, max_res); init = zero(T)) do (r, max_r)
         (iszero(r) || !isfinite(r)) && return abs(r)

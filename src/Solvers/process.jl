@@ -82,9 +82,7 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
 end
 
 # whether a solution may violate equalities with the right-hand side r by this much
-function is_allowed(solver::Solver{T}, violation::T, r::Vector{T}) where {T <: Real}
-    return violation <= solver.tol_feas * (1 + norm(r, Inf))
-end
+is_allowed(solver, violation, r) = (violation <= solver.tol_feas * (1 + norm(r, Inf)))
 
 # find a contradiction in the equalities M' v = r, where M consists of blocks of rows Ms and F is
 # the QR factorization of its independent columns idxs. If the removed equality j that is violated
@@ -127,26 +125,19 @@ end
 
 # the same for the equalities M v = r, with M'e = 0 and r'e < 0, but from products with M. If e gives
 # a certificate, as the part result_e of the result, save it with its status and return true
-function prove_contradiction(
-    solver::Solver{T},
-    M,
-    r::Vector{T},
-    result_e::AbstractVector{T},
-) where {T <: Real}
-    # M'e = 0 and r'e = -e'e for a least squares solution v
-    e = M * least_squares(M, r) - r
+function prove_contradiction(solver::Solver{T}, M, r::Vector{T}, result_e) where {T <: Real}
+    # M'e = 0 and r'e = e'e for a least squares solution v, before e changes its sign
+    e = residual(r, M, least_squares(M, r))
     iszero(e) && return false
     norm_e = norm(e)
-    e ./= norm(e, Inf)
+    e ./= -norm(e, Inf)
     # the equality with the largest entry of e is violated by |r'e| / |e_i| if the others hold
-    violation = norm_e * norm(e)
-    is_allowed(solver, violation, r) && return false
-    solver.verbose && println("one of them is violated by $violation if the others hold")
+    is_allowed(solver, norm_e * norm(e), r) && return false
 
     # M'e is at first only small relative to r, which can be much larger than e, and each step
     # reduces it. But a step can also lose e if M'e is only rounding errors, so test e every time
     for step in 1:3
-        step == 1 || (e -= M * least_squares(M, e; tol = zero(T)))
+        step == 1 || (e = residual(e, M, least_squares(M, e; tol = zero(T))))
         solver.result.vec .= 0
         result_e .= e
         save_certificate(solver) && return true
@@ -157,11 +148,7 @@ end
 
 # find the initial x and y for SymIndefIndirect as the functions below do, but from products with A
 # and G, which keeps dependent equalities. Return nothing if the equalities contradict each other
-function setup_iterative(
-    solver::Solver{T},
-    init_z::Vector{T},
-    init_s::Vector{T},
-) where {T <: Real}
+function setup_iterative(solver::Solver, init_z::Vector, init_s::Vector)
     (; model, result) = solver
     (; c, A, b, G, h) = model
     (solver.x_keep_idxs, solver.y_keep_idxs) = (1:(model.n), 1:(model.p))

@@ -1886,15 +1886,6 @@ end
             @test Solvers.get_status(solver) == Solvers.PrimalInfeasible
         end
 
-        # equalities that hold exactly are not violated
-        model = Hypatia.Models.Model{T}(zeros(T, 3), A, zeros(T, 2), G, ones(T, 3), cones)
-        syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
-        solver = Solvers.Solver{T}(; syssolver)
-        Solvers.load(solver, model)
-        log = get_log(solver)
-        @test Solvers.get_status(solver) == Solvers.Optimal
-        @test contains(log, "looking for contradictions") && !contains(log, "violated")
-
         # a direction that proves nothing changes nothing. It is (1, -1, 0), for the dual equalities
         # x₁ + x₂ and x₁ + (1 + δ) x₂, where δ is from G, and the cost of x₂ is small
         solvers = map((true, false)) do preprocess
@@ -1916,6 +1907,32 @@ end
         AG = [model.A; model.G]
         @test !Solvers.prove_contradiction(solvers[1], AG', model.c, result.x)
         @test iszero(result.vec)
+        # the same for equalities that hold exactly, after the product for their residual
+        max_prods[] = 1
+        op = ProductOperator(T[1 1 0], max_prods)
+        @test !Solvers.prove_contradiction(solvers[1], op, zeros(T, 1), result.y)
+    end
+
+    @testset "operators with wider numbers than the solver" begin
+        # minimize x subject to a*x = b, g*x ≤ h
+        T = Float32
+        op(x) = ProductOperator(fill(Float64(x), 1, 1), Ref(1000))
+        (no_A, no_b) = (zeros(T, 0, 1), T[])
+        for (A, b, G, h, status) in (
+            (op(1), T[1], T[-1;;], 0, Solvers.Optimal),
+            (op(0), T[1], T[-1;;], 0, Solvers.PrimalInfeasible),
+            (no_A, no_b, op(-1), -1, Solvers.Optimal),
+            (no_A, no_b, op(0), 1, Solvers.DualInfeasible),
+        )
+            cones = Cone{T}[Cones.Nonnegative{T}(1)]
+            syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
+            solver = Solvers.Solver{T}(; verbose = false, syssolver)
+            Solvers.load(solver, Hypatia.Models.Model{T}(T[1], A, b, G, T[h], cones))
+            Solvers.solve(solver)
+            @test Solvers.get_status(solver) == status
+            status == Solvers.Optimal &&
+                @test Solvers.get_primal_obj(solver) ≈ 1 rtol = test_tol(T)
+        end
     end
 
     @testset "dependent dual equalities, types of G" begin
