@@ -121,9 +121,11 @@ Hypatia's interior point solver type.
 A solve stops with the status `SlowProgress` if $max_stalled_iters iterations in a row bring no
 other status closer. Optimality and each certificate of infeasibility or ill-posedness is
 measured by the largest ratio of a tested value of the iterate to its tolerance, and is
-closer if this is smaller than at all earlier iterates, except the initial point.
-`SlowProgress` proves nothing about the model. Centering steps of a `PredOrCentStepper` are
-not counted.
+closer if this is smaller than at all earlier iterates, except the initial point. Optimality
+is also closer if the ratio of the gap is larger than those of the residuals and the absolute
+gap is smaller than at all earlier such iterates, since the gap relative to objective values that converge to zero can
+stay as large. `SlowProgress` proves nothing about the model. Centering steps of a
+`PredOrCentStepper` are not counted.
 
 # Options
 
@@ -748,7 +750,7 @@ end
 function run_iterations(solver::Solver{T}) where {T <: Real}
     (; model, stepper, point) = solver
     feas_scales = get_feas_scales(model)
-    best_ratios = ntuple(_ -> T(Inf), 5)
+    best_ratios = ntuple(_ -> T(Inf), 6)
     num_stalled = 0
 
     while true
@@ -764,8 +766,15 @@ function run_iterations(solver::Solver{T}) where {T <: Real}
         # does too, until rounding errors prevent it. The initial point is not compared: x and y
         # solve least squares problems there, and a residual can be zero by chance
         if solver.num_iters > 0
-            is_closer = (solver.claim_ratios .< best_ratios)
-            best_ratios = ifelse.(is_closer, solver.claim_ratios, best_ratios)
+            # the gap relative to objective values that converge to zero can stay as large. So if
+            # the gap is what optimality needs most, a smaller absolute gap is progress too. feas
+            # is NaN if the residuals and their tolerance are zero
+            m = solver.measures
+            feas = max(m.x_feas, m.y_feas, m.z_feas) / abs(solver.tol_feas)
+            abs_gap = (feas >= solver.claim_ratios[1] ? T(Inf) : m.gap_t / point.tau[])
+            ratios = (solver.claim_ratios..., abs_gap)
+            is_closer = (ratios .< best_ratios)
+            best_ratios = ifelse.(is_closer, ratios, best_ratios)
             num_stalled = (any(is_closer) ? 0 : num_stalled + expect_improvement(stepper))
             num_stalled == max_stalled_iters && return SlowProgress
         end
