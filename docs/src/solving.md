@@ -158,7 +158,9 @@ This system solver is never chosen automatically, because it is much slower than
 - It can be much faster if the products are fast and the method needs few steps, for example to recover a sparse signal from some entries of its transform, or to complete a matrix by minimizing its nuclear norm.
 - It is usually slower for models that `SymIndefSparseSystemSolver` solves fast, for dense matrices, in particular with many more rows than columns, and for semidefinite models with many constraints.
 - The number of steps usually increases near the solution, so a solve can take very long or stop at the time limit. Looser tolerances such as `1e-4` can help.
-- It only replaces the factorizations for the search directions. The setup factorizes constraint matrices that are not linear operators, unless `preprocess = false` and `init_use_indirect = true`, which a linear operator for the equality constraints requires. Some cones also factorize matrices.
+- The setup does not remove dependent equality constraints, but only looks for a proof that they contradict each other. It finds most of the proofs that the other system solvers find.
+- If `A` or `G` is a linear operator, Hypatia does not rescale the model, because this needs the entries. So choose units in which the rows and columns of `A` and `G` and the vectors `c`, `b` and `h` have largest absolute values near one.
+- Some cones still factorize matrices of their own size.
 
 ### Floating point types
 

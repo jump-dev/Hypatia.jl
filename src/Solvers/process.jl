@@ -81,6 +81,11 @@ function Base.:\(F::IndependentQR{T}, b::Vector{T}) where {T <: Real}
     return ldiv!(F.R, Qb[axes(F.R, 1)])
 end
 
+# whether a solution may violate equalities with the right-hand side r by this much
+function is_allowed(solver::Solver{T}, violation::T, r::Vector{T}) where {T <: Real}
+    return violation <= solver.tol_feas * (1 + norm(r, Inf))
+end
+
 # find a contradiction in the equalities M' v = r, where M consists of blocks of rows Ms and F is
 # the QR factorization of its independent columns idxs. If the removed equality j that is violated
 # most by a solution v of the others is violated by more than a solution may be, return a multiple
@@ -108,7 +113,7 @@ function find_contradiction(
     end
     res[idxs] .= 0
     (violation, j) = findmax(abs, res)
-    violation <= solver.tol_feas * (1 + norm(r, Inf)) && return nothing
+    is_allowed(solver, violation, r) && return nothing
     solver.verbose && println("one of them is violated by $violation if the others hold")
 
     # the second step reduces the rounding errors
@@ -118,6 +123,59 @@ function find_contradiction(
         e[idxs] -= F \ reduce(vcat, map(M -> M * e, Ms))
     end
     return lmul!(-sign(dot(r, e)), e)
+end
+
+# the same for the equalities M v = r, with M'e = 0 and r'e < 0, but from products with M. If e gives
+# a certificate, as the part result_e of the result, save it with its status and return true
+function prove_contradiction(
+    solver::Solver{T},
+    M,
+    r::Vector{T},
+    result_e::AbstractVector{T},
+) where {T <: Real}
+    # M'e = 0 and r'e = -e'e for a least squares solution v
+    e = M * least_squares(M, r) - r
+    iszero(e) && return false
+    norm_e = norm(e)
+    e ./= norm(e, Inf)
+    # the equality with the largest entry of e is violated by |r'e| / |e_i| if the others hold
+    violation = norm_e * norm(e)
+    is_allowed(solver, violation, r) && return false
+    solver.verbose && println("one of them is violated by $violation if the others hold")
+
+    # M'e is at first only small relative to r, which can be much larger than e, and each step
+    # reduces it. But a step can also lose e if M'e is only rounding errors, so test e every time
+    for step in 1:3
+        step == 1 || (e -= M * least_squares(M, e; tol = zero(T)))
+        solver.result.vec .= 0
+        result_e .= e
+        save_certificate(solver) && return true
+    end
+    solver.result.vec .= 0
+    return false
+end
+
+# find the initial x and y for SymIndefIndirect as the functions below do, but from products with A
+# and G, which keeps dependent equalities. Return nothing if the equalities contradict each other
+function setup_iterative(
+    solver::Solver{T},
+    init_z::Vector{T},
+    init_s::Vector{T},
+) where {T <: Real}
+    (; model, result) = solver
+    (; c, A, b, G, h) = model
+    (solver.x_keep_idxs, solver.y_keep_idxs) = (1:(model.n), 1:(model.p))
+    AG = (isempty(b) ? G : vcat(LinearMaps.LinearMap(A), LinearMaps.LinearMap(G)))
+
+    if solver.preprocess
+        solver.verbose && println("looking for contradictions in the equality constraints")
+        prove_contradiction(solver, A, b, result.y) && return nothing
+        prove_contradiction(solver, AG', c, result.x) && return nothing
+    end
+
+    init_x = IterativeSolvers.lsqr(AG, vcat(b, h - init_s))
+    init_y = IterativeSolvers.lsqr(A', mul!(copy(c), G', init_z, -1, -1))
+    return (init_x, init_y)
 end
 
 # largest absolute values in the columns (dims = 1) or rows (dims = 2) of a matrix, at least
@@ -367,13 +425,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     solver.x_keep_idxs = 1:n
     iszero(n) && return
 
-    A = model.A
-    G = model.G
-    if solver.init_use_indirect || !isa(A, AbstractMatrix) || !isa(G, AbstractMatrix)
-        return
-    end
-
-    # direct method
+    (; A, G) = model
     use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = (iszero(model.p) ? copy(G) : vcat(A, G))
     # after an elimination, AG is G * Q, whose rounding errors are relative to G
@@ -439,28 +491,14 @@ function update_dual_eq(solver::Solver{T}, init_s::Vector{T}) where {T <: Real}
     model.c = model.c[solver.x_keep_idxs]
     iszero(model.n) && return zeros(T, 0)
 
-    rhs_x = vcat(model.b, model.h - init_s)
-
-    if solver.init_use_indirect ||
-       !isa(model.A, AbstractMatrix) ||
-       !isa(model.G, AbstractMatrix)
-        # use indirect method TODO pick lsqr or lsmr
-        if iszero(model.p)
-            AG = model.G
-        else
-            AG = vcat(LinearMaps.LinearMap(model.A), LinearMaps.LinearMap(model.G))
-        end
-        return IterativeSolvers.lsqr(AG, rhs_x)
-    end
-
-    return solver.AG_fact \ rhs_x
+    return solver.AG_fact \ vcat(model.b, model.h - init_s)
 end
 
 function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model = solver.model
     p = model.p
     solver.y_keep_idxs = 1:p
-    (iszero(p) || solver.init_use_indirect) && return
+    iszero(p) && return
 
     # factorize A'
     A = model.A
@@ -545,12 +583,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
         # not reducing
         model.b = model.b[solver.y_keep_idxs]
 
-        rhs_y = mul!(copy(model.c), model.G', init_z, -1, -1)
-        if solver.init_use_indirect
-            # use indirect method TODO pick lsqr or lsmr
-            return IterativeSolvers.lsqr(model.A', rhs_y)
-        end
-        return solver.Ap_fact \ rhs_y
+        return solver.Ap_fact \ mul!(copy(model.c), model.G', init_z, -1, -1)
     end
 
     # reduce

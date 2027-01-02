@@ -216,9 +216,9 @@ end
 # the smallest v that minimizes norm(M * v - rhs). If rows or columns are dependent except for
 # rounding errors, LSQR must stop before it treats them as independent, which would make v huge. The
 # tolerance is the default of init_tol_qr, which is for the ranks in the preprocessing
-function least_squares(M, rhs::Vector{T}) where {T <: Real}
+function least_squares(M, rhs::Vector{T}; tol::T = 1000 * eps(T)) where {T <: Real}
     iszero(rhs) && return zeros(T, size(M, 2))
-    return IterativeSolvers.lsqr(M, rhs; atol = 1000 * eps(T), btol = 0, conlim = 0)
+    return IterativeSolvers.lsqr(M, rhs; atol = tol, btol = 0, conlim = 0)
 end
 
 # W*G*x, without products for the usual start of a solve, which is zero

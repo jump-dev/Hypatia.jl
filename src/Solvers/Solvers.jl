@@ -185,17 +185,18 @@ change. The values used are printed above the iteration log.
   - `preprocess::Bool = true`: remove dependent primal and dual equality
     constraints before solving. Every solution or certificate must still pass the
     tests for all constraints of the rescaled model, also for the removed ones and
-    those that `reduce` eliminates.
+    those that `reduce` eliminates. With a `SymIndefIndirectSystemSolver`, nothing is
+    removed, and this only looks for constraints that contradict each other.
   - `reduce::Union{Bool, Nothing} = nothing`: eliminate the primal equality
     constraints from the model during preprocessing, which makes `G` dense;
-    requires `preprocess`; when `nothing`, this is done if `syssolver` is a
+    requires `preprocess` and factorizes `A`, so it is not available with a
+    `SymIndefIndirectSystemSolver`; when `nothing`, this is done if `syssolver` is a
     `QRChol` system solver.
   - `rescale::Bool = true`: rescale the rows and columns of the model data, and `c`, `b`
     and `h` by a common factor, from estimates of the sizes of the variables. A solve
     after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
-    change them by many orders of magnitude, load the changed model instead.
-  - `init_use_indirect::Bool = false`: use iterative methods instead of QR
-    factorizations to find the initial point; requires `preprocess = false`.
+    change them by many orders of magnitude, load the changed model instead. Nothing is
+    rescaled if `A` or `G` is a linear operator that is not converted to a matrix.
   - `init_tol_qr::Real = 1000 * eps(T)`: in the QR factorizations used in preprocessing and
     finding the initial point, pivots at most this times the largest norm of an equality
     count as zero. These norms are those of the rows of `A` for the primal equalities, and
@@ -220,8 +221,7 @@ change. The values used are printed above the iteration log.
     matrices or linear operators `A` and `G` to dense matrices before
     preprocessing; when `nothing`, this is done if `syssolver` is a
     `QRCholDenseSystemSolver`; if `false`, `G` can still become dense because of
-    `reduce`, and linear operators require a `SymIndefIndirectSystemSolver`, without
-    `reduce` and, for an operator `A`, with `init_use_indirect`.
+    `reduce`, and linear operators require a `SymIndefIndirectSystemSolver`.
 """
 mutable struct Solver{T <: Real}
     # options (all fields before `status`), set by the constructor keyword arguments
@@ -238,7 +238,6 @@ mutable struct Solver{T <: Real}
     preprocess::Bool
     reduce::BoolOrNothing
     rescale::Bool
-    init_use_indirect::Bool
     init_tol_qr::T
     stepper::Stepper{T}
     syssolver::Union{Nothing, SystemSolver{T}}
@@ -252,7 +251,7 @@ mutable struct Solver{T <: Real}
     # helpful performance metrics for major subprocedures
     time_rescale::Float64 # rescale affine data
     time_initx::Float64 # preprocess dual equalities and finding initial x point
-    time_inity::Float64 # preprocess primal equalities and finding initial y point
+    time_inity::Float64 # the same for y, or zero if SymIndefIndirect finds it with the initial x
     time_loadsys::Float64 # initialize/load system solver
     time_upsys::Float64 # update LHS and factorization etc for directions solving
     time_upfact::Float64 # update inner factorization for directions solving only
@@ -324,7 +323,6 @@ mutable struct Solver{T <: Real}
         near_factor::Real = 1000,
         preprocess::Bool = true,
         rescale::Bool = true,
-        init_use_indirect::Bool = false,
         init_tol_qr::Real = 1000 * eps(T),
         stepper::Stepper{T} = CombinedStepper{T}(),
         syssolver::Union{Nothing, SystemSolver{T}} = nothing,
@@ -374,7 +372,6 @@ mutable struct Solver{T <: Real}
         solver.preprocess = preprocess
         solver.reduce = reduce
         solver.rescale = rescale
-        solver.init_use_indirect = init_use_indirect
         solver.init_tol_qr = init_tol_qr
         solver.stepper = stepper
         solver.syssolver = syssolver
@@ -390,15 +387,6 @@ end
 function check_options(solver::Solver{T}) where {T <: Real}
     is_qrchol = solver.syssolver isa QRCholSystemSolver{T}
 
-    if solver.init_use_indirect && (solver.preprocess || is_qrchol)
-        throw(
-            ArgumentError(
-                "`init_use_indirect = true` requires `preprocess = false` and a " *
-                "`syssolver` other than the `QRChol` ones, such as " *
-                "`Hypatia.Solvers.SymIndefIndirectSystemSolver{$T}()`",
-            ),
-        )
-    end
     if is_qrchol && !solver.preprocess # TODO only need primal eq preprocessing or reduction
         throw(
             ArgumentError(
@@ -413,6 +401,14 @@ function check_options(solver::Solver{T}) where {T <: Real}
             ArgumentError(
                 "`reduce = true` requires `preprocess = true`; otherwise set " *
                 "`reduce = false`",
+            ),
+        )
+    end
+    if solver.reduce === true && solver.syssolver isa SymIndefIndirectSystemSolver{T}
+        throw(
+            ArgumentError(
+                "`reduce = true` factorizes `A`, which a `SymIndefIndirectSystemSolver` " *
+                "should avoid; set `reduce = false` or use another `syssolver`",
             ),
         )
     end
@@ -447,19 +443,14 @@ end
 
 # check that linear operators in the data can be used with the options
 function check_operators(solver::Solver{T}) where {T <: Real}
-    (; syssolver, reduce, use_dense_model) = solver.config
+    (; syssolver, use_dense_model) = solver.config
+    (use_dense_model || syssolver isa SymIndefIndirectSystemSolver{T}) && return
     is_operator(M) = !isa(M, Union{AbstractMatrix, UniformScaling})
-    (A_op, G_op) = (is_operator(solver.orig_model.A), is_operator(solver.orig_model.G))
-    can_use_operators =
-        syssolver isa SymIndefIndirectSystemSolver{T} &&
-        !reduce &&
-        (solver.init_use_indirect || !A_op)
-    if (A_op || G_op) && !use_dense_model && !can_use_operators
+    if is_operator(solver.orig_model.A) || is_operator(solver.orig_model.G)
         throw(
             ArgumentError(
-                "a linear operator `A` or `G` requires `use_dense_model = true`, or a " *
-                "`SymIndefIndirectSystemSolver` with `reduce = false` and, for an " *
-                "operator `A`, `init_use_indirect = true` and `preprocess = false`",
+                "a linear operator `A` or `G` requires `use_dense_model = true` or a " *
+                "`SymIndefIndirectSystemSolver`",
             ),
         )
     end
@@ -681,9 +672,13 @@ end
 function setup_point(solver::Solver{T}, is_loaded::Bool) where {T <: Real}
     (init_z, init_s) = initialize_cone_point(solver.model)
 
-    # the primal equalities go first if they are eliminated, which changes [A; G], and if G is
-    # an operator, for which the initial x is found from the preprocessed A and b
-    if solver.config.reduce || !isa(solver.model.G, AbstractMatrix)
+    if solver.config.syssolver isa SymIndefIndirectSystemSolver{T}
+        # also if the setup is reused, since a contradiction depends on b or c
+        solver.time_initx = @elapsed inits = setup_iterative(solver, init_z, init_s)
+        isnothing(inits) && return
+        (init_x, init_y) = inits
+    elseif solver.config.reduce
+        # the primal equalities go first if they are eliminated, which changes [A; G]
         is_loaded && (solver.time_inity = @elapsed handle_primal_eq(solver))
         solver.status == SolveCalled || return
         init_y = update_primal_eq(solver, init_z)
