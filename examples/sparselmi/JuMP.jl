@@ -102,7 +102,7 @@ function test_extra(inst::SparseLMIJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # the smallest eigenvalue over the LMI matrices is zero at the optimum
-    tol = eps(T)^0.2
+    tol = eps(T)^0.25
     λ_min = minimum(eigmin(Symmetric(Matrix(JuMP.value.(S)))) for S in model.ext[:S_vars])
     @test λ_min ≈ 0 atol = tol
     return

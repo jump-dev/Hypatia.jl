@@ -75,7 +75,7 @@ function test_extra(inst::CovarianceEstJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check objective
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     P_vec_opt = JuMP.value.(model.ext[:P_var])
     R = (inst.complex ? Complex{T} : T)
     P_opt = Cones.svec_to_smat!(zeros(R, inst.d, inst.d), P_vec_opt, sqrt(T(2)))

@@ -60,7 +60,7 @@ function test_extra(inst::ClassicalQuantum{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check constraint
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     epi_opt = JuMP.value(model.ext[:epi])
     Entr_opt = zeros(inst.complex ? Complex{T} : T, inst.d, inst.d)
     Cones.svec_to_smat!(Entr_opt, JuMP.value.(model.ext[:entr]), sqrt(T(2)))

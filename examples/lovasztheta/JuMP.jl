@@ -88,7 +88,7 @@ function test_extra(inst::LovaszThetaJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     (stat == MOI.OPTIMAL) || return
 
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     c = cospi(inv(T(inst.n)))
     theta = inst.n * c / (1 + c)
     @test JuMP.objective_value(model) ≈ theta atol = tol rtol = tol

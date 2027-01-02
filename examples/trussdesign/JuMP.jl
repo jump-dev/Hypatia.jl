@@ -99,7 +99,7 @@ function test_extra(inst::TrussDesignJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # the optimal value is the smallest eigenvalue, and equal volumes are feasible
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     t = JuMP.objective_value(model)
     K = sum(JuMP.value.(model[:x]) .* model.ext[:Ks])
     @test t ≈ eigmin(Symmetric(Matrix(K))) atol = tol rtol = tol

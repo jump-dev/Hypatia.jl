@@ -139,7 +139,7 @@ function test_extra(inst::SignomialMinJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     if (stat == MOI.OPTIMAL) && !isnan(inst.obj_ub)
         # check objective value is correct
-        tol = eps(T)^0.2
+        tol = cbrt(eps(T))
         @test JuMP.objective_value(model) <= inst.obj_ub + tol
     end
 end

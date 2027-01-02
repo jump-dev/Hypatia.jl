@@ -56,7 +56,7 @@ function test_extra(inst::CentralPolyMatJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check objective
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     Q_opt = JuMP.value.(model.ext[:Q_var])
     λ = eigvals(Symmetric(Q_opt, :U))
     if is_domain_pos(inst.ext)
