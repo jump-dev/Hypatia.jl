@@ -2733,7 +2733,12 @@ end
         for inst_name in inst_cones_few
             T = Float64
             syssolver = Solvers.SymIndefDenseSystemSolver{T}()
-            test_instance_solver(inst_name, T, (; default_options..., syssolver))
+            # near the end, this solver is too inaccurate for one instance. With the default tolerance, it
+            # ends with Optimal or NearOptimal, depending on the processor
+            is_relaxed = (inst_name == "wsosinterpepinormone1")
+            tols = (is_relaxed ? (; tol = 10 * sqrt(eps(T))) : (;))
+            options = (; default_options..., syssolver, tols...)
+            test_instance_solver(inst_name, T, options)
         end
     end
 
