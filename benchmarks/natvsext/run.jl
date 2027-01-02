@@ -52,7 +52,7 @@ hyp_solver = (
         iter_limit = iter_limit,
         time_limit = optimizer_time_limit,
         tol = tol_loose,
-        use_dense_model = true,
+        syssolver = Hypatia.Solvers.QRCholDenseSystemSolver{Float64}(),
     ),
 )
 

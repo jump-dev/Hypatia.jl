@@ -23,15 +23,13 @@ function dense_syssolver(solver::Solver{T}) where {T <: Real}
     return solver.preprocess ? QRCholDenseSystemSolver{T}() : SymIndefDenseSystemSolver{T}()
 end
 
-# whether to use SymIndefSparse instead of the dense system solver in solver.config
+# whether to use SymIndefSparse instead of the dense solver.used_syssolver
 function is_sparse_better(solver::Solver{T}) where {T <: Real}
     # the sparse solver is only available for Float64
-    can_be_sparse = USE_GPL_LIBS && T <: Float64
-    (can_be_sparse && solver.reduce !== true && solver.use_dense_model !== true) ||
-        return false
+    (USE_GPL_LIBS && T <: Float64) || return false
 
     model = solver.model
-    max_ops = num_ops(solver.config.syssolver, solver) / sparse_op_cost
+    max_ops = num_ops(solver.used_syssolver, solver) / sparse_op_cost
     # often this shows that the dense solver is better, and there is no need to set up the matrix
     min_factor_ops(model) < max_ops || return false
 
@@ -49,16 +47,9 @@ end
 
 function num_ops(::QRCholDenseSystemSolver, solver::Solver)
     (; n, p, q) = solver.model
-    (; reduce, use_dense_model) = solver.config
-    m = n - p # dimension of the matrix of the primal form
-    if reduce || iszero(p)
-        m = min(m, q - m) # the dual form is also possible
-    end
-    m = float(max(m, 0))
-    # the QR factorization of the setup is only needed once, and it is dense unless G stays sparse.
-    # The elimination of equalities makes G dense
-    is_dense = use_dense_model || (reduce && !iszero(p))
-    setup_ops = (is_dense ? 2 * float(n)^2 * (p + q) : 0.0)
+    # the dimension of the matrix of the primal or of the dual form
+    m = float(max(min(n - p, q - (n - p)), 0))
+    setup_ops = 2 * float(n)^2 * (p + q) # the QR factorization, which is only needed once
     return q * m^2 + m^3 / 3 + setup_ops / typical_num_iters
 end
 

@@ -7,21 +7,21 @@ file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 
 #=
 QR+Cholesky linear system solver
-requires precomputed QR factorization of A'
+requires a model without equalities, which the setup eliminates by a QR factorization of A' if the
+system solver is a QRCholSystemSolver
 
 solves the 6x6 system in common.jl by first eliminating s, kap, and tau as for
-SymIndef in symindef.jl, then reducing the 3x3 symmetric indefinite system
-to a series of low-dimensional operations via a procedure similar to that
-described by S10.3 of
+SymIndef in symindef.jl, and then z, so that the system for x has the matrix G'*inv(W)*G, where W_k
+is the inverse of mu*H_k (pr bar) or mu*H_k (du bar). This is the primal form. Together with the
+elimination of the equalities, it is similar to the procedure described by S10.3 of
 http://www.seas.ucla.edu/~vandenbe/publications/coneprog.pdf
 
-if there are no equalities, for example because they were eliminated from the model, then
 QRCholDenseSystemSolver can use a dual form instead. With tau = 0 and kap eliminated, the system is
 G'*z = xrhs
 G*x + s = -zrhs
 with the equations of the cones. The setup has the QR factorization G[:, perm] = [U1 U2]*[R; 0], so
 the solutions of the first equation are z = U1*(R'\xrhs[perm]) - U2*v for any v. A change of z by
--U2*v changes s by W*U2*v, where W_k is mu*H_k (du bar) or its inverse (pr bar). So, with s for v = 0,
+-U2*v changes s by W*U2*v. So, with s for v = 0,
 v = (U2'*W*U2)\(U2'*(-zrhs - s))
 and with the final s, x[perm] = R\(U1'*(-zrhs - s)). The matrix to factorize has side q - n, and that
 of the primal form G'*inv(W)*G has side n. We use the form with the smaller matrix
@@ -62,33 +62,13 @@ function solve_subsystem3(
 ) where {T <: Real}
     model = solver.model
     copyto!(sol.vec, rhs.vec)
-    x = sol.x
-    y = sol.y
-    z = sol.z
+    (; x, z) = sol
 
-    copyto!(syssolver.QpbxGHbz, x)
-    mul!(syssolver.QpbxGHbz, model.G', z, true, true)
-
-    if !iszero(model.p)
-        lmul!(solver.Ap_fact.Q', syssolver.QpbxGHbz)
-        ldiv!(solver.Ap_fact.R', y)
-        @views copyto!(sol.vec[1:(model.p)], y)
-
-        if !isempty(syssolver.Q2div)
-            mul!(syssolver.GQ1x, syssolver.GQ1, y)
-            for (k, cone_k) in enumerate(model.cones)
-                block_hess_prod_k!(syssolver.HGQ1x_k, syssolver.GQ1x_k, k, cone_k)
-            end
-            mul!(syssolver.Q2div, syssolver.GQ2', syssolver.HGQ1x, -1, true)
-        end
+    if !isempty(x)
+        copyto!(syssolver.xGz, x)
+        mul!(syssolver.xGz, model.G', z, true, true)
+        ldiv!(x, syssolver.fact, syssolver.xGz)
     end
-
-    if !isempty(syssolver.Q2div)
-        @views x_sub2 = sol.vec[(model.p + 1):(model.n)]
-        ldiv!(x_sub2, syssolver.fact, syssolver.Q2div)
-    end
-
-    iszero(model.p) || lmul!(solver.Ap_fact.Q, x)
 
     mul!(syssolver.Gx, model.G, x)
     for (k, cone_k) in enumerate(model.cones)
@@ -96,13 +76,6 @@ function solve_subsystem3(
     end
 
     axpby!(true, syssolver.HGx, -1, z)
-
-    if !iszero(model.p)
-        copyto!(y, syssolver.Q1pbxGHbz)
-        mul!(y, syssolver.GQ1', syssolver.HGx, -1, true)
-        ldiv!(solver.Ap_fact.R, y)
-    end
-
     return sol
 end
 
@@ -158,20 +131,13 @@ mutable struct QRCholDenseSystemSolver{T <: Real} <: QRCholSystemSolver{T}
     rhs_const::Point{T}
 
     use_sqrt_hess_cones::Vector{Bool}
-    GQ1::AbstractMatrix{T}
-    GQ2::AbstractMatrix{T} # U2 in the dual form
-    QpbxGHbz::Vector{T}
-    Q1pbxGHbz::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
-    Q2div::SubArray{T, 1, Vector{T}, Tuple{UnitRange{Int}}, true}
-    GQ1x::Vector{T}
-    HGQ1x::Vector{T}
-    HGQ2::Matrix{T}
+    G::Matrix{T} # U2 in the dual form
+    HG::Matrix{T}
+    xGz::Vector{T}
     Gx::Vector{T}
     HGx::Vector{T}
-    HGQ1x_k::Vector{BlockView{T}}
-    GQ1x_k::Vector{BlockView{T}}
-    HGQ2_k::Vector{BlockView{T}}
-    GQ2_k::Vector
+    HG_k::Vector{BlockView{T}}
+    G_k::Vector{BlockView{T}}
     HGx_k::Vector{BlockView{T}}
     Gx_k::Vector{BlockView{T}}
 
@@ -185,48 +151,37 @@ end
 
 function load(syssolver::QRCholDenseSystemSolver{T}, solver::Solver{T}) where {T <: Real}
     model = solver.model
-    (n, p, q) = (model.n, model.p, model.q)
+    (n, q) = (model.n, model.q)
     cone_idxs = model.cone_idxs
+    # the setup eliminates the equalities only if solver.used_syssolver is a QRCholSystemSolver
+    @assert iszero(model.p)
 
-    # the dual form needs the QR factorization of G. That of the setup also has the rows of equalities
-    # that were not eliminated before it, even if all of them were removed after it as dependent
-    has_G_fact = !iszero(n) && size(solver.AG_fact.Q, 1) == q
-    syssolver.is_dual = has_G_fact && something(syssolver.use_dual_form, q - n < n)
+    syssolver.is_dual = !iszero(n) && something(syssolver.use_dual_form, q - n < n)
     if syssolver.is_dual
+        # the setup has factorized G
         (G_fact, syssolver.G_perm) = independent_qr(solver.AG_fact, n)
         syssolver.G_fact = IndependentQR{T}(block_reflectors(G_fact.Q), G_fact.R)
         U2 = zeros(T, q, q - n)
         U2[diagind(U2, -n)] .= 1
-        syssolver.GQ2 = lmul!(syssolver.G_fact.Q, U2)
+        syssolver.G = lmul!(syssolver.G_fact.Q, U2)
     else
-        GQ = (iszero(p) ? model.G : mul_G_Q(model.G, solver.Ap_fact.Q))
-        syssolver.GQ2 = (iszero(p) ? GQ : GQ[:, (p + 1):end])
+        syssolver.G = model.G
     end
 
-    dim = size(syssolver.GQ2, 2)
+    dim = size(syssolver.G, 2)
     syssolver.lhs_sub = Symmetric(zeros(T, dim, dim), :U)
     syssolver.lhs_sub_fact = zero(syssolver.lhs_sub)
 
     syssolver.use_sqrt_hess_cones = falses(length(cone_idxs))
 
-    syssolver.HGQ2 = zeros(T, q, dim)
-    syssolver.QpbxGHbz = zeros(T, n)
-    syssolver.Q2div = view(syssolver.QpbxGHbz, (p + 1):n)
+    syssolver.HG = zeros(T, q, dim)
+    syssolver.xGz = zeros(T, n)
     syssolver.Gx = zeros(T, q)
     syssolver.HGx = zeros(T, q)
-    syssolver.HGQ2_k = [view(syssolver.HGQ2, idxs, :) for idxs in cone_idxs]
-    syssolver.GQ2_k = [view(syssolver.GQ2, idxs, :) for idxs in cone_idxs]
+    syssolver.HG_k = [view(syssolver.HG, idxs, :) for idxs in cone_idxs]
+    syssolver.G_k = [view(syssolver.G, idxs, :) for idxs in cone_idxs]
     syssolver.HGx_k = [view(syssolver.HGx, idxs, :) for idxs in cone_idxs]
     syssolver.Gx_k = [view(syssolver.Gx, idxs, :) for idxs in cone_idxs]
-
-    if !iszero(p)
-        syssolver.GQ1 = GQ[:, 1:p]
-        syssolver.Q1pbxGHbz = view(syssolver.QpbxGHbz, 1:p)
-        syssolver.GQ1x = zeros(T, q)
-        syssolver.HGQ1x = zeros(T, q)
-        syssolver.HGQ1x_k = [view(syssolver.HGQ1x, idxs, :) for idxs in cone_idxs]
-        syssolver.GQ1x_k = [view(syssolver.GQ1x, idxs, :) for idxs in cone_idxs]
-    end
 
     setup_point_sub(syssolver, model)
     if syssolver.is_dual
@@ -274,10 +229,7 @@ function update_lhs_fact(
     model = solver.model
     lhs = syssolver.lhs_sub.data
     cones = model.cones
-    (; is_dual, use_sqrt_hess_cones) = syssolver
-    HGQ2 = syssolver.HGQ2
-    GQ2_k = syssolver.GQ2_k
-    HGQ2_k = syssolver.HGQ2_k
+    (; is_dual, use_sqrt_hess_cones, HG, G_k, HG_k) = syssolver
 
     dim = size(lhs, 1)
     @inbounds for k in eachindex(cones)
@@ -290,9 +242,9 @@ function update_lhs_fact(
         @inbounds for k in eachindex(cones)
             use_sqrt_hess_cones[k] || continue
             cone_k = cones[k]
-            arr_k = GQ2_k[k]
+            arr_k = G_k[k]
             q_k = length(model.cone_idxs[k])
-            @views prod_k = HGQ2[idx:(idx + q_k - 1), :]
+            @views prod_k = HG[idx:(idx + q_k - 1), :]
             if Cones.use_dual_barrier(cone_k) != is_dual
                 Cones.inv_sqrt_hess_prod!(prod_k, arr_k, cone_k)
             else
@@ -300,7 +252,7 @@ function update_lhs_fact(
             end
             idx += q_k
         end
-        @views outer_prod!(HGQ2[1:(idx - 1), :], lhs, true, false)
+        @views outer_prod!(HG[1:(idx - 1), :], lhs, true, false)
     else
         fill!(lhs, 0)
     end
@@ -308,8 +260,8 @@ function update_lhs_fact(
     # not sqrt cones
     @inbounds for k in eachindex(cones)
         use_sqrt_hess_cones[k] && continue
-        arr_k = GQ2_k[k]
-        prod_k = HGQ2_k[k]
+        arr_k = G_k[k]
+        prod_k = HG_k[k]
         block_hess_prod!(prod_k, arr_k, cones[k], is_dual)
         mul!(lhs, arr_k', prod_k, true, true)
     end
@@ -332,7 +284,7 @@ function solve_dual_form(
 ) where {T <: Real}
     (; model) = solver
     (; G_fact, G_perm) = syssolver
-    U2 = syssolver.GQ2
+    U2 = syssolver.G
     (; x, z, s) = sol
 
     # z and s for v = 0

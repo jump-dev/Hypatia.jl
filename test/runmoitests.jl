@@ -493,7 +493,7 @@ end
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
 
-    @testset "optimize again without the dense model option" begin
+    @testset "optimize again with another system solver" begin
         opt = Hypatia.Optimizer()
         MOI.set(opt, MOI.Silent(), true)
         MOI.copy_to(opt, first(lp_src()))
@@ -501,7 +501,8 @@ end
         MOI.optimize!(opt)
         @test opt.solver.orig_model.G === G # the original model is not modified
         @test opt.solver.model.G isa Matrix
-        MOI.set(opt, MOI.RawOptimizerAttribute("use_dense_model"), false)
+        syssolver = Hypatia.Solvers.SymIndefDenseSystemSolver{Float64}()
+        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
         MOI.optimize!(opt)
         @test !(opt.solver.model.G isa Matrix)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
@@ -517,7 +518,7 @@ end
         syssolver = Hypatia.Solvers.QRCholDenseSystemSolver{Float64}()
         MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
         @test_throws "ArgumentError: the `QRChol` system solvers" MOI.optimize!(opt)
-        # the automatic choice of the system solver and of `reduce` follows `preprocess`
+        # the automatic choice of the system solver follows `preprocess`
         MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), nothing)
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL

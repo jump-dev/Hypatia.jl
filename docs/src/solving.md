@@ -52,9 +52,12 @@ Solvers.get_x(solver)
 `Solvers.has_result(solver)` is `true` if there is a solution or certificate for the current model, which may be inaccurate, depending on the status.
 Otherwise, for example after modifying the model, the objective values are `NaN`, and `get_x`, `get_y`, `get_z` and `get_s` throw an error.
 
-Every solution or certificate passes the tests for its status on the rescaled model with all constraints, including the dependent ones that the preprocessing removes and those that the option `reduce` eliminates.
+Every solution or certificate passes the tests for its status on the rescaled model with all constraints, including the dependent ones that the preprocessing removes and those that `QRCholDenseSystemSolver` eliminates.
 The preprocessing can already find a certificate from contradictory equality constraints, after 0 iterations.
-The iterations do not correct rounding errors in the eliminated constraints, so if the solver stops early or with a near status, the option `reduce = false` can help.
+The iterations do not correct rounding errors in the eliminated constraints, which can be large if equality constraints are nearly dependent.
+If the solver then stops early or with a near status, a larger value of the option `init_tol_qr` can help, for example `sqrt(eps(T))`, so that such constraints count as dependent and are removed.
+But this can also remove a constraint that matters. The solution still meets it within the tolerance, but the result can be wrong, in the worst case `Optimal` for an infeasible model.
+The option also applies to the equality constraints of the dual.
 
 The meaning of each status below is for the rescaled model.
 It holds up to the rounding errors of the computed residuals and objective values, and if `s` and `z` are in their cones, which the solver can only test in the number type that it uses.
@@ -157,7 +160,7 @@ The solver-independent functions `set_silent` and `set_time_limit_sec` also work
 ### System solvers
 
 By default, Hypatia chooses one of two system solvers for each model, and the log shows which one.
-`QRCholDenseSystemSolver` works with dense matrices.
+`QRCholDenseSystemSolver` works with dense matrices and eliminates the equality constraints from the model, which the other system solvers keep.
 `SymIndefSparseSystemSolver` is used if its factorizations are expected to be much faster, which is often the case for large models with sparse data, unless they have large matrix, polynomial, separable spectral or log perspective cones.
 It is only available for `Float64`, and if Julia was built with the GPL libraries, as the official binaries are.
 It can be less accurate, and Hypatia does not solve again with the other one if it stops early.
@@ -170,8 +173,9 @@ nothing # hide
 
 For some large models, factorizations take too much time or memory, but products with the constraint matrices are fast.
 `SymIndefIndirectSystemSolver` uses only these products, in a conjugate gradient method, although some cones still factorize matrices of their own size.
-So the matrices can be linear operators, such as a fast Fourier transform, that are never converted to matrices unless `use_dense_model = true`.
-This system solver is never chosen automatically:
+So the matrices can be linear operators, such as a fast Fourier transform, that are never converted to matrices.
+All other system solvers convert a linear operator to a dense matrix first, which can need much more memory.
+`SymIndefIndirectSystemSolver` is never chosen automatically:
 
 - It can be much faster if the products are fast and the method needs few steps, for example to recover a sparse signal from some entries of its transform, or to complete a matrix by minimizing its nuclear norm.
 - It is usually much slower for models that `SymIndefSparseSystemSolver` solves fast, for dense matrices, and for semidefinite models with many constraints.
