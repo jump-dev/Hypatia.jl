@@ -196,8 +196,12 @@ change. The values used are printed above the iteration log.
     change them by many orders of magnitude, load the changed model instead.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
     factorizations to find the initial point; requires `preprocess = false`.
-  - `init_tol_qr::Real = 1000 * eps(T)`: tolerance for estimating the ranks of
-    the QR factorizations used in preprocessing and finding the initial point.
+  - `init_tol_qr::Real = 1000 * eps(T)`: in the QR factorizations used in preprocessing and
+    finding the initial point, pivots at most this times the largest norm of an equality
+    count as zero. These norms are those of the rows of `A` for the primal equalities, and
+    of the columns of `[A; G]` for the dual ones, or of `G` after `reduce`, in the rescaled
+    model. A larger value also removes equalities that are only nearly dependent, which can
+    change the solution.
   - `stepper::Stepper{T} = CombinedStepper{T}()`: stepping procedure, either
     `CombinedStepper` or `PredOrCentStepper`.
   - `syssolver::Union{Nothing, SystemSolver{T}} = nothing`: linear system solver for

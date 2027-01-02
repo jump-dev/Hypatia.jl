@@ -832,6 +832,51 @@ end
         end
     end
 
+    @testset "numbers of independent equalities, $T" for T in all_reals
+        # the last primal or dual equality is the sum of two others, up to a distance relative to
+        # their size. Small and large entries are not rescaled. In the dual case with `reduce`, one
+        # variable is left, and if `distance` is zero, its coefficients are rounding errors relative
+        # to G
+        M = T[cospi(T(i^2 * j) / 7 + T(i * j) / 5) for i in 1:12, j in 1:5]
+        for scale in (eps(T), inv(eps(T))),
+            distance in (zero(T), 10^5 * eps(T)),
+            is_dual in (false, true),
+            type in (Matrix, sparse),
+            reduce in (false, true)
+
+            (A, G) = (M[1:4, :], M[5:12, :])
+            if is_dual
+                foreach(N -> N[:, 5] = N[:, 1] + N[:, 2] + distance * N[:, 5], (A, G))
+            else
+                A[4, :] = A[1, :] + A[2, :] + distance * A[4, :]
+            end
+            (A, G) = (type(scale * A), type(scale * G))
+            (c, b) = (-A' * ones(T, 4) - G' * ones(T, 8), A * ones(T, 5))
+            cones = Cone{T}[Cones.Nonnegative{T}(8)]
+            model = Hypatia.Models.Model{T}(c, A, b, G, ones(T, 8), cones)
+            syssolver = Solvers.QRCholDenseSystemSolver{T}()
+            options = (; syssolver, reduce, rescale = false, use_dense_model = false)
+            solver = Solvers.Solver{T}(; default_options..., options..., iter_limit = 0)
+            Solvers.load(solver, model)
+            Solvers.solve(solver)
+            (num_y, num_x) = length.((solver.y_keep_idxs, solver.x_keep_idxs))
+            reduce && (num_x += num_y) # the variables that were eliminated
+            num_dependent = Int(iszero(distance))
+            @test num_y == (is_dual ? 4 : 4 - num_dependent)
+            @test num_x == (is_dual ? 5 - num_dependent : 5)
+        end
+
+        # large entries of an eliminated equality do not matter for the dual equalities
+        (A, G) = (T[inv(eps(T)) 0 0], T[0 1 0; 0 0 1])
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        model = Hypatia.Models.Model{T}(zeros(T, 3), A, T[0], G, ones(T, 2), cones)
+        options = (; reduce = true, rescale = false, iter_limit = 0)
+        solver = Solvers.Solver{T}(; default_options..., options...)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test length(solver.x_keep_idxs) == 2
+    end
+
     @testset "queries without a result" begin
         T = Float64
         solver = Solvers.Solver{T}(verbose = false)
@@ -2249,8 +2294,10 @@ end
             zeros(T, 3),
             cones,
         )
+        # a positive rank tolerance would remove the columns that are small relative to v
+        options = (; verbose = false, rescale = false, init_tol_qr = 0)
         for iter_limit in (1000, 12)
-            solver = Solvers.Solver{T}(; verbose = false, rescale = false, iter_limit)
+            solver = Solvers.Solver{T}(; options..., iter_limit)
             Solvers.load(solver, lp)
             Solvers.solve(solver)
             status = Solvers.get_status(solver)

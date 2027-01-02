@@ -376,6 +376,8 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     # direct method
     use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = (iszero(model.p) ? copy(G) : vcat(A, G))
+    # after an elimination, AG is G * Q, whose rounding errors are relative to G
+    tol_qr = rank_tol(solver, isnothing(solver.reduction) ? AG : solver.full_model.G)
     AG_fact =
         solver.AG_fact = if issparse(AG)
             if !use_sparse_fact
@@ -387,12 +389,12 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
                 )
                 qr!(Matrix(AG), ColumnNorm())
             else
-                qr(AG, tol = solver.init_tol_qr)
+                qr(AG, tol = tol_qr)
             end
         else
             qr!(AG, ColumnNorm())
         end
-    AG_rank = get_rank_est(AG_fact, solver.init_tol_qr)
+    AG_rank = get_rank_est(AG_fact, tol_qr)
 
     if !solver.preprocess || (AG_rank == n)
         if AG_rank < n
@@ -462,8 +464,10 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 
     # factorize A'
     A = model.A
+    Ap = (issparse(A) ? sparse(A') : Matrix(A'))
+    tol_qr = rank_tol(solver, Ap)
     Ap_fact =
-        solver.Ap_fact = if issparse(A)
+        solver.Ap_fact = if issparse(Ap)
             if !(USE_GPL_LIBS && T <: Float64)
                 @warn(
                     "using dense factorization of A' in preprocessing and initial " *
@@ -471,14 +475,14 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
                     "is not supported by SparseArrays (or GPL libs are absent)",
                     maxlog = 1
                 )
-                qr!(Matrix(A'), ColumnNorm())
+                qr!(Matrix(Ap), ColumnNorm())
             else
-                qr(sparse(A'), tol = solver.init_tol_qr)
+                qr(Ap, tol = tol_qr)
             end
         else
-            qr!(Matrix(A'), ColumnNorm())
+            qr!(Ap, ColumnNorm())
         end
-    Ap_rank = get_rank_est(Ap_fact, solver.init_tol_qr)
+    Ap_rank = get_rank_est(Ap_fact, tol_qr)
 
     if !solver.preprocess
         if Ap_rank < p
@@ -571,18 +575,25 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     return zeros(T, 0)
 end
 
+# pivots at most this count as zero in a QR factorization of M. It is relative to the largest norm
+# of a column of M
+function rank_tol(solver::Solver{T}, M::AbstractMatrix{T}) where {T <: Real}
+    max_norm = maximum(norm, eachcol(M); init = zero(T))
+    return solver.init_tol_qr * min(max_norm, floatmax(T)) # the norm can overflow
+end
+
 # (pivoted) QR factorizations are usually rank-revealing but may be unreliable
 # see http://www.math.sjsu.edu/~foster/rankrevealingcode.html
 # TODO could replace this with rank(qr_fact) when available for both dense and sparse
 @static if USE_GPL_LIBS
-    get_rank_est(qr_fact::SparseArrays.SPQR.QRSparse, init_tol_qr::Real) = rank(qr_fact)
+    get_rank_est(qr_fact::SparseArrays.SPQR.QRSparse, tol_qr::Real) = rank(qr_fact)
 end
 
-function get_rank_est(qr_fact::QRPivoted, init_tol_qr::Real)
+function get_rank_est(qr_fact::QRPivoted, tol_qr::Real)
     factors = qr_fact.factors
     rank_est = 0
     for i in diagind(factors)
-        if abs(factors[i]) > init_tol_qr
+        if abs(factors[i]) > tol_qr
             rank_est += 1
         end
     end
