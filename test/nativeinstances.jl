@@ -55,7 +55,7 @@ function rescaled_result(solver::Solvers.Solver)
         map(f -> f(solver), (Solvers.get_x, Solvers.get_y, Solvers.get_z, Solvers.get_s))
     solver.used_rescaling || return (x, y, z, s)
     (; c_scale, b_scale, h_scale) = solver
-    return (x .* c_scale, y .* b_scale, z .* h_scale, s ./ h_scale)
+    return solver.data_scale .* (x .* c_scale, y .* b_scale, z .* h_scale, s ./ h_scale)
 end
 
 # test that the result of a solver is optimal for the rescaled model with all constraints, with
@@ -70,8 +70,9 @@ function test_optimal(solver::Solvers.Solver, factor::Real)
     (p_obj, d_obj) = (dot(c, x), -dot(b, y) - dot(h, z))
     nearby_objs = (p_obj - dot(x, res_x), d_obj - dot(y, res_y) - dot(z, res_z))
     (min_obj, max_obj) = extrema((p_obj, d_obj, nearby_objs...))
-    tol_rel = solver.tol_rel_opt * max(1, min(abs(p_obj), abs(d_obj)))
-    @test max_obj - min_obj <= factor * max(solver.tol_abs_opt, tol_rel)
+    unit = solver.data_scale^2 # of the objective
+    tol_rel = solver.tol_rel_opt * max(unit, min(abs(p_obj), abs(d_obj)))
+    @test max_obj - min_obj <= factor * max(solver.tol_abs_opt * unit, tol_rel)
 end
 
 # test that the result of a solver with a primal or dual ill-posed status, or a near one, proves it
@@ -98,8 +99,8 @@ end
 function test_direction(solver::Solvers.Solver{T}, tol::Real) where {T <: Real}
     (; c, A, b, G, h) = Solvers.get_model(solver)
     h_scale = (solver.used_rescaling ? solver.h_scale : ones(T, length(h)))
-    @test Solvers.get_z(solver) ≈ solver.point.z ./ h_scale
-    @test Solvers.get_s(solver) ≈ solver.point.s .* h_scale
+    @test Solvers.get_z(solver) ≈ solver.point.z ./ h_scale / solver.data_scale
+    @test Solvers.get_s(solver) ≈ solver.point.s .* h_scale / solver.data_scale
     if Solvers.get_status(solver) in (Solvers.PrimalIllPosed, Solvers.NearPrimalIllPosed)
         (y, z) = (Solvers.get_y(solver), Solvers.get_z(solver))
         @test norm(A' * y + G' * z, Inf) <= tol * norm(z, Inf)

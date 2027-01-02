@@ -177,7 +177,116 @@ function is_zero_nearby(
     end
 end
 
-# rescale the rows and columns of the conic data to get an equivalent conic problem
+# Estimate the sizes of the unknowns of linear equations. Each equation has up to three parts:
+# for A x = b and G x + s = h, the terms with x, the term with s, and the right side, and for
+# A'y + G'z = -c, the terms with y, the terms with z, and the right side. The parts of an
+# equation should be equally large, and so should the terms of a part.
+#
+# Let M have the absolute values of the coefficients, and of the right sides in one more column.
+# Each part has weight 1, which its nonzero terms share equally. We find u and v for which the
+# row and column sums of u[i] M[i, j] v[j] are those of the weights w[i, j]. They exist and the
+# matrix is unique, since u and v minimize the sum, over the nonzeros of M, of
+# u[i] M[i, j] v[j] - w[i, j] log(u[i] v[j]). Each summand is strictly convex in log(u[i] v[j])
+# and tends to infinity with its absolute value, since w[i, j] > 0.
+#
+# The sizes are v divided by its entry for the right side. They change exactly as the units of
+# the unknowns do, if the equations connect the unknowns with a nonzero right side. We alternate
+# between u and v until no size changes by more than the factor max_change, at most 100 times.
+# An unknown in no equation has size 0.
+#
+# mul_M!(u, v) and adj_M!(v, u) are products with M and its adjoint without the right side, and
+# u_sums and v_sums are the sums of the weights
+function find_sizes(
+    mul_M!,
+    adj_M!,
+    u_sums::Vector{Int},
+    v_sums::Vector{T},
+    rhs::Vector{T},
+    max_change::T,
+) where {T <: Real}
+    ratio(sum, prod) = (prod > 0 ? sum / prod : zero(T))
+    (u, v, v_prev) = (zero.(rhs), one.(v_sums), zero.(v_sums))
+    num_rhs = count(!iszero, rhs)
+    for _ in 1:100
+        mul_M!(u, v)
+        u .= ratio.(u_sums, u .+ rhs)
+        copyto!(v_prev, v)
+        adj_M!(v, u)
+        v .= ratio.(v_sums, v)
+        num_rhs > 0 && (v .*= dot(rhs, u) / num_rhs)
+        all(j -> abs(v[j] - v_prev[j]) <= max_change * v_prev[j], eachindex(v)) && break
+    end
+    return v
+end
+
+# the sizes of x, s and z in the primal and dual equations, with the types of A and G known. The
+# rows of a cone share one size of s and one of z, except those of a nonnegative cone. So in the
+# matrices for find_sizes, the columns of such a cone are first added to one column
+function variable_sizes(
+    model::Models.Model,
+    A::AbstractMatrix,
+    G::AbstractMatrix,
+    max_change::R,
+) where {R <: Real}
+    (; n, p, q) = model
+    (A_idxs, G_idxs) = (1:p, (p + 1):(p + q))
+    is_shared = [!(cone isa Cones.Nonnegative) for cone in model.cones]
+    shared_idxs = model.cone_idxs[is_shared]
+    function sum_shared!(w)
+        foreach(idxs -> w[idxs] .= sum(view(w, idxs)), shared_idxs)
+        return w
+    end
+    # absolute values of the right sides
+    (abs_bh, abs_c) = (abs.(R[model.b; model.h]), abs.(R.(model.c)))
+
+    # the weights, from ones in place of the nonzeros of A and G
+    num_nonzeros(M, dims) = vec(count(!iszero, M; dims))
+    x_nums = [num_nonzeros(A, 2); num_nonzeros(G, 2)]
+    (y_nums, z_nums) = (num_nonzeros(A, 1), num_nonzeros(G, 1))
+    weights(nums) = inv.(R.(max.(nums, 1)))
+    primal_row_sums = (x_nums .> 0) + (1:(p + q) .> p) + (abs_bh .> 0)
+    dual_row_sums = (y_nums .> 0) + (z_nums .> 0) + (abs_c .> 0)
+    (abs_A, abs_G) = (similar(A, R), similar(G, R))
+    abs_A .= .!iszero.(A)
+    abs_G .= .!iszero.(G)
+    x_sums = abs_A' * weights(x_nums[A_idxs]) + abs_G' * weights(x_nums[G_idxs])
+    primal_col_sums = [x_sums; sum_shared!(ones(R, q))]
+    dual_col_sums = [abs_A * weights(y_nums); sum_shared!(abs_G * weights(z_nums))]
+    abs_A .= abs.(R.(A))
+    abs_G .= abs.(R.(G))
+
+    # products for the unknowns [x; s]
+    @views function mul_primal!(u, v)
+        mul!(u[A_idxs], abs_A, v[1:n])
+        mul!(u[G_idxs], abs_G, v[1:n])
+        return u[G_idxs] .+= v[(n + 1):end]
+    end
+    @views function adj_primal!(v, u)
+        mul!(v[1:n], abs_A', u[A_idxs])
+        mul!(v[1:n], abs_G', u[G_idxs], true, true)
+        v[(n + 1):end] .= u[G_idxs]
+        return sum_shared!(v[(n + 1):end])
+    end
+    # products for the unknowns [y; z]
+    @views function mul_dual!(u, v)
+        mul!(u, abs_A', v[A_idxs])
+        return mul!(u, abs_G', v[G_idxs], true, true)
+    end
+    @views function adj_dual!(v, u)
+        mul!(v[A_idxs], abs_A, u)
+        mul!(v[G_idxs], abs_G, u)
+        return sum_shared!(v[G_idxs])
+    end
+
+    sums = (primal_row_sums, primal_col_sums)
+    xs = find_sizes(mul_primal!, adj_primal!, sums..., abs_bh, max_change)
+    sums = (dual_row_sums, dual_col_sums)
+    yz = find_sizes(mul_dual!, adj_dual!, sums..., abs_c, max_change)
+    return (xs[1:n], xs[(n + 1):end], yz[G_idxs])
+end
+
+# rescale the rows and columns of the conic data, and c, b and h by a common factor, to get an
+# equivalent conic problem, from estimates of the sizes of the unknowns
 function rescale_data(solver::Solver{T}) where {T <: Real}
     solver.rescale || return false
     (A, G) = (solver.model.A, solver.model.G)
@@ -188,51 +297,67 @@ function rescale_data(solver::Solver{T}) where {T <: Real}
 end
 
 # separate method so that A and G have concrete types
-function rescale_data(solver::Solver{T}, A, G) where {T <: Real}
+function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Real}
     model = solver.model
-    (c, b, h) = (model.c, model.b, model.h)
+    (; c, b, h) = model
+    # entries of A and G can have a wider type
+    R = promote_type(T, float(eltype(A)), float(eltype(G)))
+    (x, s, z) = variable_sizes(model, A, G, R(max_change))
 
-    minval = sqrt(eps(T))
-    maxabsmin(v::AbstractVecOrMat) = mapreduce(abs, max, v; init = minval)
-    A_cols = max_abs(A, 1, minval)
-    A_rows = max_abs(A, 2, minval)
-    G_cols = max_abs(G, 1, minval)
-    G_rows = max_abs(G, 2, minval)
-
-    @inbounds solver.c_scale =
-        c_scale = T[sqrt(max(abs(c[j]), A_cols[j], G_cols[j])) for j in eachindex(c)]
-    @inbounds solver.b_scale =
-        b_scale = T[sqrt(max(abs(b[i]), A_rows[i])) for i in eachindex(b)]
-
-    h_scale = solver.h_scale = ones(T, model.q)
-    for (k, cone) in enumerate(model.cones)
-        idxs = model.cone_idxs[k]
-        if cone isa Cones.Nonnegative
-            for i in idxs
-                @inbounds h_scale[i] = sqrt(max(abs(h[i]), G_rows[i]))
-            end
-        else
-            # TODO store single scale value only?
-            @inbounds @views h_scale[idxs] .=
-                sqrt(max(maxabsmin(h[idxs]), maxabsmin(G_rows[idxs])))
-        end
+    # mu is the geometric mean of the products of the sizes of s and z, over the cones in the
+    # dual equations. Its weights are the barrier parameters, divided equally between the rows
+    nus = zeros(R, model.q)
+    for (cone, idxs) in zip(model.cones, model.cone_idxs)
+        nus[idxs] .= R(Cones.get_nu(cone)) / length(idxs)
+    end
+    ks = findall(>(0), z)
+    log_mu = dot(nus[ks], log.(s[ks]) + log.(z[ks])) / max(sum(nus[ks]), one(R))
+    # the start is the central point with mu = 1. So we multiply c, b and h by the number for which
+    # mu is one. It multiplies the solutions too
+    data_scale = exp(-log_mu / 2)
+    # without c, or without b and h, a common factor of the sizes of (y, z) or (x, s) is free. It
+    # leaves the scaled data as they are, and decides when the gap test passes. We choose it to make
+    # mu one, without a factor of c, b and h. If both are free, they change evenly
+    (no_c, no_bh) = (iszero(c), iszero(b) && iszero(h))
+    if no_c || no_bh
+        factor = (no_c && no_bh ? data_scale : data_scale^2)
+        no_c && (z .*= factor)
+        no_bh && foreach(v -> v .*= factor, (x, s))
+        data_scale = one(R)
     end
 
-    # if a scale is not finite, keep the data unchanged, since a division by it would turn
-    # entries that are too large for T into zeros, which the check of the data does not find
-    all(scale -> all(isfinite, scale), (c_scale, b_scale, h_scale)) || return false
+    to_scale(v) = (v > 0 ? T(v) : one(T)) # one for a row or column without entries
+    # a cone in no dual equation gets mu / s as the size of z, and then sqrt(s / z) is s / sqrt(mu)
+    h_scale = to_scale.(ifelse.(z .> 0, sqrt.(s) ./ sqrt.(z), s * data_scale))
+    # the scales of x and y mainly matter for rounding errors. With x in units of its size, the
+    # largest entry of each row of A becomes one, and with the factor data_scale, which b has too,
+    # so does about the largest part of b. Then the largest entry of each column of [A; G] becomes
+    # one
+    b_scale = to_scale.(data_scale * max_abs(A * Diagonal(x), 2, zero(R)))
+    # multiply by inverses, since a division by a Diagonal is an error if a scale is zero in T
+    (new_A, new_G) = (Diagonal(inv.(b_scale)) * A, Diagonal(inv.(h_scale)) * G)
+    c_scale = to_scale.(max.(max_abs(new_A, 1, zero(R)), max_abs(new_G, 1, zero(R))))
+    rmul!(new_A, Diagonal(inv.(c_scale)))
+    rmul!(new_G, Diagonal(inv.(c_scale)))
+    data_scale = T(data_scale)
+    # in this order, since a scale divided by data_scale can be rounded to few digits near zero
+    new_c = c ./ c_scale .* data_scale
+    new_b = b ./ b_scale .* data_scale
+    new_h = h ./ h_scale .* data_scale
 
-    c_diag = Diagonal(c_scale)
-    model.c = c_diag \ c
-    model.A = A / c_diag
-    model.G = G / c_diag
-    b_diag = Diagonal(b_scale)
-    model.b = b_diag \ b
-    ldiv!(b_diag, model.A)
-    h_diag = Diagonal(h_scale)
-    model.h = h_diag \ h
-    ldiv!(h_diag, model.G)
+    # keep the data unchanged if the factor of the objective or its inverse would be not finite, or
+    # if an entry would be zero that is not zero in T now, or its square not finite. The square is
+    # a margin for the initial point, which solves linear systems with A and G
+    entries(M) = (M isa SparseMatrixCSC ? nonzeros(M) : M)
+    is_kept((old, new)) = isfinite(T(new)^2) && (iszero(T(old)) || !iszero(T(new)))
+    all_kept(old, new) = all(is_kept, zip(entries(old), entries(new)))
+    new_data = (new_c, new_b, new_h, new_A, new_G)
+    is_valid = (0 < inv(data_scale^2) < Inf) && all(all_kept.((c, b, h, A, G), new_data))
+    is_valid || return false
 
+    (model.c, model.b, model.h, model.A, model.G) = new_data
+    (solver.c_scale, solver.b_scale, solver.h_scale) = (c_scale, b_scale, h_scale)
+    solver.data_scale = data_scale
     return true
 end
 
@@ -435,8 +560,8 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
 
     @views copyto!(Rpib0, model.b[solver.y_keep_idxs])
     ldiv!(solver.Ap_fact.R', Rpib0)
-    # offset = offset0 + cQ1 * (R' \ b0)
-    model.obj_offset += dot(cQ1, Rpib0)
+    # offset = offset0 + cQ1 * (R' \ b0) / data_scale^2
+    model.obj_offset += dot(cQ1, Rpib0) / solver.data_scale^2
 
     model.b = zeros(T, 0)
 
@@ -520,10 +645,12 @@ function postprocess(solver::Solver{T}) where {T <: Real}
     is_unproved && undo_preprocessing(solver, true)
     (; c, b, h) = full_model
     offset = (solver.status in certificate_statuses ? zero(T) : full_model.obj_offset)
-    primal_obj = dot(c, result.x) + offset
-    dual_obj = -dot(b, result.y) - dot(h, result.z) + offset
+    primal_obj = dot(c, result.x) / solver.data_scale^2 + offset
+    dual_obj = (-dot(b, result.y) - dot(h, result.z)) / solver.data_scale^2 + offset
 
     if solver.used_rescaling
+        foreach(v -> v ./= solver.data_scale, (result.x, result.y, result.z, result.s))
+        result.kap[] /= solver.data_scale^2
         result.s .*= solver.h_scale
         result.z ./= solver.h_scale
         result.y ./= solver.b_scale

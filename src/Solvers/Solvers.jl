@@ -190,7 +190,8 @@ change. The values used are printed above the iteration log.
     constraints from the model during preprocessing, which makes `G` dense;
     requires `preprocess`; when `nothing`, this is done if `syssolver` is a
     `QRChol` system solver.
-  - `rescale::Bool = true`: rescale the rows and columns of the model data. A solve
+  - `rescale::Bool = true`: rescale the rows and columns of the model data, and `c`, `b`
+    and `h` by a common factor, from estimates of the sizes of the variables. A solve
     after modifying `c`, `b` or `h` can keep the scaling of the loaded model, so to
     change them by many orders of magnitude, load the changed model instead.
   - `init_use_indirect::Bool = false`: use iterative methods instead of QR
@@ -300,6 +301,7 @@ mutable struct Solver{T <: Real}
     b_scale::Vector{T}
     c_scale::Vector{T}
     h_scale::Vector{T}
+    data_scale::T # factor of c, b and h, so the objective has its square as a factor
 
     function Solver{T}(;
         verbose::Bool = true,
@@ -596,6 +598,7 @@ function setup_loaded(solver::Solver{T}) where {T <: Real}
         )
     solver.result = Point(model)
     Models.convert_matrices!(model, solver.config.use_dense_model) # only matrices are rescaled
+    solver.data_scale = 1
     solver.time_rescale = @elapsed solver.used_rescaling = rescale_data(solver)
     Models.convert_entries!(model)
     check_finite(solver) || return
@@ -645,9 +648,9 @@ function setup_modified(solver::Solver{T}) where {T <: Real}
     full_model.h = copy(orig_model.h)
     if solver.used_rescaling
         # rescale using scalings computed during first load
-        full_model.c ./= solver.c_scale
-        full_model.b ./= solver.b_scale
-        full_model.h ./= solver.h_scale
+        full_model.c .= full_model.c ./ solver.c_scale .* solver.data_scale
+        full_model.b .= full_model.b ./ solver.b_scale .* solver.data_scale
+        full_model.h .= full_model.h ./ solver.h_scale .* solver.data_scale
     end
     model.obj_offset = full_model.obj_offset
     (model.c, model.b, model.h) = (full_model.c, full_model.b, full_model.h)
@@ -810,7 +813,7 @@ end
 function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <: Real}
     (; model, point, x_residual, y_residual, z_residual) = solver
     residuals = (x_residual, y_residual, z_residual)
-    measures = calc_measures(model, point, residuals, feas_scales)
+    measures = calc_measures(model, point, residuals, feas_scales, solver.data_scale)
     # tau_residual = c'*x + b'*y + h'*z + kap
     solver.tau_residual = measures.primal_obj_t - measures.dual_obj_t + point.kap[]
     solver.measures = measures
@@ -818,12 +821,14 @@ function calc_measures(solver::Solver{T}, feas_scales::NTuple{3, T}) where {T <:
     return measures
 end
 
-# measures of a point of a model, also setting the residuals
+# measures of a point of a model, also setting the residuals. Only primal_obj and dual_obj have the
+# units of the original data
 function calc_measures(
     model::Models.Model{T},
     point::Point{T},
     (x_residual, y_residual, z_residual)::NTuple{3, Vector{T}},
     (x_scale, y_scale, z_scale)::NTuple{3, T},
+    data_scale::T,
 ) where {T <: Real}
     tau = point.tau[]
 
@@ -868,19 +873,21 @@ function calc_measures(
         y_norm_res_t,
         z_norm_res_t,
         tau_feas = abs(primal_obj_t - dual_obj_t + point.kap[]),
-        primal_obj = primal_obj_t / tau + model.obj_offset,
-        dual_obj = dual_obj_t / tau + model.obj_offset,
+        primal_obj = primal_obj_t / tau / data_scale^2 + model.obj_offset,
+        dual_obj = dual_obj_t / tau / data_scale^2 + model.obj_offset,
         x_feas = x_norm_res * x_scale,
         y_feas = y_norm_res * y_scale,
         z_feas = z_norm_res * z_scale,
     )
 end
 
-# largest gap_t that meets the convergence criteria
+# largest gap_t that meets the convergence criteria, which are for the original objective. So its
+# unit is tau * data_scale^2
 function max_gap_t(solver::Solver, measures::Measures, tau::Real)
     (; primal_obj_t, dual_obj_t) = measures
-    max_tau_obj = max(tau, min(abs(primal_obj_t), abs(dual_obj_t)))
-    return max(solver.tol_abs_opt * tau, solver.tol_rel_opt * max_tau_obj)
+    obj_unit = tau * solver.data_scale^2
+    max_obj_t = max(obj_unit, min(abs(primal_obj_t), abs(dual_obj_t)))
+    return max(solver.tol_abs_opt * obj_unit, solver.tol_rel_opt * max_obj_t)
 end
 
 # status that is proved by the result set from the current iterate if the iterate meets the
@@ -901,7 +908,7 @@ function result_status(solver::Solver{T}, near::Bool) where {T <: Real}
     (; full_model, result, full_sizes) = solver
     residuals = zero.((full_model.c, full_model.b, full_model.h))
     feas_scales = get_feas_scales(full_model)
-    measures = calc_measures(full_model, result, residuals, feas_scales)
+    measures = calc_measures(full_model, result, residuals, feas_scales, solver.data_scale)
     ratios = claim_ratios(solver, full_model, result, measures, full_sizes)
     return point_status(solver, full_model, result, ratios, full_sizes, near)
 end
@@ -1143,7 +1150,7 @@ print_header_more(stepper::Stepper, solver::Solver) = nothing
 function print_iteration(stepper::Stepper, solver::Solver)
     (point, m) = (solver.point, solver.measures)
     @printf("%5d %12.4e %12.4e |", solver.num_iters, m.primal_obj, m.dual_obj)
-    @printf("%9.2e ", m.gap_t / point.tau[])
+    @printf("%9.2e ", m.gap_t / point.tau[] / solver.data_scale^2)
     if iszero(solver.model.p)
         @printf("%9.2e %9.2e ", m.x_feas, m.z_feas)
     else
