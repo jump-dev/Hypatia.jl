@@ -2283,7 +2283,7 @@ end
         # large v and a very small ε, which is ill-posed. The multiplier of the equality overflows
         # in a solution, which is divided by tau, but not in a certificate
         T = Float64
-        (v, ε) = (0.6 * floatmax(T), 1e-12)
+        (v, ε) = (0.9 * floatmax(T), 1e-12)
         G = T[v -1 0; v 1 0; 0 0 ε]
         cones = Cone{T}[Cones.Nonnegative{T}(3)]
         lp = Hypatia.Models.Model{T}(

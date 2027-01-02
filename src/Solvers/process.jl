@@ -578,7 +578,8 @@ end
 # pivots at most this count as zero in a QR factorization of M. It is relative to the largest norm
 # of a column of M
 function rank_tol(solver::Solver{T}, M::AbstractMatrix{T}) where {T <: Real}
-    return solver.init_tol_qr * maximum(norm, eachcol(M); init = zero(T))
+    max_norm = maximum(norm, eachcol(M); init = zero(T))
+    return solver.init_tol_qr * min(max_norm, floatmax(T)) # the norm can overflow
 end
 
 # (pivoted) QR factorizations are usually rank-revealing but may be unreliable
