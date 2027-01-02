@@ -31,11 +31,6 @@ function LinearAlgebra.lmul!(
     return copyto!(x, lmul!(Qt.Q.Q', x[Qt.Q.prow]))
 end
 
-# G Q, where a very inefficient method is used for sparse G and sparse QR
-# see https://github.com/JuliaLang/julia/issues/31124#issuecomment-501540818
-mul_G_Q(G, Q) = G * Q
-mul_G_Q(G::AbstractMatrix, Q::RowPermutedQ) = G[:, Q.prow] * Q.Q
-
 # Q factor and column permutation of a pivoted QR factorization
 get_Q_piv(qr_fact::QRPivoted) = (qr_fact.Q, qr_fact.p)
 
@@ -537,7 +532,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
 
     solver.y_keep_idxs = y_keep_idxs
 
-    if !solver.config.reduce
+    if !isa(solver.used_syssolver, QRCholSystemSolver{T})
         # not reducing
         # modify model to remove/reorder some dual variables y
         model.A = A[y_keep_idxs, :]
@@ -549,7 +544,7 @@ function handle_primal_eq(solver::Solver{T}) where {T <: Real}
     model.n -= Ap_rank
 
     # [GQ1 GQ2] = G0 * Q
-    GQ = mul_G_Q(convert(Matrix{T}, model.G), Ap_fact.Q)
+    GQ = model.G * Ap_fact.Q
     solver.reduction = Reduction{T}(GQ[:, 1:Ap_rank], zeros(T, Ap_rank), zeros(T, Ap_rank))
     # G = GQ2
     model.G = GQ[:, (Ap_rank + 1):end]
