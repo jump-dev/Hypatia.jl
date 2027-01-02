@@ -553,20 +553,21 @@ end
     end
 
     @testset "stop if no status gets closer, $T" for T in all_reals
-        # minimize x subject to x ≥ 1, with the solution except for s and kappa, which are given for
-        # each iteration
-        function solve_with(get_s, get_kap = get_s)
+        # minimize x subject to x ≥ 1, with the solution except for s, kappa and z, which are given
+        # for each iteration
+        function solve_with(get_s, get_kap = get_s, get_z = i -> 1; tols...)
             stepper = StubStepper{T}() do solver
                 (; point, num_iters) = solver
                 point.vec .= 1
                 point.s .= get_s(num_iters + 1)
                 point.kap .= get_kap(num_iters + 1)
+                point.z .= get_z(num_iters + 1)
                 return true
             end
             cones = Cone{T}[Cones.Nonnegative{T}(1)]
             (c, A, b, G, h) = (T[1], zeros(T, 0, 1), T[], T[-1;;], T[-1])
             options = (; near_factor = 1, rescale = false, stepper)
-            solver = Solvers.Solver{T}(; verbose = false, options...)
+            solver = Solvers.Solver{T}(; verbose = false, options..., tols...)
             Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
             Solvers.solve(solver)
             return (Solvers.get_status(solver), Solvers.get_num_iters(solver))
@@ -583,6 +584,10 @@ end
         for functions in ((i -> 2,), (i -> isodd(i) ? 0.5 : 0.75,), (half, i -> half(i)^i))
             @test solve_with(functions...) == (Solvers.SlowProgress, 11)
         end
+        # the gap 1 - z/2 gets smaller, but the residual of s has a larger ratio, which does not
+        get_z(i) = 1 - inv(T(20 * i))
+        tols = (; tol_feas = T(0.001), tol_rel_opt = T(0.01), tol_abs_opt = T(0.01))
+        @test solve_with(half, half, get_z; tols...) == (Solvers.SlowProgress, 11)
     end
 
     @testset "invalid options" begin
@@ -2141,23 +2146,26 @@ end
 
     # minimize t subject to β h + t d in the cone, where h is on the boundary and β is large:
     # the solution is t = 0, and relative to their size, all points with a small t are very
-    # close to the boundary
+    # close to the boundary. For BigFloat, also with a large c: the gap relative to the objective
+    # can then stay as large for many iterations, although the gap gets smaller
     @testset "solution on the boundary, $T" for T in all_reals
         β = T(2)^round(Int, -log2(eps(T)) / 4)
         for (cone, d, h) in (
-            (Cones.EpiNormEucl{T}(3), 1, T[1, 1, 0]),
-            (Cones.EpiNormEucl{T}(3), 1, T[1, 3 // 5, 4 // 5]),
-            (Cones.EpiNormInf{T, T}(3), 1, T[1, 1, 1]),
-            (Cones.HypoGeoMean{T}(3), -1, T[1, 1, 1]),
-        )
+                (Cones.EpiNormEucl{T}(3), 1, T[1, 1, 0]),
+                (Cones.EpiNormEucl{T}(3), 1, T[1, 3 // 5, 4 // 5]),
+                (Cones.EpiNormInf{T, T}(3), 1, T[1, 1, 1]),
+                (Cones.HypoGeoMean{T}(3), -1, T[1, 1, 1]),
+            ),
+            c in (T == BigFloat ? (1, 2^24) : (1,))
+
             G = reshape(T[-d, 0, 0], 3, 1)
             cones = Cone{T}[cone]
-            model = Hypatia.Models.Model{T}(T[1], zeros(T, 0, 1), T[], G, β * h, cones)
+            model = Hypatia.Models.Model{T}(T[c], zeros(T, 0, 1), T[], G, β * h, cones)
             solver = Solvers.Solver{T}(verbose = false)
             Solvers.load(solver, model)
             Solvers.solve(solver)
             @test Solvers.get_status(solver) == Solvers.Optimal
-            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 2 * β * solver.tol_rel_opt
+            @test Solvers.get_primal_obj(solver) ≈ 0 atol = 2 * β * c * solver.tol_rel_opt
         end
     end
 
