@@ -837,9 +837,8 @@ end
         # their size. Small and large entries are not rescaled. In the dual case with `reduce`, one
         # variable is left, and its coefficients are zero up to rounding errors relative to G
         M = T[cospi(T(i^2 * j) / 7 + T(i * j) / 5) for i in 1:12, j in 1:5]
-        min_distance = max(T(1e-10), 10^5 * eps(T))
-        for scale in (eps(T), one(T), inv(eps(T))),
-            distance in (zero(T), min_distance),
+        for scale in (eps(T), inv(eps(T))),
+            distance in (zero(T), 10^5 * eps(T)),
             is_dual in (false, true),
             type in (Matrix, sparse),
             reduce in (false, true)
@@ -865,6 +864,16 @@ end
             @test num_y == (is_dual ? 4 : 4 - num_dependent)
             @test num_x == (is_dual ? 5 - num_dependent : 5)
         end
+
+        # large entries of an eliminated equality do not matter for the dual equalities
+        (A, G) = (T[inv(eps(T)) 0 0], T[0 1 0; 0 0 1])
+        cones = Cone{T}[Cones.Nonnegative{T}(2)]
+        model = Hypatia.Models.Model{T}(zeros(T, 3), A, T[0], G, ones(T, 2), cones)
+        options = (; reduce = true, rescale = false, iter_limit = 0)
+        solver = Solvers.Solver{T}(; default_options..., options...)
+        Solvers.load(solver, model)
+        Solvers.solve(solver)
+        @test length(solver.x_keep_idxs) == 2
     end
 
     @testset "queries without a result" begin

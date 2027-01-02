@@ -377,7 +377,7 @@ function handle_dual_eq(solver::Solver{T}) where {T <: Real}
     use_sparse_fact = (USE_GPL_LIBS && T <: Float64)
     AG = (iszero(model.p) ? copy(G) : vcat(A, G))
     # after an elimination, AG is G * Q, whose rounding errors are relative to G
-    tol_qr = rank_tol(solver, solver.full_model.A, solver.full_model.G)
+    tol_qr = rank_tol(solver, isnothing(solver.reduction) ? AG : solver.full_model.G)
     AG_fact =
         solver.AG_fact = if issparse(AG)
             if !use_sparse_fact
@@ -575,11 +575,10 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
     return zeros(T, 0)
 end
 
-# tolerance for the pivots in a QR factorization of the matrix with the blocks of rows Ms, whose
-# rounding errors are relative to the largest norm of its columns
-function rank_tol(solver::Solver{T}, Ms::AbstractMatrix{T}...) where {T <: Real}
-    norms = map(M -> norm.(eachcol(M)), Ms)
-    return solver.init_tol_qr * maximum(hypot.(norms...); init = zero(T))
+# pivots at most this count as zero in a QR factorization of M. It is relative to the largest norm
+# of a column of M
+function rank_tol(solver::Solver{T}, M::AbstractMatrix{T}) where {T <: Real}
+    return solver.init_tol_qr * maximum(norm, eachcol(M); init = zero(T))
 end
 
 # (pivoted) QR factorizations are usually rank-revealing but may be unreliable
