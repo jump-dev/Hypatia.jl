@@ -77,15 +77,17 @@ The solver only tests whether `NearOptimal` or another near status holds if it s
 
 The status `PrimalInfeasible` means that `z` and `y` prove two statements:
 
-- The rescaled model has no solution `x` for which the sum of the absolute values is less than `eps(T)^(-3/4)`, which is `5.5e11` for `Float64`. So it may have larger solutions, and then the status is still `PrimalInfeasible`.
+- The rescaled model has no solution `x` for which the sum of the absolute values is less than about `eps(T)^(-3/4)`, which is `5.5e11` for `Float64`. So it may have larger solutions, and then the status is still `PrimalInfeasible`.
 - A close model is infeasible. Each entry of `A` and `G` changes by at most `tol` times the smaller of the largest absolute values in its row and in its column of `[A; G]`. A row or column of zeros does not count, so only the other one limits its entries, and if both are zero, the largest absolute value in `A` and `G` does.
 
 `DualInfeasible` means that `x` and `s` prove the same for the dual solutions `y` and `z`, so the close model itself is infeasible or unbounded.
 The size does not depend on `tol`.
 It is chosen because for larger solutions, the rounding errors of the constraints can exceed even what `NearOptimal` allows with the default `tol`.
-For the near statuses `NearPrimalInfeasible` and `NearDualInfeasible`, the size is only `eps(T)^(-1/2)`, or `6.7e7` for `Float64`.
+For the near statuses `NearPrimalInfeasible` and `NearDualInfeasible`, the size is only about `eps(T)^(-1/2)`, or `6.7e7` for `Float64`.
 A model has such large solutions, for example, if a small coefficient matters because `b` or `h` is very large. Then choose other units, or a number type with more digits.
-If the solver keeps `A` or `G` as a linear operator, the second statement is not tested.
+Because of rounding, both statements are only proved for a model whose entries differ from those of the rescaled model by at most about `k * eps(T) / 2` times their absolute values, where `k` is the largest number of nonzeros in a row or column of `[A; G]`, in `[b; h]` or in `c`, if no product underflows.
+So a model that has a solution can be called infeasible if such a change removes the solution. This is more likely with a tight `tol` or `rescale = false`.
+If the solver keeps `A` or `G` as a linear operator, this bound of the rounding errors does not apply, and the second statement is not tested.
 
 The status `PrimalIllPosed` means that `z` and `y` prove that a model close to the rescaled one has no strictly feasible point.
 Up to rounding errors in the data, each entry of `G` changes by at most `eps(T)^(3/4)`, or `1.8e-12` for `Float64`, times the largest absolute value in its row, so zero rows stay zero, and each entry of `h` by at most this value times the larger of that and its own absolute value.
