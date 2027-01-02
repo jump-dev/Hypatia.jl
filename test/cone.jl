@@ -2857,7 +2857,7 @@ function test_barrier(C::Type{Cones.EpiTrRelEntropyTri{T, R}}) where {T, R}
         return sqrt(eHe / Cones.get_nu(cone))
     end
     Cones.grad(cone)
-    # with H the Hessian at this point s, s'Hs = ν; no term of the third derivative is computed
+    # with H the Hessian at this point s, s'Hs = ν. This does not need the third derivative
     @test Cones.hess_quad(cone, point) ≈ Cones.get_nu(cone) rtol = 1e-4
     @test !cone.dder3_aux_updated
     @test Cones.update_hess_fact(cone)
