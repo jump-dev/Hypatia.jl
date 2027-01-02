@@ -122,8 +122,8 @@ A solve stops with the status `SlowProgress` if $max_stalled_iters iterations in
 other status closer. Optimality and each certificate of infeasibility or ill-posedness is
 measured by the largest ratio of a tested value of the iterate to its tolerance, and is
 closer if this is smaller than at all earlier iterates, except the initial point. Optimality
-is also closer if the gap has the largest ratio and the absolute gap is smaller than at all
-earlier such iterates, since the gap relative to objective values that converge to zero can
+is also closer if the ratio of the gap is larger than those of the residuals and the absolute
+gap is smaller than at all earlier such iterates, since the gap relative to objective values that converge to zero can
 stay as large. `SlowProgress` proves nothing about the model. Centering steps of a
 `PredOrCentStepper` are not counted.
 
@@ -767,10 +767,11 @@ function run_iterations(solver::Solver{T}) where {T <: Real}
         # solve least squares problems there, and a residual can be zero by chance
         if solver.num_iters > 0
             # the gap relative to objective values that converge to zero can stay as large. So if
-            # the gap is what optimality needs most, a smaller absolute gap is progress too
+            # the gap is what optimality needs most, a smaller absolute gap is progress too. feas
+            # is NaN if the residuals and their tolerance are zero
             m = solver.measures
             feas = max(m.x_feas, m.y_feas, m.z_feas) / abs(solver.tol_feas)
-            abs_gap = (feas < solver.claim_ratios[1] ? m.gap_t / point.tau[] : T(Inf))
+            abs_gap = (feas >= solver.claim_ratios[1] ? T(Inf) : m.gap_t / point.tau[])
             ratios = (solver.claim_ratios..., abs_gap)
             is_closer = (ratios .< best_ratios)
             best_ratios = ifelse.(is_closer, ratios, best_ratios)

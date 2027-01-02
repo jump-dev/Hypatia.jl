@@ -553,24 +553,28 @@ end
     end
 
     @testset "stop if no status gets closer, $T" for T in all_reals
-        # minimize x subject to x ≥ 1, with the solution except for s, kappa and z, which are given
-        # for each iteration
-        function solve_with(get_s, get_kap = get_s, get_z = i -> 1; tols...)
+        # minimize x subject to G x + s = h and s ≥ 0, with a function that sets the iterates
+        function solve_points(set_point, G, h; tols...)
             stepper = StubStepper{T}() do solver
-                (; point, num_iters) = solver
-                point.vec .= 1
-                point.s .= get_s(num_iters + 1)
-                point.kap .= get_kap(num_iters + 1)
-                point.z .= get_z(num_iters + 1)
+                solver.point.vec .= 1
+                set_point(solver.point, solver.num_iters + 1)
                 return true
             end
-            cones = Cone{T}[Cones.Nonnegative{T}(1)]
-            (c, A, b, G, h) = (T[1], zeros(T, 0, 1), T[], T[-1;;], T[-1])
+            cones = Cone{T}[Cones.Nonnegative{T}(length(h))]
+            (c, A, b) = (T[1], zeros(T, 0, 1), T[])
             options = (; near_factor = 1, rescale = false, stepper)
             solver = Solvers.Solver{T}(; verbose = false, options..., tols...)
             Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, h, cones))
             Solvers.solve(solver)
             return (Solvers.get_status(solver), Solvers.get_num_iters(solver))
+        end
+        # for x ≥ 1, with the solution except for s, kappa and z
+        function solve_with(get_s, get_kap = get_s, get_z = i -> 1; tols...)
+            return solve_points(T[-1;;], T[-1]; tols...) do point, i
+                point.s .= get_s(i)
+                point.kap .= get_kap(i)
+                return point.z .= get_z(i)
+            end
         end
 
         # the solution gets closer very slowly, or not at all in nine iterations
@@ -588,6 +592,16 @@ end
         get_z(i) = 1 - inv(T(20 * i))
         tols = (; tol_feas = T(0.001), tol_rel_opt = T(0.01), tol_abs_opt = T(0.01))
         @test solve_with(half, half, get_z; tols...) == (Solvers.SlowProgress, 11)
+        # for 0 ≤ x ≤ 2^12, with residuals of zero and objective values r and -r: the gap 2 r is
+        # halved in each iteration, but relative to max(1, r) only after 12 iterations
+        result =
+            solve_points(T[-1; 1;;], T[0, 2 ^ 12]; tols..., tol_feas = zero(T)) do point, i
+                r = T(2)^(12 - i)
+                point.x .= r
+                point.s .= (r, 2^12 - r)
+                return point.z .= (1 + r / 2^12, r / 2^12)
+            end
+        @test result == (Solvers.Optimal, 20)
     end
 
     @testset "invalid options" begin
