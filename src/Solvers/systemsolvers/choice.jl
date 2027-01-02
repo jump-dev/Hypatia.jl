@@ -18,18 +18,13 @@ nonzeros of A and G, so the choice is reproducible
 const sparse_op_cost = 30
 const typical_num_iters = 20
 
-# the system solver to use if the sparse one is not better. QRCholDense needs the preprocessing
-function dense_syssolver(solver::Solver{T}) where {T <: Real}
-    return solver.preprocess ? QRCholDenseSystemSolver{T}() : SymIndefDenseSystemSolver{T}()
-end
-
-# whether to use SymIndefSparse instead of the dense solver.used_syssolver
+# whether to use SymIndefSparse instead of QRCholDense
 function is_sparse_better(solver::Solver{T}) where {T <: Real}
     # the sparse solver is only available for Float64
     (USE_GPL_LIBS && T <: Float64) || return false
 
     model = solver.model
-    max_ops = num_ops(solver.used_syssolver, solver) / sparse_op_cost
+    max_ops = qrchol_ops(model) / sparse_op_cost
     # often this shows that the dense solver is better, and there is no need to set up the matrix
     min_factor_ops(model) < max_ops || return false
 
@@ -38,15 +33,10 @@ function is_sparse_better(solver::Solver{T}) where {T <: Real}
     return fact_ops(block_solver.fact_cache, block_solver.lhs) < max_ops
 end
 
-# numbers of operations at each iteration, for matrices A and G without dependent equalities
-
-function num_ops(::SymIndefDenseSystemSolver, solver::Solver)
-    (; n, p, q) = solver.model
-    return float(n + p + q)^3 / 3
-end
-
-function num_ops(::QRCholDenseSystemSolver, solver::Solver)
-    (; n, p, q) = solver.model
+# number of operations of QRCholDense at each iteration, for matrices A and G without dependent
+# equalities
+function qrchol_ops(model::Models.Model)
+    (; n, p, q) = model
     # the dimension of the matrix of the primal or of the dual form
     m = float(max(min(n - p, q - (n - p)), 0))
     setup_ops = 2 * float(n)^2 * (p + q) # the QR factorization, which is only needed once

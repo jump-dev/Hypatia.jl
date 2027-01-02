@@ -514,12 +514,9 @@ end
         opt = Hypatia.Optimizer()
         MOI.copy_to(opt, first(lp_src()))
         MOI.set(opt, MOI.Silent(), true)
-        MOI.set(opt, MOI.RawOptimizerAttribute("preprocess"), false)
-        syssolver = Hypatia.Solvers.QRCholDenseSystemSolver{Float64}()
-        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), syssolver)
-        @test_throws "ArgumentError: the `QRChol` system solvers" MOI.optimize!(opt)
-        # the automatic choice of the system solver follows `preprocess`
-        MOI.set(opt, MOI.RawOptimizerAttribute("syssolver"), nothing)
+        MOI.set(opt, MOI.RawOptimizerAttribute("init_tol_qr"), -1)
+        @test_throws message MOI.optimize!(opt)
+        MOI.set(opt, MOI.RawOptimizerAttribute("init_tol_qr"), 1e-12)
         MOI.optimize!(opt)
         @test MOI.get(opt, MOI.TerminationStatus()) == MOI.OPTIMAL
     end
