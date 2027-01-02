@@ -90,7 +90,7 @@ function test_extra(inst::DOptimalDesignJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check objective
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     V = model.ext[:V]
     np_opt = JuMP.value.(model.ext[:np_var])
     logdet_val = logdet(Symmetric(V * Diagonal(np_opt) * V'))

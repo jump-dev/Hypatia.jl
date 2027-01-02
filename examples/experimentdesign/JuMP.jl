@@ -64,7 +64,7 @@ function test_extra(inst::ExperimentDesignJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check objective
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     V = model.ext[:V]
     x_opt = JuMP.value.(model.ext[:x])
     λ = eigvals(Symmetric(V * Diagonal(x_opt) * V', :U))

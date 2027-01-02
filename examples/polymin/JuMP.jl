@@ -106,7 +106,7 @@ function test_extra(inst::PolyMinJuMP{T}, model::JuMP.Model) where {T}
     @test stat == MOI.OPTIMAL
     if (stat == MOI.OPTIMAL) && !isnan(inst.true_min)
         # check objective value is correct
-        tol = eps(T)^0.1
+        tol = eps(T)^0.25
         @test JuMP.objective_value(model) ≈ inst.true_min atol = tol rtol = tol
     end
 end

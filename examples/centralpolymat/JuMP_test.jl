@@ -5,7 +5,6 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 100,)
 insts = OrderedDict()
 insts["minimal"] = [
     # rootdet
@@ -50,7 +49,7 @@ insts["fast"] = [
 insts["various"] = [
     ((2, 5, MatNegSqrtEigOrd()),),
     ((2, 5, MatNegLogEigOrd()),),
-    ((2, 4, MatPower12EigOrd(1.5)), nothing, relaxed_tols),
+    ((2, 4, MatPower12EigOrd(1.5)),),
     ((2, 4, MatNegEntropyEigOrd()),),
     ((2, 10, MatNegRtdetEFExp()),),
     ((2, 8, MatNegRtdetEFPow()),),
@@ -65,7 +64,7 @@ insts["various"] = [
     ((3, 5, MatPower12(1.5)),),
     ((3, 5, MatNegEntropyConj()),),
     ((3, 4, MatNegPower01Conj(0.3)),),
-    ((5, 2, MatNegEntropyConjEigOrd()), nothing, relaxed_tols),
+    ((5, 2, MatNegEntropyConjEigOrd()),),
     ((5, 2, MatPower12ConjEigOrd(1.5)),),
     ((5, 3, MatNegSqrtConjDirect()),),
     ((5, 3, MatNegLogDirect()),),

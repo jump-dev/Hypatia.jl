@@ -25,9 +25,9 @@ insts["various"] = [
     ((8, true, true),),
     ((200, false, false),),
     ((200, true, false),),
-    ((15, false, true), nothing, (default_tol_relax = 100,)),
+    ((15, false, true),),
     ((300, false, false),),
     ((250, true, false),),
-    ((17, false, true), nothing, (default_tol_relax = 1000,)),
+    ((17, false, true),),
 ]
 return (ClassicalQuantum, insts)

@@ -5,7 +5,6 @@ This Julia package Hypatia.jl is released under the MIT license; see LICENSE
 file in the root directory or at https://github.com/jump-dev/Hypatia.jl
 =#
 
-relaxed_tols = (default_tol_relax = 1000,)
 insts = OrderedDict()
 insts["minimal"] = [
     # geomean
@@ -45,19 +44,19 @@ insts["various"] = [
     ((1000, VecNegLog()),),
     ((3000, VecLogCone()),),
     ((7000, VecNegEntropy()),),
-    ((500, VecNegLogEF()), nothing, relaxed_tols),
-    ((1000, VecNegLogEF()), nothing, relaxed_tols),
-    ((1000, VecNegSqrt()), nothing, relaxed_tols),
-    ((500, VecNegSqrtEF()), nothing, relaxed_tols),
-    ((500, VecNegSqrtConj()), nothing, relaxed_tols),
-    ((500, VecNegSqrtConjEF()), nothing, relaxed_tols),
+    ((500, VecNegLogEF()),),
+    ((1000, VecNegLogEF()),),
+    ((1000, VecNegSqrt()),),
+    ((500, VecNegSqrtEF()),),
+    ((500, VecNegSqrtConj()),),
+    ((500, VecNegSqrtConjEF()),),
     ((1000, VecNegPower01(0.4)),),
-    ((500, VecNegPower01EF(0.4)), nothing, relaxed_tols),
+    ((500, VecNegPower01EF(0.4)),),
     ((1000, VecPower12(1.5)),),
-    ((500, VecPower12EF(1.5)), nothing, relaxed_tols),
-    ((2000, VecNegLog()), nothing, relaxed_tols),
-    ((100, VecNegLogEF()), nothing, relaxed_tols),
-    ((400, VecNegEntropy()), nothing, relaxed_tols),
-    ((4000, VecNegEntropy()), nothing, relaxed_tols),
+    ((500, VecPower12EF(1.5)),),
+    ((2000, VecNegLog()),),
+    ((100, VecNegLogEF()),),
+    ((400, VecNegEntropy()),),
+    ((4000, VecNegEntropy()),),
 ]
 return (NonparametricDistrJuMP, insts)

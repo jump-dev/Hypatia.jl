@@ -91,7 +91,7 @@ function test_extra(inst::CovarianceSelectionJuMP{T}, model::JuMP.Model) where {
     (stat == MOI.OPTIMAL) || return
 
     # the cliques of a banded pattern are consecutive vertices
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     (n, w) = (inst.side, inst.bandwidth)
     S = model.ext[:S]
     obj =

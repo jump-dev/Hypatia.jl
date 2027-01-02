@@ -657,22 +657,20 @@ end
 
     # real types, tolerances, and tests to include for MOI.Test tests
     test_T = [
-        (Float64, 2 * sqrt(sqrt(eps())), 4, String[], String[]),
+        (Float64, 2 * sqrt(sqrt(eps())), String[]),
         (
             BigFloat,
             2 * eps(BigFloat)^0.15,
-            1,
             String["test_linear", "test_conic", "test_modification"],
-            String["test_linear_INFEASIBLE_2",],
         ),
     ]
 
-    @testset "MOI.Test tests: $T" for (T, tol_test, tol_relax, includes, excludes) in test_T
+    @testset "MOI.Test tests: $T" for (T, tol_test, includes) in test_T
         println("\nstarting MOI.Test tests: $T")
         model = MOI.Bridges.full_bridge_optimizer(
             MOI.Utilities.CachingOptimizer(
                 MOI.Utilities.UniversalFallback(MOI.Utilities.Model{T}()),
-                Hypatia.Optimizer{T}(; default_tol_relax = tol_relax),
+                Hypatia.Optimizer{T}(),
             ),
             T,
         )
@@ -687,7 +685,7 @@ end
                 MOI.ObjectiveBound,
             ],
         )
-        MOI.Test.runtests(model, config, include = includes, exclude = excludes)
+        MOI.Test.runtests(model, config, include = includes)
         MOI.Test.runtests(model, config, test_module = LRO.Test)
     end
 end;

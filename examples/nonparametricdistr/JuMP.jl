@@ -57,7 +57,7 @@ function test_extra(inst::NonparametricDistrJuMP{T}, model::JuMP.Model) where {T
     (stat == MOI.OPTIMAL) || return
 
     # check objective and constraints
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     p_opt = JuMP.value.(model.ext[:p_var])
     @test sum(p_opt) ≈ inst.d atol = tol rtol = tol
     @test minimum(p_opt) >= -tol

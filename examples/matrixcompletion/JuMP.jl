@@ -99,7 +99,7 @@ function test_extra(inst::MatrixCompletionJuMP{T}, model::JuMP.Model) where {T}
     (stat == MOI.OPTIMAL) || return
 
     # check objective and feasibility
-    tol = eps(T)^0.2
+    tol = cbrt(eps(T))
     x_opt = JuMP.value.(model.ext[:x_var])
     x_geom = exp(sum(log, x_opt) / length(x_opt))
     @test x_geom >= 1 - tol

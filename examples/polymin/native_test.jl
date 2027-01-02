@@ -15,7 +15,7 @@ insts["minimal"] = [
     ((true, :absball2d, 1, false, true),),
     ((false, :motzkin, 3, true, true),),
     ((false, :motzkin_ball, 3, false, false),),
-    ((false, :motzkin_ellipsoid, 3, false, true), (default_tol_relax = 1000,)),
+    ((false, :motzkin_ellipsoid, 3, false, true),),
 ]
 insts["fast"] = [
     ((false, 1, 30, true, true),),
@@ -53,7 +53,7 @@ insts["fast"] = [
     ((false, :magnetism7_ball, 2, true, true),),
     ((false, :motzkin, 3, true, true),),
     ((false, :motzkin_ball, 3, true, true),),
-    ((false, :motzkin_ellipsoid, 3, true, true), (default_tol_relax = 10,)),
+    ((false, :motzkin_ellipsoid, 3, true, true),),
     ((false, :reactiondiffusion, 4, true, true),),
     ((false, :robinson, 8, true, true),),
     ((false, :robinson_ball, 8, true, true),),

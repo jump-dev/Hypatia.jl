@@ -51,7 +51,7 @@ insts["fast"] = [
 insts["various"] = [
     ((400, MatNegRtdet()),),
     ((70, MatNegRtdetEFExp()),),
-    ((40, MatNegRtdetEFPow()), nothing, (default_tol_relax = 100,)),
+    ((40, MatNegRtdetEFPow()),),
     ((200, MatNegSqrt()),),
     ((10, MatNegSqrtConjEigOrd()),),
     ((125, MatNegSqrtConjDirect()),),
@@ -64,6 +64,6 @@ insts["various"] = [
     ((80, MatNegPower01(0.4)),),
     ((40, MatNegPower01Conj(0.6)),),
     ((15, MatPower12(1.5)),),
-    ((9, MatPower12EigOrd(1.5)), nothing, (default_tol_relax = 100,)),
+    ((9, MatPower12EigOrd(1.5)),),
 ]
 return (ExperimentDesignJuMP, insts)
