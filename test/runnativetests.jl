@@ -745,25 +745,32 @@ end
         @test Solvers.get_status(solver) == Solvers.Optimal
         @test Solvers.get_primal_obj(solver) ≈ 2 * obj rtol = 1e-6
 
-        # after modifying b, the start with an operator G is that of a new setup, where the
-        # preprocessing reorders the equalities
-        G = LinearMaps.LinearMap(Matrix{T}(-I, 2, 2))
+        # after modifying b, the start is that of a new setup, also if the preprocessing reorders
+        # the equalities
+        G = Matrix{T}(-I, 2, 2)
         cones = Cone{T}[Cones.Nonnegative{T}(2)]
-        starts = map((T[1, 4], T[1, 2])) do b
-            (c, A, h) = (zeros(T, 2), T[1 0; 0 2], ones(T, 2))
-            model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
-            syssolver = Solvers.SymIndefIndirectSystemSolver{T}()
-            solver = Solvers.Solver{T}(; verbose = false, iter_limit = 0, syssolver)
-            Solvers.load(solver, model)
-            Solvers.solve(solver)
-            @test solver.reuse_setup && solver.y_keep_idxs == [2, 1]
-            if b != T[1, 4]
-                Solvers.modify_b(solver, T[1, 4])
+        for (G, syssolver_type, y_keep_idxs) in (
+            (G, Solvers.SymIndefDenseSystemSolver, [2, 1]),
+            (LinearMaps.LinearMap(G), Solvers.SymIndefIndirectSystemSolver, [1, 2]),
+        )
+            starts = map((T[1, 4], T[1, 2])) do b
+                (c, A, h) = (zeros(T, 2), T[1 0; 0 2], ones(T, 2))
+                model = Hypatia.Models.Model{T}(c, A, b, G, h, cones)
+                # the rescaling depends on b
+                options = (; verbose = false, iter_limit = 0, rescale = false)
+                solver =
+                    Solvers.Solver{T}(; options..., syssolver = syssolver_type{T}())
+                Solvers.load(solver, model)
                 Solvers.solve(solver)
+                @test solver.reuse_setup && solver.y_keep_idxs == y_keep_idxs
+                if b != T[1, 4]
+                    Solvers.modify_b(solver, T[1, 4])
+                    Solvers.solve(solver)
+                end
+                return Solvers.get_x(solver)
             end
-            return Solvers.get_x(solver)
+            @test starts[1] ≈ starts[2]
         end
-        @test starts[1] ≈ starts[2]
     end
 
     @testset "modifying entries of vectors that are shared" begin
