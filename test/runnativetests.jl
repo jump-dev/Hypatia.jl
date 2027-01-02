@@ -266,7 +266,12 @@ end
         (x_unit, y_unit) = (Diagonal(T[1, 32, 1 // 8, 2]), Diagonal(T[1 // 4, 16]))
         z_unit = Diagonal(T[8, 1 // 16, 4, 4, 4, 1 // 2, 1 // 2, 1 // 2])
         (rhs_unit, obj_unit) = (T(1 // 4), T(64))
-        for (c0, b0, h0, d) in ((c, b, h, 4), (zero(c), b, h, 1), (c, zero(b), zero(h), 1))
+        for (c0, b0, h0, d) in (
+            (c, b, h, 4),
+            (zero(c), b, h, 1),
+            (c, zero(b), zero(h), 1),
+            (zero(c), zero(b), zero(h), 1),
+        )
             old = rescale(c0, A, b0, G, h0, cones)
             new = rescale(
                 obj_unit * x_unit * c0,
@@ -282,12 +287,13 @@ end
             @test new.data_scale ≈ old.data_scale / d rtol = 0.1
         end
 
-        # a cone in no dual equation does not change data_scale, and its s is as large as h
+        # a cone in no dual equation does not change data_scale, and its s is as large as h, so its
+        # scaled h is the same for other units of h and of c
         G[3:5, :] .= 0
         old = rescale(c, A, b, G, h, cones)
-        new = rescale(c, A, b, G, h .* T[1, 1, 64, 64, 64, 1, 1, 1], cones)
-        @test new.data_scale ≈ old.data_scale rtol = 0.1
-        @test new.h_scale[3] ≈ 64 * old.h_scale[3] rtol = 0.1
+        new = rescale(64 * c, A, b, G, h .* T[1, 1, 64, 64, 64, 1, 1, 1], cones)
+        @test new.data_scale ≈ old.data_scale / 8 rtol = 0.1
+        @test new.model.h ≈ old.model.h rtol = 0.1
 
         # no cones, no variables, or no data other than zeros
         @test isempty(rescale(c, A, b, no_A(n)[1], T[], Cone{T}[]).h_scale)
@@ -395,7 +401,7 @@ end
         (c, A, b, h) = (T[3, 4], T[0 1], T[2], T[0, 0])
         G = -Matrix{T}(I, 2, 2)
         cones = Cone{T}[Cones.EpiNormEucl{T}(2)]
-        for reduce in (false, true), (c_unit, b_unit) in ((1, 1), (4, 4), (1 // 16, 16))
+        for reduce in (false, true), (c_unit, b_unit) in ((1, 1), (4, 4), (1 // 64, 1 // 4))
             solver = Solvers.Solver{T}(; verbose = false, reduce)
             obj_offset = T(5)
             (c1, b1) = (c_unit * c, b_unit * b)
@@ -426,17 +432,29 @@ end
             @test r.x ≈ [8, 8] * b_unit rtol = tol
             # the objective of the last iterate, for the reduced model
             @test solver.measures.primal_obj ≈ r.primal_obj rtol = tol
-            # tau and kappa of the solution, in the original units. kappa tau and the products of
-            # s and z are about as large on average near the central path
-            (; tau, kap) = solver.result
-            @test tau[] == 1
-            @test 1 // 5 < kap[] / (dot(r.s, r.z) / 2) < 5
+            # tau and kappa of the solution, in the original units
+            (; point, result) = solver
+            @test result.tau[] == 1
+            @test result.kap[] ≈ point.kap[] / point.tau[] / solver.data_scale^2
 
-            # the tolerance for the gap is for the original objective
-            gap = solver.measures.gap_t / solver.point.tau[] / solver.data_scale^2
-            (solver.tol_rel_opt, solver.iter_limit) = (0, Solvers.get_num_iters(solver))
-            for (factor, is_optimal) in ((2, true), (1 // 2, false))
-                solver.tol_abs_opt = factor * gap
+            # the tolerances for the gap are for the original objective, and the relative one is not
+            # relative to less than one. We solve with both zero, and then with values near the gap.
+            # With a larger tolerance for the residuals, only the gap decides
+            solver.iter_limit = Solvers.get_num_iters(solver)
+            solver.tol_feas *= 10
+            (solver.tol_abs_opt, solver.tol_rel_opt) = (0, 0)
+            Solvers.modify_c(solver, c1)
+            Solvers.solve(solver)
+            (; measures) = solver
+            obj_unit = solver.point.tau[] * solver.data_scale^2
+            gap = measures.gap_t / obj_unit
+            min_obj = min(abs(measures.primal_obj_t), abs(measures.dual_obj_t)) / obj_unit
+            @test (min_obj < 1) == (c_unit < 1)
+            for (factor, is_optimal) in ((2, true), (1 // 2, false)),
+                is_abs in (false, true)
+
+                solver.tol_abs_opt = is_abs * factor * gap
+                solver.tol_rel_opt = !is_abs * factor * gap / max(1, min_obj)
                 Solvers.modify_c(solver, c1)
                 Solvers.solve(solver)
                 @test (Solvers.get_status(solver) == Solvers.Optimal) == is_optimal
@@ -488,16 +506,12 @@ end
             is_sparse && (A = sparse(A))
             G = zeros(T, 0, 2)
             solver = Solvers.Solver{T}(; verbose = false, use_dense_model = !is_sparse)
-            solver.model = Hypatia.Models.Model{T}(c, A, b, G, T[], no_cones)
-            solver.data_scale = 1
-            @test !Solvers.rescale_data(solver)
-            @test solver.data_scale == 1
-            @test solver.model.c == c
-            @test solver.model.A == A
-            @test solver.model.b == b
             Solvers.load(solver, Hypatia.Models.Model{T}(c, A, b, G, T[], no_cones))
             Solvers.solve(solver)
             @test !solver.used_rescaling
+            @test solver.data_scale == 1
+            (; full_model) = solver
+            @test (full_model.c, full_model.A, full_model.b) == (c, A, b)
             @test Solvers.get_x(solver) ≈ [t, 0]
         end
         # the scaled c[1] would be about t^4, and the factor u^(-2) of the objective is not finite
@@ -524,7 +538,16 @@ end
             @test solver.model.c == c
             @test all(isfinite, solver.point.vec)
         end
-        # the scale t of the cone is the square root of t / (1 / t), which is not finite
+        # x₁ = 1 and x₁ = 1 / 2 contradict each other, also after scaling. The scales of these rows
+        # divided by data_scale are about 0.6 t and 1.2 t, which would both be rounded to t
+        t = nextfloat(zero(T))
+        (A, G, h) = (Float64[t 0; 2t 0], T[0 -1], T[-2.0 ^ -60])
+        solver = Solvers.Solver{T}(verbose = false)
+        solver.model = Hypatia.Models.Model{T}(T[3t, 1], A, T[t, t], G, h, cones)
+        @test Solvers.rescale_data(solver)
+        (; A, b) = solver.model
+        @test b[1] / A[1, 1] ≈ 2 * b[2] / A[2, 1]
+        # the cone has s = t and z = 1 / t and so the scale t, but s / z is infinite or zero
         for t in T[2.0 ^ 80, 2.0 ^ -80]
             solver = Solvers.Solver{T}(verbose = false)
             solver.model =

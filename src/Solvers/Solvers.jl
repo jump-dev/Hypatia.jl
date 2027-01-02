@@ -648,9 +648,9 @@ function setup_modified(solver::Solver{T}) where {T <: Real}
     full_model.h = copy(orig_model.h)
     if solver.used_rescaling
         # rescale using scalings computed during first load
-        full_model.c ./= solver.c_scale ./ solver.data_scale
-        full_model.b ./= solver.b_scale ./ solver.data_scale
-        full_model.h ./= solver.h_scale ./ solver.data_scale
+        full_model.c .= full_model.c ./ solver.c_scale .* solver.data_scale
+        full_model.b .= full_model.b ./ solver.b_scale .* solver.data_scale
+        full_model.h .= full_model.h ./ solver.h_scale .* solver.data_scale
     end
     model.obj_offset = full_model.obj_offset
     (model.c, model.b, model.h) = (full_model.c, full_model.b, full_model.h)

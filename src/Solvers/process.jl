@@ -340,9 +340,10 @@ function rescale_data(solver::Solver{T}, A, G; max_change = 0.1) where {T <: Rea
     rmul!(new_A, Diagonal(inv.(c_scale)))
     rmul!(new_G, Diagonal(inv.(c_scale)))
     data_scale = T(data_scale)
-    new_c = c ./ (c_scale ./ data_scale)
-    new_b = b ./ (b_scale ./ data_scale)
-    new_h = h ./ (h_scale ./ data_scale)
+    # in this order, since a scale divided by data_scale can be rounded to few digits near zero
+    new_c = c ./ c_scale .* data_scale
+    new_b = b ./ b_scale .* data_scale
+    new_h = h ./ h_scale .* data_scale
 
     # keep the data unchanged if the factor of the objective or its inverse would be not finite, or
     # if an entry would be zero that is not zero in T now, or its square not finite. The square is
@@ -559,7 +560,7 @@ function update_primal_eq(solver::Solver{T}, init_z::Vector{T}) where {T <: Real
 
     @views copyto!(Rpib0, model.b[solver.y_keep_idxs])
     ldiv!(solver.Ap_fact.R', Rpib0)
-    # offset = offset0 + cQ1 * (R' \ b0)
+    # offset = offset0 + cQ1 * (R' \ b0) / data_scale^2
     model.obj_offset += dot(cQ1, Rpib0) / solver.data_scale^2
 
     model.b = zeros(T, 0)
