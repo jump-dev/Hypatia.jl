@@ -620,6 +620,11 @@ function update_dder3_aux(cone::EpiTrRelEntropyTri)
     return
 end
 
+# the third derivative has sums over four indices, and the Hessian product only over three
+function hess_quad(cone::EpiTrRelEntropyTri, dir::AbstractVector)
+    return dot(dir, hess_prod!(cone.dder3, dir, cone))
+end
+
 function dder3(
     cone::EpiTrRelEntropyTri{T, R},
     dir::AbstractVector{T},
