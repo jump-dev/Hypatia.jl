@@ -2283,7 +2283,7 @@ end
         # large v and a very small ε, which is ill-posed. The multiplier of the equality overflows
         # in a solution, which is divided by tau, but not in a certificate
         T = Float64
-        (v, ε) = (0.9 * floatmax(T), 1e-12)
+        (v, ε) = (0.6 * floatmax(T), 1e-12)
         G = T[v -1 0; v 1 0; 0 0 ε]
         cones = Cone{T}[Cones.Nonnegative{T}(3)]
         lp = Hypatia.Models.Model{T}(
@@ -2294,8 +2294,10 @@ end
             zeros(T, 3),
             cones,
         )
+        # a positive rank tolerance would remove the columns that are small relative to v
+        options = (; verbose = false, rescale = false, init_tol_qr = 0)
         for iter_limit in (1000, 12)
-            solver = Solvers.Solver{T}(; verbose = false, rescale = false, iter_limit)
+            solver = Solvers.Solver{T}(; options..., iter_limit)
             Solvers.load(solver, lp)
             Solvers.solve(solver)
             status = Solvers.get_status(solver)
