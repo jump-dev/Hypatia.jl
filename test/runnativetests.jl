@@ -835,7 +835,8 @@ end
     @testset "numbers of independent equalities, $T" for T in all_reals
         # the last primal or dual equality is the sum of two others, up to a distance relative to
         # their size. Small and large entries are not rescaled. In the dual case with `reduce`, one
-        # variable is left, and its coefficients are zero up to rounding errors relative to G
+        # variable is left, and if `distance` is zero, its coefficients are rounding errors relative
+        # to G
         M = T[cospi(T(i^2 * j) / 7 + T(i * j) / 5) for i in 1:12, j in 1:5]
         for scale in (eps(T), inv(eps(T))),
             distance in (zero(T), 10^5 * eps(T)),
