@@ -514,12 +514,16 @@ end
             @test (full_model.c, full_model.A, full_model.b) == (c, A, b)
             @test Solvers.get_x(solver) ≈ [t, 0]
         end
-        # the scaled c[1] would be about t^4, and the factor u^(-2) of the objective is not finite
+        # the scaled c[1] would be about t^4, the scaled c of the second model finite but not its
+        # square, and the factor of the objective would be w^2 or w^(-2) in the others
         cones = Cone{T}[Cones.Nonnegative{T}(1)]
-        (t, u, v) = T.((2.0^35, 2.0^-64, 31 // 32))
+        no_A = zeros(T, 0, 1)
+        (t, u, v, w) = T.((2.0^35, 2.0^-64, 31 // 32, 2.0^70))
         for (c, A, b, G, h) in (
                 (T[t, inv(t)], T[1 0], T[t], T[0 -1], T[-inv(t)]),
                 (T[1, -1, u], T[1 v 0; v 1 0], T[1, -1], T[0 0 -1], T[-u]),
+                (T[inv(w)], no_A, T[], T[-1;;], T[-inv(w)]),
+                (T[w], no_A, T[], T[-1;;], T[-w]),
             ),
             is_sparse in (false, true)
 
